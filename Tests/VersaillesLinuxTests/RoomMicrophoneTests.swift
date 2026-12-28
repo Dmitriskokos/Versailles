@@ -248,8 +248,8 @@ import VersaillesPlatform
         }
     }
 
-    @Test("waiting for the name only the last 5 seconds are kept, and a request has all it heard", arguments: [
-        (true, 2.0, MeasuredVoice.room), (true, 6, nil), (false, 6, .room)
+    @Test("waiting for the name only the last 10 seconds are kept, and a request has all it heard", arguments: [
+        (true, 2.0, MeasuredVoice.room), (true, 11, nil), (false, 11, .room)
     ] as [(Bool, Double, MeasuredVoice?)])
     func atRestOnlyTheLastSecondsAreKept(atRest: Bool, later: Double, who: MeasuredVoice?) async throws {
         let real = Real(), room = RoomMicrophone(real.device), now = real.now
@@ -268,7 +268,7 @@ import VersaillesPlatform
         #expect(await room.whoSaid("abre a agenda", at: words, read: nil) == .room)
         room.stop(request)
         #expect(await room.whoSaid("abre a agenda", at: words, read: nil) == .room, "its last words are still asked about")
-        goesOn(real, for: 3.2, until: now + 9_200_000_000)
+        goesOn(real, for: 5, until: now + 11_000_000_000)
         #expect(await room.whoSaid("fecha a agenda", at: words, read: nil) == nil)
         room.stop(name)
     }
@@ -294,7 +294,7 @@ import VersaillesPlatform
         room.windowChanged(isOpen: true)
         let words = speech(into: real, until: now)
         if !staysOpen { room.windowChanged(isOpen: false) }
-        goesOn(real, for: 8, until: now + 8_000_000_000)
+        goesOn(real, for: 11, until: now + 11_000_000_000)
         #expect(await room.whoSaid("abre a agenda", at: words, read: nil) == who)
         room.stop(one)
     }

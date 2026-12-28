@@ -280,30 +280,28 @@ import VersaillesCore
         func voice(_ sample: Int) -> Float {
             (word * block..<(word + 80) * block).contains(sample) ? 0.3 * FakeMusicMac.music(sample + 9_000_000) * abs(sin(Float(sample) / 2_000)) : 0
         }
-        if why == "at rest" {
-            sound.rests(true)
-            take(sound, 0..<word - 100, echo: voice)
-            sound.rests(false)
-        }
-        take(sound, (why == "at rest" ? word - 100 : 0)..<word + 80, echo: voice)
+        if why == "at rest" { sound.rests(true) }
+        take(sound, 0..<word + (why == "at rest" ? 120 : 80), echo: voice)
         #expect(await sound.whoSaid("sim", at: [word + 4, word + 24].map(moment), read: other("abre janela")) != .room)
     }
 
     /// Somebody's one word, with music playing in the ears and nothing of it in the microphone, is enough: with a long
     /// time of it kept, after the wait for the name, and over two channels that differ.
-    @Test("in the ears, somebody's answer over music is still enough", arguments: ["long", "after the wait", "two channels"], [("sim", "abre janela"), ("yes", "open window")])
+    @Test("in the ears, somebody's answer over music is still enough", arguments: ["long", "after the wait", "right after the wait", "two channels"], [("sim", "abre janela"), ("yes", "open window")])
     func somebodyInTheEars(how: String, said: (words: String, played: String)) async {
         let word = 700, sound = PlayedSound()
         func right(_ sample: Int) -> Float { FakeMusicMac.music(sample + (how == "two channels" ? 5_000_000 : 0)) }
         func voice(_ sample: Int) -> Float {
             (word * block..<(word + 80) * block).contains(sample) ? 0.3 * FakeMusicMac.music(sample + 9_000_000) * abs(sin(Float(sample) / 2_000)) : 0
         }
-        if how == "after the wait" {
+        // The request's microphone joins that of the name: 5 s before the answer, or 1 s.
+        let woke = how == "after the wait" ? word - 320 : how == "right after the wait" ? word - 60 : 0
+        if woke > 0 {
             sound.rests(true)
-            take(sound, 0..<word - 320, right: right, echo: voice)
+            take(sound, 0..<woke, right: right, echo: voice)
             sound.rests(false)
         }
-        take(sound, (how == "after the wait" ? word - 320 : 0)..<word + 80, right: right, echo: voice)
+        take(sound, woke..<word + 80, right: right, echo: voice)
         #expect(await sound.whoSaid(said.words, at: [word + 4, word + 24].map(moment), read: other(said.played)) == .room)
     }
 
