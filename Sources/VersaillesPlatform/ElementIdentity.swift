@@ -92,7 +92,8 @@ public enum ElementIdentity {
         let (was, now) = (normalized(approved), normalized(live))
         guard was != now, PurchaseClick.describesPayment(now) else { return false }
         func withoutFigures(_ text: String) -> String { text.replacingOccurrences(of: #"\d(?:[\d.,]*\d)?"#, with: "0", options: .regularExpression) }
-        return withoutFigures(was) != withoutFigures(now) || !PurchaseClick.describesPayment(was)
+        // Only a price that is shown may change: an order to pay at another price is another order.
+        return withoutFigures(was) != withoutFigures(now) || !PurchaseClick.describesPayment(was) || PurchaseClick.ordersPayment(now)
     }
 
     /// "https://…", "/pagar", "../pay".

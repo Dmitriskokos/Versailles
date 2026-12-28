@@ -16,6 +16,18 @@ public enum PurchaseClick {
         return parts(in: help).contains { closes($0, place) }
     }
 
+    /// "Pagar R$ 45", "Comprar", "Depositar R$ 45": `text` orders a payment, where "Total R$ 45" only shows a price.
+    public static func ordersPayment(_ text: String) -> Bool {
+        if ChargeNotice.isWarned(by: text) { return true }
+        let place = Place(isPage: false, isPaidHere: false, isBank: false, isPriced: true, speaksOfMoney: true)
+        let ordering: Set<String> = ["pagar", "pague", "comprar", "compre", "pay", "buy"]
+        return parts(in: text).contains { part -> Bool in
+            // "Total da compra R$ 45" only shows a price.
+            part.contains(where: ordering.contains) || !["total", "subtotal"].contains(part.first)
+                && (closes(part, place) || orders(in: [part]).contains { $0.first.map(spendingVerbs.contains) == true })
+        }
+    }
+
     /// Whether Return in this field of a checkout finishes no purchase: it is a search, a coupon, a postal code, a quantity or a
     /// filter, or a field without a name on a page that shows nothing to pay. A field of the card or of a confirmation is where one pays.
     static func returnBuysNothing(_ target: TargetContext) -> Bool {
@@ -47,6 +59,9 @@ public enum PurchaseClick {
         // The cart, that one leaves to pay somewhere else.
         if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
+        // "Move $100 to savings" on a row or a cell, too. `spendsNow` reads it on the other controls.
+        let name = SafetyTextAnalysis.normalized(primary.joined(separator: " "))
+        if !spendsNowOn.contains(element.role), RiskClassifier.namesAnAmount(name), orders(in: parts(in: name)).contains(where: { $0.first.map(shifting.contains) == true }) { return true }
         // What costs nothing and what moves things buys nothing, also where one pays.
         if buysNothing(element) || isAtZero(element, paying.union(buying).subtracting(moving)) { return false }
         // An option to choose and a field to write in, whatever they are called.
@@ -75,7 +90,7 @@ public enum PurchaseClick {
     /// Its name, its value or its help says it: a warning of a charge, a verb that spends beside a price above zero or beside the word money,
     /// or a fee to give something up. "Enviar" spends only with the money right after it. "Move $100 to savings" is "Transfer $100".
     private static func spendsNow(_ element: ScreenElement) -> Bool {
-        guard [.button, .link, .menuItem, .other, .image].contains(element.role) else { return false }
+        guard spendsNowOn.contains(element.role) else { return false }
         if names(of: element).contains(where: ChargeNotice.isWarned) { return true }
         let name = [element.title, element.label].compactMap { $0 }.joined(separator: " "), value = element.value ?? ""
         return [name, name + " | " + value, value, element.help ?? ""].contains { written in
@@ -103,6 +118,8 @@ public enum PurchaseClick {
     // "t" is what is left of "won't".
     private static let denials: Set<String> = ["nao", "nunca", "sem", "nenhum", "nenhuma", "no", "not", "never", "without", "t"]
     private static let charges: Set<String> = ["cobrado", "cobrada", "charged", "taxa", "multa", "fee", "penalty", "pay", "pagar", "custa", "costs"]
+    /// A row or a cell of a statement only tells what was spent.
+    private static let spendsNowOn: Set<ElementRole> = [.button, .link, .menuItem, .other, .image]
     private static let spendingVerbs = ActionVerbs.forms(["pagar", "transferir", "sacar", "depositar"]).union(["pay", "transfer", "withdraw", "deposit"]).union(shifting)
     private static let cash: Set<String> = ["dinheiro", "money", "grana"]
 
