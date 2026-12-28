@@ -212,7 +212,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         let listed = lastList.take(for: transcript.text, opened: fast.actions)
 
         if fast.route != .ignore, !fast.stop,
-           let decision = try await windowDecision(transcript, on: snapshot, generation: context.snapshotGeneration, metrics: metrics, started: started) {
+           let decision = try await windowDecision(transcript, on: snapshot, openedByThisRequest: context.openedByThisRequest,
+                                                   generation: context.snapshotGeneration, metrics: metrics, started: started) {
             return decision
         }
 
@@ -662,9 +663,15 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     /// The item of the menu is pressed here for the window in front, as for full screen: a key would wait for a click whenever
     /// nobody can tell what has the focus, which no window needs. An application that has to come to the front is a step.
     /// On Windows no menu does it: the step is done to the window itself.
-    private func windowDecision(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64?, metrics: RoutingMetrics,
-                                started: ContinuousClock.Instant) async throws -> RouteDecision? {
+    private func windowDecision(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, openedByThisRequest: AppRef?, generation: UInt64?,
+                                metrics: RoutingMetrics, started: ContinuousClock.Instant) async throws -> RouteDecision? {
         var metrics = metrics, missing: String?
+        // "Ele" is what this request opened a moment before. With another application in front, the step goes to the loop, which waits for
+        // that one and moves nothing without it: no menu is pressed for what is there now.
+        let isAwaited = openedByThisRequest.map { opened in
+            !SessionCoordinator.sameApplication(snapshot?.app, opened)
+                && WindowRequest.onlyPlaces(opened, transcript.text, applications: fastPath.appResolver, on: fastPath.system)
+        } ?? false
         // The item is not there for a window that already fills the screen, and what the model sees tells.
         if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, fastPath.fillsTheScreen(transcript, front: app),
            try await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
@@ -673,7 +680,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .steps([], metrics: metrics, route: .local)
         }
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
-        if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
+        if !isAwaited, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
            fastPath.system != .windows, let place = WindowPlace(keys) {
             let isThere = try await place.place(app, by: menuCommand)
             metrics.pressedMenuItem = isThere == true

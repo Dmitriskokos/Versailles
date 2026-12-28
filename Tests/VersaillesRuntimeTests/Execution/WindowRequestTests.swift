@@ -346,6 +346,60 @@ struct WindowRequestTests {
     }
 
     /// The grammar opens the application and leaves the rest, which only places its window: read here again, with it in front.
+    /// What brings the application forward, or never does.
+    private actor Coming: FrontApplicationWaiting {
+        private(set) var asked: [AppRef] = []
+        private let arrive: @Sendable () async -> Bool
+        init(_ arrive: @escaping @Sendable () async -> Bool) { self.arrive = arrive }
+        func waitUntilFront(_ app: AppRef, timeout: Duration) async -> Bool {
+            asked.append(app)
+            return await arrive()
+        }
+    }
+
+    /// "Abre o ventania", a pause, "e coloca ele na direita": another application may be in front by then.
+    @Test("Said after its opening ran, \"ele\" is what was opened, and nothing moves until that is in front",
+          arguments: [true, false], ["comes", "never comes", "is there"])
+    func saidAfterTheOpening(_ inOneSession: Bool, _ opened: String) async throws {
+        let observer = FakeObserver(snapshot: Self.screen()), menu = Menu(.pressed), generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        let coming = Coming {
+            if opened == "comes" { await observer.setSnapshot(Self.screen(front: Self.windy)) }
+            return opened == "comes"
+        }
+        let executor = FakeStepExecutor { step in
+            ActionExecutionResult(step: step, outcome: .success, duration: .zero,
+                                  openedApplication: step.action == .openApplication(name: "Ventaniax") ? Self.windy : nil, effectApplied: true)
+        }
+        var engine = Self.engine(Self.pieces, front: Self.front, generator: generator, on: .mac)
+        engine.menuCommand = menu
+        let router = InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in })
+        func session() -> SessionCoordinator {
+            SessionCoordinator(
+                dependencies: .init(router: router, gate: FakeStepGate(), executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: FakeOverlay(),
+                                    journal: ActionJournal(), eventBus: EventBus(), frontWaiter: coming),
+                applicationResolver: Self.pieces, system: .mac)
+        }
+        let first = session(), second = inOneSession ? first : session()
+        var beginning = RoutingFixtures.transcript("abre o ventania")
+        (beginning.origin, beginning.providerID) = (.shortcut, LiveSpeechCoordinator.clauseProviderID)
+        await first.runTurn(transcript: beginning)
+        if !inOneSession { await second.goesOn(with: first.lastTurnDid) }
+        await observer.setSnapshot(Self.screen(front: opened == "is there" ? Self.windy : Self.front))
+        var rest = RoutingFixtures.transcript("e coloca ele na direita")
+        (rest.origin, rest.providerID, rest.startedAt) = (.shortcut, "final-call", beginning.startedAt.addingTimeInterval(-1))
+        await second.runTurn(transcript: rest)
+
+        let open = Action.openApplication(name: "Ventaniax"), place = try Action.press(#require(WindowPlace.right.keys(on: .mac)))
+        let done = await executor.executedSteps.map { $0.action }
+        #expect(done == (opened == "comes" ? [open, place] : [open]))
+        #expect(await coming.asked == (opened == "is there" ? [] : [Self.windy]))
+        // The menu is of the application it was said of, or of none.
+        let pressed = await menu.asked.map { $0.app.bundleID }
+        #expect(pressed == (opened == "is there" ? [Self.windy.bundleID] : []))
+        #expect(generator.recordedRequests().isEmpty)
+        for coordinator in [first, second] { await coordinator.stop() }
+    }
+
     @Test("What is left after an opening is read again before any model", arguments: [
         ("abre o ventania. coloca ele na direita", right), ("Abre o ventania e aí coloca ele na direita.", right),
         ("abre o ventania e agora coloca a janela na esquerda", left), ("abre o ventan e então arrasta para a direita", right),

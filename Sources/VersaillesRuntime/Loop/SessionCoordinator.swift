@@ -3428,6 +3428,8 @@ public actor SessionCoordinator {
             // "Abre as Notas" ran, and "cria uma nota…" is for what may still be opening.
             (turnOpenedApplication, turnLaunchedIt) = (opened, spoken?.launched == true)
         }
+        // "Abre o Notas", a pause, "e coloca ele na direita": what that opened is what goes there, waited for as in one piece.
+        if wentBack == nil, let turnPlaces { (turnOpenedApplication, turnLaunchedIt) = (turnPlaces.app, turnPlaces.launchedSince != nil) }
         turnRefusedOpenItem = nil
         turnWithheldKinds = WithheldRequestData.kinds(in: answeredText)
         turnWithheldDataNotice = SpokenMessages.withheldData(turnWithheldKinds)
