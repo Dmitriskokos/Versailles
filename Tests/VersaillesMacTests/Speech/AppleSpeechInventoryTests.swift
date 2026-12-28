@@ -128,11 +128,16 @@ struct StuckInventoryTests {
                 reserved: { [] }, reserve: { _ in }, release: { _ in })
         }
         func silent<T: Sendable>(_ question: @escaping @Sendable () async -> T, asked: Int) async throws -> T {
-            let answer = Task { await question() }
-            try await waitUntil("installed was asked and timer armed") {
-                held.read { $0.count } == asked && clock.sleepers == 1
+            let answered = MacLockedState(false)
+            let answer = Task {
+                let said = await question()
+                answered.withValue { $0 = true }
+                return said
             }
-            clock.move(by: .seconds(3))
+            try await waitUntil("installed was asked") { held.read { $0.count } == asked }
+            // The timers of the questions answered at once may still be on the clock, so their number says nothing
+            // of this one. Only the deadline of `installed` can bring the answer now: the clock goes on until it does.
+            try await waitUntil("installed was given up", { answered.read { $0 } }, trying: { clock.move(by: .seconds(3)) })
             return await answer.value
         }
         let first = inventory(), second = inventory()
