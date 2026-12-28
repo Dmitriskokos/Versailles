@@ -228,6 +228,31 @@ struct ReviewFindingsTests {
         }
     }
 
+    @Test(arguments: [
+        ("in.sinew.Enpass-Desktop.App", "Enpass"),
+        ("com.nordsec.nordpass", "NordPass"),
+        ("me.proton.pass.electron", "ProtonPass"),
+    ])
+    func passwordManagersAreRecognizedByBundleAndWindowsProgram(bundle: String, program: String) {
+        #expect(KnownApplications.isPasswordManager(bundle))
+        #expect(KnownApplications.isPasswordManager("C:\\Apps\\\(program).exe"))
+        #expect(KnownApplications.isPasswordManager(nil, name: program))
+    }
+
+    @Test func protonPassIsRecognizedAcrossDesktopVariants() {
+        #expect(KnownApplications.isPasswordManager("me.proton.pass"))
+        #expect(KnownApplications.isPasswordManager("me.proton.pass.beta"))
+        #expect(!KnownApplications.isPasswordManager("me.proton.passport"))
+    }
+
+    @Test func onlyThePasswordManagerIsRecognizedByItsProgramName() {
+        #expect(KnownApplications.isPasswordManager(nil, name: "Proton Pass"))
+        #expect(!KnownApplications.isPasswordManager("C:\\Apps\\OpenPass.exe", name: "OpenPass"))
+        // Linux knows these by a piece of the name, and has no paths like this one.
+        if HostSystem.current != .linux { #expect(!KnownApplications.isPasswordManager("C:\\NordPass\\Editor.exe", name: "Editor")) }
+        #expect(!KnownApplications.isPasswordManager("ch.protonmail.desktop", name: "Proton Mail"))
+    }
+
     // MARK: E9: setValue with a line break on the web
 
     @Test func setValueWithALineBreakOnTheWebIsLikeReturn() {

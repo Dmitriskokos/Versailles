@@ -80,7 +80,7 @@ public enum AbsoluteBlockDetector {
             reasons.append(.authenticationApproval)
         }
 
-        if target.isPasswordManagerSurface, isCredentialCaptureInPasswordManager(action, elementText: elementText) {
+        if target.isPasswordManagerSurface, isCredentialCaptureInPasswordManager(action, element: target.element, elementText: elementText) {
             reasons.append(.secretExfiltration)
             reasons.append(.credentialAutofill)
         }
@@ -222,11 +222,15 @@ public enum AbsoluteBlockDetector {
         }
     }
 
-    private static func isCredentialCaptureInPasswordManager(_ action: Action, elementText: String) -> Bool {
-        if case let .press(combo) = action, SafetyTextAnalysis.isCopy(combo) {
+    private static func isCredentialCaptureInPasswordManager(_ action: Action, element: ScreenElement?, elementText: String) -> Bool {
+        if case let .press(combo) = action, SafetyTextAnalysis.isCopy(combo) || SafetyTextAnalysis.isCut(combo) {
             return true
         }
-        let copyLike = elementText.contains("copy password") || elementText.contains("copiar senha")
+        if case let .performElementAction(_, name) = action, ["axcut", "cut", "cut:"].contains(SafetyTextAnalysis.normalized(name)) {
+            return true
+        }
+        let copyLike = SafetyTextAnalysis.isCutControl(element)
+            || elementText.contains("copy password") || elementText.contains("copiar senha")
             || elementText.contains("copy token") || elementText.contains("copiar token")
             || elementText.contains("reveal") || elementText.contains("mostrar senha")
             || elementText.contains("autofill") || elementText.contains("preencher senha") || elementText.contains("fill password")
