@@ -283,6 +283,15 @@ struct AnswerGateTests {
         #expect(Self.history(blind: heard).during(span) == (sign == .yes ? .unknown : sign))
     }
 
+    @Test("a text with no times is heard around from the first voice it may be of", arguments: [
+        (nil, 8.5...9, .no), (8.0, 8.5...9, .yes), (8.0, 7...7.5, .no), (8.0, nil, .no), (-1.0, nil, .unseen),
+    ] as [(Double?, ClosedRange<Double>?, Sign)])
+    func sinceTheFirstVoice(first: Double?, heard: ClosedRange<Double>?, sign: Sign) {
+        var answer = SpokenAnswer(words: "sim", isByName: false, began: Self.moment(10) - SpeechSpan.slack, ended: Self.moment(11), isGuessed: false)
+        answer.mayHaveBegun = first.map { Self.moment($0) - SpeechSpan.slack }
+        #expect(Self.history(heard).during(SpeechSpan(answer, now: Self.moment(11))) == sign)
+    }
+
     @Test("with nobody looking, nobody knows", arguments: [(9.8...10.6, .unseen), (10.2...10.4, .no), (0...10.2, .unseen), (12...14, .no), (10.4...20, .unseen)]
         as [(ClosedRange<Double>, Sign)])
     func nobodyLooked(skipping: ClosedRange<Double>, sign: Sign) {

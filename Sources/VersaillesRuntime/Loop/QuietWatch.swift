@@ -172,7 +172,7 @@ struct SignHistory {
     /// What there was during `span`. What began after its end, or was over before it by more than `SpeechSpan.slack`, had nothing to do
     /// with it; when nobody looked at the right moment, nobody knows.
     func during(_ span: SpeechSpan) -> AnswerGate.Sign {
-        guard let began = span.began, let from = span.soundFrom, let first = stretches.first, first.from <= began else { return .unseen }
+        guard let began = span.firstBegan, let from = span.soundFrom, let first = stretches.first, first.from <= began else { return .unseen }
         var found: Set<AnswerGate.Sign> = []
         for (index, stretch) in stretches.enumerated() {
             let before = index > 0 ? stretches[index - 1] : nil, after = index + 1 < stretches.count ? stretches[index + 1] : nil

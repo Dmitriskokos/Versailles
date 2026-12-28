@@ -99,6 +99,8 @@ struct SpeechSpan: Hashable, Sendable {
     private(set) var end: Instant
     /// It had begun by then, whatever the words tell.
     var hadBegun: Instant?
+    /// On the footing of `began`: the first voice a text that tells no times may be of, when it came before the last one.
+    private(set) var mayHaveBegun: Instant?
     /// Nothing was heard before `began`: it is when the shortcut went down, or when it was typed.
     private var isExact = false
 
@@ -136,12 +138,15 @@ struct SpeechSpan: Hashable, Sendable {
         // A short word, or one just heard, may be over sooner than that.
         self.init(began: answer.isGuessed || answer.began > end ? nil : min(answer.began + Self.slack, end), end: end,
                   hadBegun: min(answer.mayHaveBegun ?? answer.began, answer.began))
+        mayHaveBegun = answer.mayHaveBegun.map { min($0 + Self.slack, end) }
     }
 
     /// The first moment in which it may have begun.
     var earliest: Instant? { began.map { isExact ? $0 : $0 - Self.slack } }
+    /// As `began`, of the first voice it may be of: what was heard around it counts from then on.
+    var firstBegan: Instant? { began.map { min($0, mayHaveBegun ?? $0) } }
     /// A sound that was over by then had nothing to do with it.
-    var soundFrom: Instant? { began.map { $0 - Self.slack } }
+    var soundFrom: Instant? { firstBegan.map { $0 - Self.slack } }
 }
 
 extension AnswerGate.Answer {

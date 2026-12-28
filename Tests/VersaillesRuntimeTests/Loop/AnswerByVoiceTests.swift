@@ -348,6 +348,26 @@ struct AnswerByVoiceTests {
         #expect(isLeft == (words == 1))
     }
 
+    @Test("what plays is looked for since the first voice a text with no times may be of", arguments: [true, false])
+    func soundSinceTheFirstVoice(played: Bool) async throws {
+        let bench = Bench()
+        let turn = await bench.ask(.wakePhrase)
+        await bench.listening()
+        try await bench.hear(loud: false, 400)
+        if played { await bench.plays(true) }
+        try await bench.hear(loud: true, 600)
+        if played { await bench.plays(false) }
+        try await bench.hear(loud: false, 2_000)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 100)
+        try await bench.write("Versailles yes")
+        #expect(await waitUntil { let runs = await bench.executor.executedSteps.count, hints = await bench.overlay.hints; return runs > 0 || !hints.isEmpty })
+        #expect(await bench.executor.executedSteps.count == (played ? 0 : 1))
+        #expect(await bench.overlay.hints.isEmpty == !played)
+        await bench.coordinator.stop()
+        await turn.value
+    }
+
     @Test("a voice heard with no question up is one of those")
     func untimedWithNoQuestion() async throws {
         let bench = Bench()
