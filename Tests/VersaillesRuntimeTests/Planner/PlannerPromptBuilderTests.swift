@@ -535,6 +535,16 @@ struct PlannerPromptBuilderTests {
         }
     }
 
+    /// Told of no key for it, a model dragged the window: it moved and kept its size.
+    @Test func everySystemIsToldTheKeyThatPlacesAWindow() {
+        for system in HostSystem.allCases {
+            let request = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux))
+                .makeRequest(transcript: PlannerTestFixtures.transcript("coloca o Lumora ali"), snapshot: PlannerTestFixtures.snapshot(), actionHistory: [])
+            #expect(textParts(request.messages[0]).contains("window-"), "\(system)")
+            #expect(system != .mac || textParts(request.messages[0]).contains("Never drag a window"), "\(system)")
+        }
+    }
+
     // Probe L2 (review, R1): delimiter variants in element text must not survive
     // verbatim inside the data block, however spelled.
     @Test func delimiterVariantsInElementLabelsCannotCloseTheScreenBlock() {

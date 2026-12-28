@@ -432,6 +432,12 @@ public struct PlannerPromptBuilder: Sendable {
         - There is no Windows key here, and ctrl does not replace it: press takes these names, each alone. print-screen (saves a picture of the whole screen), capture-area (of a part), show-desktop, start-menu, search-windows, all-windows, desktop-left, desktop-right, emoji-panel, lock-screen; for the window in front, hide-app, minimize-window, maximize-window, window-PLACE (left, right, top, bottom or a corner, as top-left). To start an app write open "NAME" (files: open "explorer"; Windows settings: open "Settings"). To open the Run window, write only this one line, with the reason in the user's language: cannot "REASON"
         """
 
+    /// With no key told, the window was dragged: it moved and kept its size.
+    private static let macRule = """
+
+        - Never drag a window: press ctrl+fn+left/right or window-top/bottom(-left/right).
+        """
+
     private static let linuxRule = """
 
         - This computer runs Linux with the GNOME desktop, not macOS: use its shortcuts. home and end go to the ends of a line, ctrl+home and ctrl+end to those of a text; f2 renames, f11 is full screen, ctrl+fn+f maximizes the window, ctrl+fn+left and ctrl+fn+right put it on half of the screen, window-top, window-bottom, window-top-left, window-top-right, window-bottom-left and window-bottom-right on the top, the bottom or a corner, alt+f4 closes it. The key delete is Backspace and forward-delete is Del.
@@ -526,7 +532,7 @@ public struct PlannerPromptBuilder: Sendable {
         - Target listed elements. If not listed: a key shortcut, or X,Y in attached-image pixels (never without an image, never from <history>).
         - Arithmetic in a calculator: type the whole sum ending in = (type "47*12="), never a click or a line per key.
         - Do not use ask for safety confirmation; the runtime safety gate handles approval.
-        - Ask in the user's language.\(configuration.isWindows ? Self.windowsRule : configuration.isLinux ? Self.linuxRule : "")\(taskHints)
+        - Ask in the user's language.\(configuration.isWindows ? Self.windowsRule : configuration.isLinux ? Self.linuxRule : Self.macRule)\(taskHints)
 
         CANONICAL ACTION GRAMMAR:
         click TARGET [left|right|middle] [x2] (x2 = double click, opens a file or folder)
