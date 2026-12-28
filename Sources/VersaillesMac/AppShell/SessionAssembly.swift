@@ -266,7 +266,7 @@ public struct SessionAssembly: Sendable {
             mayOpenMicrophone: mayOpenStopMicrophone ?? Self.microphoneIsAllowed,
             names: { WakePhraseDetector(settings: .load()) }, diagnostics: { ShortcutTrace.log($0) },
             hostTime: { EngineAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() }, onTheirWay: onTheirWay)
-        return SessionCoordinator(dependencies: .init(router: router, controls: controls, gate: makeGate(), executor: executor,
+        var dependencies = SessionCoordinator.Dependencies(router: router, controls: controls, gate: makeGate(), executor: executor,
             observer: observer, voice: voice, overlay: overlay, journal: journal, eventBus: events,
             userActivity: filtered, gateContextEnrichmentProvider: gateEnrichment,
             diagnostics: { ShortcutTrace.log($0) }, frontWaiter: WorkspaceFrontApplicationWaiter(),
@@ -275,7 +275,9 @@ public struct SessionAssembly: Sendable {
             measureVoice: { await VoiceInTheRoom.measure($0, at: $1, from: $2) },
             peekVoice: { await VoiceInTheRoom.peek($0, at: $1, from: $2) }, hostTime: { EngineAudioInput.hostTimeNanos() }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
             openApplications: WorkspaceOpenApplications(), applications: applications,
-            clipboardChanges: { NSPasteboard.general.changeCount }, confirmPresent: { [isLocked] in !isLocked() }, onTheirWay: onTheirWay),
+            clipboardChanges: { NSPasteboard.general.changeCount }, confirmPresent: { [isLocked] in !isLocked() }, onTheirWay: onTheirWay)
+        dependencies.claudeIsHere = { ClaudeCodeDiscovery().isInAUsualPlace }
+        return SessionCoordinator(dependencies: dependencies,
             configuration: .init(silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk,
                                  answerShortcut: answerShortcut),
             applicationResolver: installedApplications.map(RoutingServices.resolver), system: .mac)
