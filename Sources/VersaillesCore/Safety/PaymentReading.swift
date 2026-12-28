@@ -81,7 +81,7 @@ public struct PaymentReading: Sendable {
         let isReady = has(.card, .chosen)
         let words = sentences.indices.filter { mine.contains(sentences[$0].index, of: sentences[$0].page) && Self.isNear(sentences[$0].frame, button.frame) }.map { warnings.word(of: sentences[$0], at: $0) }
         if words.contains(.warning) || (isPaidHere || isReady) && words.contains(.terms) && says != .adds { return .charges }
-        if says == .adds { return .no }
+        if says == .adds || PurchaseClick.isFreeBesideABill(button) { return .no }
         if says == .exchanges { return found.filter { [.total, .bare, .price].contains($0.kind) && Self.isNear($0.frame, button.frame) }.count >= 2 ? .charges : .no }
         if says == .isATrial, isReady || sentences.contains(where: { mine.contains($0.index, of: $0.page) && $0.texts.contains(where: PaidFollow.sells) }) { return .charges }
         if says == .buys, isReady { return .charges }

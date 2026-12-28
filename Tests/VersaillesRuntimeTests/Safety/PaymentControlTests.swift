@@ -136,6 +136,19 @@ struct PaymentControlTests {
         }
     }
 
+    @Test func whatIsFreeAsksNothingBesideABill() async {
+        let bill = ["Total R$ 83,60", "Visa •••• 8192"]
+        for name in ["Transferir arquivos", "Transferir dados", "Instalar por R$ 0,00", "Recarregar por R$ 0,00"] {
+            await check(name, pays: false, at: .checkout, texts: bill)
+        }
+        for name in ["Pagar R$ 0,00", "Comprar por R$ 0,00", "Buy now $0", "Donate $0"] {
+            await check(name, pays: false)
+        }
+        for name in ["Pagar R$ 0,99", "Buy now $0 down", "Pagar R$ 0,00 com saldo"] {
+            await check(name, pays: true, at: .checkout, texts: bill)
+        }
+    }
+
     @Test func theSameForwardStepAsTheLocalGrammar() async {
         let question = StepScreen.text("question", "Pagar R$ 83,60?", at: 100, 120)
         let next = StepScreen.button("go", "Continuar", at: 100, 160)

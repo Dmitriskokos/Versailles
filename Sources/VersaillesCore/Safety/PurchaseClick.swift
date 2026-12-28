@@ -46,7 +46,7 @@ public enum PurchaseClick {
         if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
         // What costs nothing and what moves things buys nothing, also where one pays.
-        if buysNothing(element) { return false }
+        if buysNothing(element) || isAtZero(element, paying.union(buying).subtracting(moving)) { return false }
         // An option to choose and a field to write in, whatever they are called.
         if [.radio, .checkbox, .popUpButton, .textField, .textArea, .comboBox].contains(element.role) { return false }
         let parts = parts(of: element), hasPrice = PaidFollow.price(on: element) != nil
@@ -86,6 +86,21 @@ public enum PurchaseClick {
     }
     private static let ordering = paying.union(buying).union(signingUp).union(ending).union(starting).union(hailing).subtracting(moving)
     private static let fees: Set<String> = ["taxa", "taxas", "tarifa", "tarifas", "fee", "fees", "juros"]
+
+    /// What a total beside it does not turn into a purchase: a transfer of things, and installing or recharging at a price of zero.
+    public static func isFreeBesideABill(_ element: ScreenElement) -> Bool {
+        [.button, .link, .menuItem, .other].contains(element.role)
+            && (buysNothing(element) && RiskClassifier.movesThingsOnly(SafetyTextAnalysis.elementText(element))
+                || isAtZero(element, recharging.union(["install", "instalar", "instale"])))
+    }
+
+    /// "Buy now $0", "Instalar por R$ 0,00": one of `verbs` and a price of zero, with nothing else written on the control.
+    private static func isAtZero(_ element: ScreenElement, _ verbs: Set<String>) -> Bool {
+        let name = SafetyTextAnalysis.normalized([element.title, element.label].compactMap { $0 }.joined(separator: " "))
+        let rest = SafetyTextAnalysis.withoutZeroPrices(name), left = words(rest)
+        return rest != name && [element.value, element.help].allSatisfy { $0?.isEmpty != false } && left.first.map(verbs.contains) == true
+            && left.allSatisfy { verbs.contains($0) || ["por", "for", "now", "agora"].contains($0) }
+    }
 
     /// Orders that spend, besides the transfer itself.
     static let payingAnother = paying.union(buying).union(signingUp).subtracting(moving).union(["sacar", "withdraw", "depositar", "deposit"])
