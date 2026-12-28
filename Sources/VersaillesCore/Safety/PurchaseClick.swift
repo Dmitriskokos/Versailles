@@ -70,16 +70,22 @@ public enum PurchaseClick {
         return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
     }
 
-    /// "Instalar por R$ 0,00", "Transferir arquivos": free by its price or in words, or a transfer of things, with no order to pay.
+    /// "Instalar por R$ 0,00", "Transferir arquivos": free by its own price or in words, or a transfer of things, with no order to pay
+    /// in any of its names. A fee that is zero does not make free what is sent.
     private static func buysNothing(_ element: ScreenElement) -> Bool {
         let name = SafetyTextAnalysis.normalized([element.title, element.label].compactMap { $0 }.joined(separator: " "))
-        let written = words(name)
-        let rest = SafetyTextAnalysis.withoutZeroPrices(name)
+        let all = SafetyTextAnalysis.elementText(element), written = words(all)
+        let rest = SafetyTextAnalysis.withoutZeroPrices(all)
         guard PaidFollow.price(on: element) == nil, !RiskClassifier.namesAnAmount(rest), ordering.isDisjoint(with: written) else { return false }
-        let free = rest != name || written.contains { ["gratis", "gratuito", "gratuita", "free"].contains($0) }
-        return RiskClassifier.movesThingsOnly(SafetyTextAnalysis.elementText(element)) || free && !SafetyTextAnalysis.chargesLater(name)
+        if RiskClassifier.movesThingsOnly(all) { return true }
+        let free = SafetyTextAnalysis.withoutZeroPrices(name) != name || words(name).contains { ["gratis", "gratuito", "gratuita", "free"].contains($0) }
+        return free && !SafetyTextAnalysis.chargesLater(name) && moving.isDisjoint(with: written) && !RiskClassifier.namesMoney(rest)
+            && !SafetyTextAnalysis.containsAnyTerm(rest, RiskClassifier.moneyMoverTerms)
+            // "Confirmar · taxa R$ 0,00": the zero is the price of the fee, not of what is confirmed.
+            && (fees.isDisjoint(with: written) || goingOn.union(submitting).isDisjoint(with: written))
     }
     private static let ordering = paying.union(buying).union(signingUp).union(ending).union(starting).union(hailing).subtracting(moving)
+    private static let fees: Set<String> = ["taxa", "taxas", "tarifa", "tarifas", "fee", "fees", "juros"]
 
     /// Orders that spend, besides the transfer itself.
     static let payingAnother = paying.union(buying).union(signingUp).subtracting(moving).union(["sacar", "withdraw", "depositar", "deposit"])

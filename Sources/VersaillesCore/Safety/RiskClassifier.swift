@@ -1040,7 +1040,7 @@ public enum RiskClassifier {
     ]
 
     /// Verbs that move money when said next to an amount or a money word.
-    private static let moneyMoverTerms: [String] = [
+    static let moneyMoverTerms: [String] = [
         "send", "enviar", "envie", "envia", "mandar", "mande", "manda", "transferir", "transfer", "pay", "pagar",
         "withdraw", "sacar", "depositar", "deposit", "doar", "donate", "tip", "gorjeta",
     ]

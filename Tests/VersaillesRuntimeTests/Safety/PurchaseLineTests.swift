@@ -111,6 +111,23 @@ struct PurchaseLineTests {
         }
     }
 
+    /// A zero is the price of the operation only: a fee that is zero does not make free what is sent, and no name of the control orders to pay.
+    @Test(arguments: [
+        Scene(said: "clica em transferir saldo sem taxa", label: "Transferir saldo sem taxa · R$ 0,00"), Scene(said: "clica em transferir com taxa", label: "Transferir com taxa R$ 0,00"),
+        Scene(said: "clica em transferir grátis", label: "Transferir grátis"), Scene(said: "clica em enviar saldo grátis", label: "Enviar saldo grátis", flows: [.banking]),
+        Scene(said: "clica em continuar grátis", label: "Continuar grátis", help: "Pagar agora"),
+        Scene(said: "clica em transferir dados e pagar", label: "Transferir dados e pagar R$ 10"), Scene(said: "clica em transferir arquivos e pagar", label: "Transferir arquivos e pagar R$ 10"),
+        Scene(said: "clica em transferir arquivos", label: "Transferir arquivos", help: "Pagar agora"),
+    ]) func aZeroFeeFreesNoMoney(_ scene: Scene) async {
+        for origin in Self.origins {
+            for flows in scene.flows.isEmpty ? [[], [.banking]] : [scene.flows] {
+                var scene = scene
+                scene.flows = flows
+                #expect(await Self.asks(scene, origin), "\(origin) \(flows)")
+            }
+        }
+    }
+
     /// The object of the verb is a thing, and no money is named.
     @Test(arguments: [
         "Transferir arquivos", "Transferir os meus arquivos", "Transferir 2 fotos", "Transferir a chamada", "Transferir contatos para o telefone novo",
