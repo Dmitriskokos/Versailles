@@ -47,6 +47,30 @@ struct OpenThenActTests {
         }
     }
 
+    private static let title = Action.click(target: .element(ElementID(rawValue: "title0")), button: .left, count: 1)
+
+    @Test("the model's choice identifies the only player that may be used", arguments: [
+        "abre o vídeo do gato astronauta e pausa o vídeo", "open the gato astronauta video and pause the video",
+        "abre o vídeo do gato astronauta e vai pro minuto 5", "open the gato astronauta video and go to minute 5"
+    ])
+    func modelOpensVideo(text: String) async {
+        var page = VideoStand.Page(browser: .init(kind: .chrome, english: true), isList: true, takes: .seconds(2),
+                                   leaves: .milliseconds(500), showsTabs: true)
+        let away = await VideoSession.say(text, page, model: [Self.title])
+        #expect(away.radioPlays && away.done == ["title0"] && away.errors.count == 1, "\(text) \(away.done) \(away.shown)")
+        page.leaves = nil
+        page.showsTabs = false
+        let here = await VideoSession.say(text, page, model: [Self.title])
+        let control = text.contains("5") ? "bar" : "video-play"
+        #expect(here.done == ["title0", control] && here.errors.isEmpty, "\(text) \(here.done) \(here.shown)")
+        let cover = Action.click(target: .element(ElementID(rawValue: "cover0")), button: .left, count: 1)
+        let byCover = await VideoSession.say(text, page, model: [cover])
+        #expect(byCover.done == ["cover0", control] && byCover.errors.isEmpty, "\(text) \(byCover.done) \(byCover.shown)")
+        page.pageTitle = "Meus vídeos"
+        let unsure = await VideoSession.say(text, page, model: [Self.title])
+        #expect(unsure.done == ["title0"] && unsure.errors.count == 1, "\(text) \(unsure.done) \(unsure.shown)")
+    }
+
     @Test("is paused once it plays, however late its player comes", arguments: VideoBrowser.all)
     func pauses(browser: VideoBrowser) async {
         for text in Self.pausing {

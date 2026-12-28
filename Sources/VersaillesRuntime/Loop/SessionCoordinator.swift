@@ -5760,7 +5760,16 @@ public actor SessionCoordinator {
                 guard let results, chain.showsResults(results) else {
                     return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
                 }
-                guard chosen != nil || AskedHere.hasAPlayer(results) else {
+                if let chosen {
+                    let click = Action.click(target: .element(chosen), button: .left, count: 1)
+                    guard let video = OpenThenAct.Opened.choice(click, on: results) else {
+                        return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
+                    }
+                    turnOpenedVideo = video
+                    return await actOnOpenedVideo(.init(rest: rest, intent: intent), soundBefore: nil, turnDeadline: turnDeadline,
+                                                  executedSteps: &executedSteps, generation: generation)
+                }
+                guard AskedHere.hasAPlayer(results) else {
                     return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
                 }
             default: break
@@ -5805,6 +5814,13 @@ public actor SessionCoordinator {
             turnOpenedVideo = OpenThenAct.Opened(name: before.elements.first { $0.id == pressed }.map(PlayByName.shownTitle), before: before)
         }
 
+        await actOnOpenedVideo(chain, soundBefore: soundBefore, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
+    }
+
+    private func actOnOpenedVideo(
+        _ chain: OpenThenAct.FollowUp, soundBefore: Bool?, turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
+    ) async {
+        let before = turnOpenedVideo?.before
         var isThere = false, isReady = false, isRevealed = false
         var ceiling = min(turnDeadline, timeSource.now().advanced(by: OpenThenAct.pageWait))
         while canContinueGeneration(generation) {
@@ -5846,13 +5862,11 @@ public actor SessionCoordinator {
         }
         guard canContinueGeneration(generation) else { return }
         diagnose("open then act player=\(isThere ? "yes" : "no") ready=\(isReady ? "yes" : "no")")
-        if !isThere, let now = currentObservation?.snapshot, turnOpenedVideo?.front(on: now) == .untold {
-            // Whatever is asked now would be done to a page that may not be the video's.
-            await finishHere(telling: AskedHere.notSureMessage, generation: generation)
-            return
+        guard isThere else {
+            return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
         }
 
-        if isThere, chain.pauses {
+        if chain.pauses {
             guard await pauses(isPlaying: isReady, wasSilent: soundBefore == false, chain.rest, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) else { return }
             await finishHere(telling: nil, generation: generation)
             return
@@ -5879,9 +5893,14 @@ public actor SessionCoordinator {
     /// page, the turn ends here and nothing is touched there.
     private func isOnTheVideo(generation: UInt64) async -> Bool {
         guard canContinueGeneration(generation) else { return false }
-        guard let video = turnOpenedVideo, let now = currentObservation?.snapshot, video.isLeft(on: now) else { return true }
-        diagnose("open then act: another page in front; nothing done there")
-        await finishHere(telling: video.leftMessage, generation: generation)
+        guard let video = turnOpenedVideo else { return true }
+        if let now = currentObservation?.snapshot, video.isLeft(on: now) {
+            diagnose("open then act: another page in front; nothing done there")
+            await finishHere(telling: video.leftMessage, generation: generation)
+            return false
+        }
+        guard video.wasSeen, currentObservation.map({ video.hasItsPlayer($0.snapshot) }) != true else { return true }
+        await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
         return false
     }
 
@@ -6641,9 +6660,12 @@ public actor SessionCoordinator {
                             shouldReplan = true
                             return .goesOn
                         }
-                        if followUp != nil, PlayerControls.usesPlayer(step.action, on: currentObservation?.snapshot), turnOpenedVideo == nil {
-                            await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
-                            return .turnOver
+                        if followUp != nil || turnOpenedVideo != nil, PlayerControls.usesPlayer(step.action, on: currentObservation?.snapshot) {
+                            guard let video = turnOpenedVideo, let now = currentObservation?.snapshot, video.hasItsPlayer(now) else {
+                                await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
+                                return .turnOver
+                            }
+                            turnOpenedVideo?.wasSeen = true
                         }
                         if step.origin != .fastPath, step.action == ScreenIntentResolver.mediaKey,
                            UnreadPage.refusesThePlayKey(for: transcript, audioPlaying: await dependencies.mediaPlayback?.isAudioPlaying()),
@@ -6754,6 +6776,9 @@ public actor SessionCoordinator {
                             if isDraftStep, PlannerRoundPolicy.movesFocus(step.action) { draftMovedFocus = true }
                             if step.origin != .fastPath, PlannerRoundPolicy.writesLongText(step.action) {
                                 wroteLongText = true
+                            }
+                            if followUp != nil, let before = screenBeforeStep, let video = OpenThenAct.Opened.choice(step.action, on: before) {
+                                turnOpenedVideo = video
                             }
                             ranThisAnswer.append(step.action)
                             switch step.action {
@@ -7299,6 +7324,9 @@ public actor SessionCoordinator {
                     return .turnOver
                 }
                 return .goesOn
+            }
+            if sawTerminal, let followUp, let video = turnOpenedVideo, !video.wasSeen, untoldRefusal == nil, unrecoveredFailure == nil {
+                return await actOnOpenedVideo(followUp, soundBefore: heardBefore, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
             }
             // "Done" over a page that was not read yet says nothing of the page.
             if sawTerminal, onlyAnswer == nil, soundBefore == nil || !PlaybackRequest.asks(transcript.text, opened: opened), untoldRefusal == nil, unrecoveredFailure == nil,
