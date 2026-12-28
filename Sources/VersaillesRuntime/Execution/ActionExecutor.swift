@@ -464,6 +464,7 @@ public struct ActionExecutor: Sendable {
     private let logSink: (any LogSink)?
     private let players: (any PlayerTelling)?
     private let mediaPlayback: (any MediaPlaybackProbing)?
+    private let now: @Sendable () -> Date
 
     /// - Parameters:
     ///   - textInserter: writes a whole text at the keyboard focus without keystrokes ("só colar o texto").
@@ -479,6 +480,7 @@ public struct ActionExecutor: Sendable {
     ///   - style: the person's "Como escrever" and "Onde agir" choices; read once at the start of every step.
     ///   - logSink: where a drag given up halfway is noted ("drag cancelled"). Without one nothing is logged.
     ///   - system: the one whose names `open` understands.
+    ///   - now: what the age of a reading of a player is measured against.
     public init(
         input: any InputDriver,
         applications: any ApplicationController,
@@ -498,7 +500,8 @@ public struct ActionExecutor: Sendable {
         players: (any PlayerTelling)? = nil,
         mediaPlayback: (any MediaPlaybackProbing)? = nil,
         system: HostSystem = .current,
-        stopsOnUserInput: @escaping @Sendable () -> Bool = { StopOnUserInput.isOn() }
+        stopsOnUserInput: @escaping @Sendable () -> Bool = { StopOnUserInput.isOn() },
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.system = system
         self.input = input
@@ -518,6 +521,7 @@ public struct ActionExecutor: Sendable {
         self.logSink = logSink
         self.players = players
         self.mediaPlayback = mediaPlayback
+        self.now = now
         self.interruptSession = InterruptSession(configuration: configuration, stopsOnUserInput: stopsOnUserInput)
     }
 
@@ -1374,7 +1378,7 @@ public struct ActionExecutor: Sendable {
             if let deletedItem { try await requireSame(deletedItem) }
             await tracker.use(.accessibility)
             if let resuming, let frame = resuming.silentPlayerFrame {
-                if !VideoPlayback.recent(resuming.playerReadAt) {
+                if !VideoPlayback.recent(resuming.playerReadAt, at: now()) {
                     guard await VideoPlayback.stillOffersPlay(on: approvedTarget, frame: frame, from: resuming.resumePosition, reader: accessibility)
                     else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
                 }
