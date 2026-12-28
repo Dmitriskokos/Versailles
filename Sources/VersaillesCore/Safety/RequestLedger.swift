@@ -26,7 +26,53 @@ public actor RequestLedger {
     /// The steps of this request that close something and were not refused.
     private var closings: Set<UUID> = []
 
+    /// A line typed into a terminal and not yet run: what the next Enter runs.
+    public struct ShellLine: Sendable {
+        public var text = ""
+        /// The request that was let type all of it with no question: its Enter is released too.
+        public var releasedTurn: UUID?
+        /// Something was pasted into it after a question: nobody here knows what.
+        public var holdsWhatNobodyRead = false
+    }
+
+    /// By the terminal's application. Kept from one request to the next: a line may be dictated in one and run in another.
+    private var shellLines: [String: ShellLine] = [:]
+    /// The terminal steps of this request as they were judged, until they are carried out.
+    private var judgedSteps: [UUID: (app: String, action: Action, allowed: Bool)] = [:]
+    private var judgedTurn: UUID?
+
     public init() {}
+
+    public func shellLine(in app: String) -> ShellLine? { shellLines[app] }
+
+    /// What the gate saw of a step bound for a terminal. Nothing changes in the line until it is carried out.
+    public func judged(_ step: UUID, _ action: Action, in app: String, turnID: UUID?, allowed: Bool) {
+        if judgedTurn != turnID { (judgedTurn, judgedSteps) = (turnID, [:]) }
+        judgedSteps[step] = (app, action, allowed)
+    }
+
+    /// `step` was carried out, asked about or not. A step that was refused never gets here, so the line stays as it was.
+    public func ran(_ step: UUID) {
+        guard let (app, action, allowed) = judgedSteps.removeValue(forKey: step) else { return }
+        switch action {
+        case let .typeText(text, _):
+            // With an Enter in it, the line ran as it was typed.
+            guard SafetyTextAnalysis.returnKeyCount(in: text) == 0 else { return shellLines[app] = nil }
+            var line = shellLines[app] ?? ShellLine()
+            line.releasedTurn = allowed && (line.text.isEmpty || line.releasedTurn == judgedTurn) ? judgedTurn : nil
+            line.text += text
+            shellLines[app] = line
+        // Shift+Return and the like only break the line in many programs: what was typed may still be waiting.
+        case let .press(combo) where !allowed && (combo.key == "v" || combo.key == "insert"):
+            var line = shellLines[app] ?? ShellLine()
+            (line.holdsWhatNobodyRead, line.releasedTurn) = (true, nil)
+            shellLines[app] = line
+        case let .press(combo) where combo.key == "return" && combo.modifiers.isEmpty || combo.modifiers == [.control] && ["c", "u"].contains(combo.key):
+            shellLines[app] = nil
+        default:
+            break
+        }
+    }
 
     private func start(_ turnID: UUID) {
         guard self.turnID != turnID else { return }

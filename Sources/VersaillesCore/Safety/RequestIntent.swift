@@ -295,6 +295,31 @@ struct RequestIntent {
             return system != .mac && keysOfAPC(modifiers) == keysOfAPC(typed.modifiers) && says(typed.key)
         }
     }
+    /// The words ask to press the keys of `combo`, or name them and nothing else: "control c", "dá enter", "seta para cima".
+    func namesTheKey(_ combo: KeyCombo, on system: HostSystem) -> Bool {
+        if dictates(combo, on: system) { return true }
+        return clauses.contains { clause in
+            var words = Set(clause.tokens).subtracting(Self.aroundAKey)
+            let modifiers = Set(words.compactMap { Self.modifierWords[$0] })
+            words.subtract(Self.modifierWords.keys)
+            let names = Set([combo.key]).union(Self.keyWords[combo.key] ?? []).union(Self.arrowWords[combo.key] ?? [])
+            return !clause.negated && modifiers == combo.modifiers && !words.isEmpty && words.isSubset(of: names)
+        }
+    }
+    private static let aroundAKey: Set<String> = [
+        "da", "de", "manda", "um", "uma", "o", "a", "tecla", "seta", "para", "pra", "no", "na", "terminal", "agora", "por", "favor", "please",
+        "the", "key", "arrow",
+    ]
+    private static let arrowWords: [String: Set<String>] = ["up": ["cima"], "down": ["baixo"], "left": ["esquerda"], "right": ["direita"]]
+
+    /// Every word of `text` is one the person said. As a command of a model's, also: nothing was denied, and no sign of the shell
+    /// joins or redirects anything.
+    func said(everyWordOf text: String, asCommand: Bool) -> Bool {
+        let heard = Set(Self.words(normalizedText)), words = Self.words(SafetyTextAnalysis.normalized(text))
+        guard !words.isEmpty, words.allSatisfy(heard.contains) else { return false }
+        return !asCommand || !text.contains(where: ";&|<>()`$".contains) && heard.isDisjoint(with: Self.negations)
+    }
+
     private static let modifierWords: [String: Modifier] = [
         "cmd": .command, "command": .command, "comando": .command, "shift": .shift, "option": .option, "alt": .option, "opt": .option,
         "control": .control, "ctrl": .control, "fn": .function, "function": .function,

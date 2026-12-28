@@ -160,6 +160,8 @@ public struct SessionAssembly: Sendable {
     /// The confirmation preferences the gate reads at every step: the app's defaults in production, an
     /// in-memory store in tests (so no test reads the machine's settings).
     let confirmationPreferences: any ConfirmationPreferencesStore
+    /// Kept across sessions: a line dictated into a terminal waits for its Enter after the session that typed it is over.
+    private let requestLedger = RequestLedger()
     private let controls: SystemControls
     /// Whether the Mac is playing sound: Core Audio in the app, a fixed answer in tests.
     private let mediaPlayback: any MediaPlaybackProbing
@@ -228,7 +230,7 @@ public struct SessionAssembly: Sendable {
     func makeGate() -> SafetyStepGate {
         SafetyStepGate(taintTracker: TaintTracker(), ownProcessIdentity: ShellIdentity.agent,
                        preferencesStore: confirmationPreferences, diagnostics: { ShortcutTrace.log($0) },
-                       readAround: { [accessibility] in await accessibility.surroundings(of: $0) })
+                       readAround: { [accessibility] in await accessibility.surroundings(of: $0) }, requestLedger: requestLedger)
     }
 
     /// Create a fresh stream subscription only for an explicitly invoked, authorized session.

@@ -158,7 +158,7 @@ public struct SafetyStepGate: StepGate {
     /// The confirmation tab of Ajustes, read at every evaluation so a change applies to the next step.
     public let preferencesStore: any ConfirmationPreferencesStore
     private let requestFactory: ConfirmationRequestFactory
-    private let requestLedger = RequestLedger()
+    private let requestLedger: RequestLedger
     private let redactor: PrivacyRedactor
     /// Gets one line when the gate asks or refuses (`SafetyLogFormatter.decisionLine`).
     private let diagnostics: (@Sendable (String) -> Void)?
@@ -178,8 +178,10 @@ public struct SafetyStepGate: StepGate {
         diagnostics: (@Sendable (String) -> Void)? = nil,
         readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)? = nil,
         longestSecondLook: Duration = .milliseconds(300),
-        system: HostSystem = .current
+        system: HostSystem = .current,
+        requestLedger: RequestLedger = RequestLedger()
     ) {
+        self.requestLedger = requestLedger
         self.system = system
         self.diagnostics = diagnostics
         self.readAround = readAround
@@ -192,6 +194,10 @@ public struct SafetyStepGate: StepGate {
             timeout: confirmationTimeout ?? safetyGate.policy.confirmationTimeout
         )
         self.redactor = PrivacyRedactor()
+    }
+
+    public func ran(_ step: ActionStep) async {
+        await requestLedger.ran(step.id)
     }
 
     public func evaluate(step: ActionStep, context: StepGateContext) async -> StepGateDecision {
@@ -742,8 +748,16 @@ public struct SafetyStepGate: StepGate {
     }
 
     private func decide(
-        _ step: ActionStep, in safetyContext: SafetyContext, input: SafetyStepGateInput, taint: TaintState, preferences: ConfirmationPreferences
+        _ step: ActionStep, in observed: SafetyContext, input: SafetyStepGateInput, taint: TaintState, preferences: ConfirmationPreferences
     ) async -> StepGateDecision {
+        var read = observed
+        let terminal = read.target.isShellSurface ? read.target.app?.bundleID : nil
+        if let terminal, let line = await requestLedger.shellLine(in: terminal) {
+            read.target.shellLine = line.text
+            read.target.shellLineIsUnread = line.holdsWhatNobodyRead
+            read.target.shellLineIsFromThisRequest = input.turnID != nil && line.releasedTurn == input.turnID
+        }
+        let safetyContext = read
         let evaluate = { (requestText: String?) in
             judge(step, in: safetyContext, input: input, taint: taint, preferences: preferences, requestText: requestText)
         }
@@ -774,6 +788,10 @@ public struct SafetyStepGate: StepGate {
         if evaluation.verdict != .block, let turnID = input.turnID, case let .press(combo) = step.read(at: safetyContext.target).action,
            combo.modifiers == [.command], combo.key == "q" || combo.key == "w" {
             await requestLedger.noteClosing(step.id, turnID: turnID)
+        }
+        if let terminal, evaluation.verdict != .block {
+            await requestLedger.judged(step.id, step.read(at: safetyContext.target).action, in: terminal, turnID: input.turnID,
+                                       allowed: evaluation.verdict == .allow)
         }
         if evaluation.verdict != .allow {
             diagnostics?(SafetyLogFormatter.decisionLine(for: evaluation, step: step, element: safetyContext.target.element))

@@ -62,13 +62,14 @@ struct LinuxDialogsTests {
         let app = AppRef(bundleID: "org.example.Builder", name: "Builder", pid: 7)
         let terminal = element("t", nil, .textArea, "AXTextArea", subrole: ScreenElement.terminalSubrole, of: app)
         let plain = element("t", nil, .textArea, "AXTextArea", of: app)
-        let typed = Action.typeText(text: "ls", into: nil)
+        // Words the person did not say: what they dictate is typed in a terminal with no question.
+        let typed = Action.typeText(text: "make", into: nil), said = "roda a compilação"
         for (field, asks) in [(terminal, true), (plain, false)] {
-            let decision = await decision(typed, on: window(of: app, [field], focused: "t"), said: "escreve ls")
+            let decision = await decision(typed, on: window(of: app, [field], focused: "t"), said: said)
             if case .allow = decision { #expect(!asks) } else { #expect(asks, "\(decision)") }
         }
         // Nobody knows where the keyboard is, and there is one in the window.
-        if case .allow = await decision(typed, on: window(of: app, [terminal]), said: "escreve ls") { Issue.record("typed in a window with a terminal") }
+        if case .allow = await decision(typed, on: window(of: app, [terminal]), said: said) { Issue.record("typed in a window with a terminal") }
         // A button beside it is only a button.
         let button = element("b", "Voltar", .button, "AXButton", of: app)
         let click = await decision(.click(target: .element(ElementID(rawValue: "b")), button: .left, count: 1), on: window(of: app, [terminal, button], focused: "t"), said: "clica em voltar")
