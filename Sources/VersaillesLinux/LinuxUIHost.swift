@@ -401,7 +401,6 @@ final class LinuxSettingsWindow: @unchecked Sendable {
         program.environment = ChildEnvironment.environment()
         let end = FileHandle(fileDescriptor: ends[1], closeOnDealloc: true)
         (program.standardInput, program.standardOutput) = (end, end)
-        way.readabilityHandler = { [weak self] in self?.read(Self.data(from: $0.fileDescriptor)) }
         // One that was ended by force did not say that it closed, and a test may have the microphone open.
         program.terminationHandler = { [weak self] _ in
             guard let self else { return }
@@ -423,7 +422,15 @@ final class LinuxSettingsWindow: @unchecked Sendable {
         }
         // Only the window keeps it: while it is ours too, nothing tells that the window is gone, and what is said to it piles up.
         try? end.close()
+        // A thread of its own, and no `readabilityHandler`: on Linux that is a libdispatch source over epoll, and the end of the
+        // socket, which every window that closes causes, can crash the whole process (see `PipeReader`, of the Claude Code process).
+        Thread.detachNewThread { [weak self, way] in
+            while case let data = Self.data(from: way.fileDescriptor), !data.isEmpty { self?.read(data) }
+        }
     }
+
+    /// The thread that reads keeps the socket: this ends it, and tells the window that nobody is there any more.
+    deinit { shutdown(way.fileDescriptor, Int32(SHUT_RDWR)) }
 
     var isOpen: Bool { program.isRunning }
     var isHeld: Bool { isOpen && lock.withLock { held } }
@@ -495,7 +502,6 @@ final class LinuxSettingsWindow: @unchecked Sendable {
     }
 
     private func read(_ data: Data) {
-        guard !data.isEmpty else { return way.readabilityHandler = nil }
         let lines = lock.withLock { () -> [Data] in
             heard += data
             let lines = heard.split(separator: 0x0A, omittingEmptySubsequences: false)

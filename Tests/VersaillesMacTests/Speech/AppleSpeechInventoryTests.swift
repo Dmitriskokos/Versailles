@@ -10,6 +10,9 @@ struct AppleSpeechInventoryTests {
     private final class System: @unchecked Sendable {
         let log = Locked<[String]>([]), reserved: Locked<[String]>
         let installed: [String], limit: Int, isBroken: Bool
+        // Its own queue and a clock that stands still: the shared queue and the Mac's real clock let another test or a
+        // busy machine make a question here give up at the production deadline.
+        let slot = TimeoutCallSlot(), clock = HandClock()
         init(installed: [String], reserved: [String] = [], limit: Int = 5, isBroken: Bool = false) {
             self.installed = installed
             self.reserved = Locked(reserved)
@@ -18,6 +21,7 @@ struct AppleSpeechInventoryTests {
         }
         var inventory: AppleSpeechInventory {
             AppleSpeechInventory(
+                slot: slot, clock: clock,
                 isSupported: { $0 != "xx_XX" },
                 status: { [self] in installed.contains($0) && reserved.value.contains($0) ? .installed : .needsDownload },
                 installed: { [self] in installed }, reserved: { [self] in reserved.value },
