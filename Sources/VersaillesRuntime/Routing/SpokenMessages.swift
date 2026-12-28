@@ -229,8 +229,9 @@ public enum SpokenMessages: Sendable {
         // asked are said only when that still fits.
         if let missingDecision {
             let why = decisionUnavailable(missingDecision, preferredLanguages: preferredLanguages, on: system)
-            // These sentences are longer words for words than the one below; measured on the pill of the Mac.
-            return system != .mac || "\(done) \(why)".count <= 119 ? "\(done) \(why)" : why
+            // These sentences are longer words for words than the one below; measured on the pill of the Mac, where the
+            // one of the local mode is the widest.
+            return system != .mac || "\(done) \(why)".count <= (missingDecision == .localMode ? 110 : 119) ? "\(done) \(why)" : "\(done) \(briefly(missingDecision, portuguese))"
         }
         // A quote brings wider text: less of it fits.
         let room = 110
@@ -244,6 +245,27 @@ public enum SpokenMessages: Sendable {
         let spare = room - message("“”").count
         guard spare >= 12, let remainder else { return unquoted }
         return message("“\(shortened(remainder.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: ")), maxCharacters: spare))”")
+    }
+
+    /// `decisionUnavailable` in fewer words, to fit the pill of the Mac beside what was already done.
+    private static func briefly(_ problem: DecisionProblem, _ portuguese: Bool) -> String {
+        func say(_ pt: String, _ en: String) -> String { portuguese ? pt : en }
+        let what: String
+        switch problem {
+        case .timedOut: return say("O modelo de decisão demorou demais. Tente de novo.", "The decision model took too long. Try again.")
+        case .rateLimited: return say("O modelo de decisão atingiu o limite. Espere um minuto.", "The decision model hit its limit. Wait a minute.")
+        case .serverDown: return say("O modelo de decisão está fora do ar.", "The decision model is down.")
+        case .notConfigured: what = say("Falta a chave de decisão", "The decision key is missing")
+        case .unreadableKey: what = say("Não consegui ler a chave de decisão", "I couldn't read the decision key")
+        case .localMode: what = say("O modo local está ligado", "Local mode is on")
+        case .refusedKey: what = say("A chave de decisão foi recusada", "The decision key was refused")
+        case .reconnectQuebraGalho: what = say("O QuebraGalho recusou o acesso", "QuebraGalho refused access")
+        case .openCode(.noBalance): what = say("O OpenCode está sem saldo", "OpenCode has no balance")
+        case .openCode(.goLimit): what = say("O plano Go chegou ao limite", "The Go plan hit its limit")
+        case .openCode(.modelOff): what = say("O modelo está desligado no OpenCode", "The model is off in OpenCode")
+        case .failed: what = say("O modelo de decisão não respondeu", "The decision model did not answer")
+        }
+        return what + say(": veja Ajustes › Provedores.", ": see Settings › Providers.")
     }
 
     /// The decision model gave no answer and no text model can take over.
