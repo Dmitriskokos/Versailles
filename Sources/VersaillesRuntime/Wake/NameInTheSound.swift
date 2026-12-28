@@ -43,8 +43,22 @@ public enum NameInTheSound {
     /// Whether `text` may be the name and nothing else.
     public static func mayBeTheNameAlone(_ text: String) -> Bool {
         let words = WakeText.tokens(in: text).map(\.normalized)
-        return (1...mostWordsOfTheName).contains(words.count) && !GivenNames.areCalled(in: words)
+        return (1...mostWordsOfTheName).contains(words.count) && !isAnotherWord(text) && !GivenNames.areCalled(in: words)
     }
+
+    /// Whether `text` opens with a word of its own that the sound takes for the name, as surely as a call: "versão",
+    /// "versatile", or a first word that ends as "versão" does, however it was written ("Persão", "Feição"). Not "não" nor
+    /// "então", which often open a request after a name nobody wrote. The name, written, calls as always.
+    static func isAnotherWord(_ text: String) -> Bool {
+        let tokens = WakeText.tokens(in: text)
+        guard let first = tokens.first else { return false }
+        // The second way is "Ver são".
+        if otherWords.contains(first.normalized) || otherWords.contains(tokens.prefix(2).map(\.normalized).joined()) { return true }
+        let written = text[first.range].lowercased()
+        return (written.hasSuffix("ão") || written.hasSuffix("ões")) && written != "não" && written != "então"
+    }
+
+    private static let otherWords: Set<String> = ["versao", "versoes", "versatil", "versateis", "version", "versions", "versatile"]
 
     /// Whether the first words of `text` call somebody else, however much they sound like the name: "Rafael, abre…", "Ei Siri".
     public static func isForSomebodyElse(_ text: String) -> Bool {
@@ -97,7 +111,7 @@ public enum NameInTheSound {
     public static func request(in text: String, score: Float, wordTimes: [UInt64]? = nil, voiceBegan: UInt64? = nil, isWhole: Bool = true,
                                actsAtOnce: (String) -> Bool) -> String? {
         let tokens = WakeText.tokens(in: text), mayGoToTheModel = score >= limitForTheModel
-        guard score >= limit, tokens.count <= UnwrittenName.mostWords else { return nil }
+        guard score >= limit, tokens.count <= UnwrittenName.mostWords, !isAnotherWord(text) else { return nil }
         func isAsked(_ rest: String) -> Bool {
             // "Presales me": one word, which asks for nothing unless it is a command.
             if WakeText.tokens(in: rest).count == 1, !CalledByName.isCommandInOneWord(rest) { return false }
