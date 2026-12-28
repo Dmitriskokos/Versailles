@@ -6,6 +6,9 @@ import VersaillesPlatform
 import VersaillesProviders
 import VersaillesRuntime
 
+/// Kept across sessions: a line dictated into a terminal waits for its Enter after the session that typed it is over.
+private let terminalLines = RequestLedger()
+
 /// Reads through `primary` first and falls back to `secondary` when the
 /// primary has no value. Writes always go to `primary`; removes hit both so
 /// a stale fallback copy cannot resurrect a deleted secret.
@@ -531,7 +534,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             ownProcessIdentity: agentIdentity(),
             preferencesStore: UserDefaultsConfirmationPreferencesStore(),
             diagnostics: { WindowsTrace.log($0) },
-            readAround: { [accessibility] in await accessibility.surroundings(of: $0) }
+            readAround: { [accessibility] in await accessibility.surroundings(of: $0) },
+            requestLedger: terminalLines
         )
         var controls = hooks.controls ?? SystemControls.linux(volume: listeningVolume)
         controls.hearsWithoutNetwork = { [weak self] in self?.hearsHere == true }

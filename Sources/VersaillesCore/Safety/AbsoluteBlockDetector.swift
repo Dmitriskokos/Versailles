@@ -283,6 +283,11 @@ public enum AbsoluteBlockDetector {
     /// Programs that run the command that follows them, and are not unwrapped above.
     private static let runningAnother: Set<String> = ["nice", "time", "timeout", "caffeinate", "watch", "stdbuf", "setsid", "ionice"]
 
+    /// One line of a shell that loses nothing and installs nothing: what may be pasted into a terminal with nobody reading it.
+    public static func isHarmlessShellLine(_ text: String, on system: HostSystem = .current) -> Bool {
+        !text.contains(where: \.isNewline) && !cannotBeUndone(text, on: system) && !SafetyTextAnalysis.normalizedShell(text).contains("install")
+    }
+
     /// Whether a command line may lose what does not come back, or change the system: asked about even with the terminal line off.
     static func cannotBeUndone(_ command: String, on system: HostSystem) -> Bool {
         command.split(whereSeparator: \.isNewline).map(String.init).contains { line in

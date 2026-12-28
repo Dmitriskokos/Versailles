@@ -325,6 +325,7 @@ public struct SessionGateEnrichment: StepGateContextEnrichmentProvider {
             containsShellSyntax: shellMarkers.contains { text.contains($0) },
             containsPaymentOrIdentityData: classification.containsPaymentCard
                 || PaymentAndIdentityData.containsBlockedValue(text),
-            hasLineBreak: text.contains(where: \.isNewline))
+            hasLineBreak: text.contains(where: \.isNewline),
+            isHarmlessLine: AbsoluteBlockDetector.isHarmlessShellLine(text))
     }
 }

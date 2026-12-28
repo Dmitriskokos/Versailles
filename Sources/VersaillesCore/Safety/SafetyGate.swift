@@ -409,6 +409,10 @@ public struct SafetyGate: Sendable {
         }
         switch step.action {
         case let .press(combo):
+            // What is pasted may run by itself: only one line that was looked at and loses nothing goes in unasked.
+            if combo.key == "v" && !combo.modifiers.isDisjoint(with: [.command, .control]) || combo.key == "insert" && combo.modifiers.contains(.shift) {
+                return context.clipboard?.isHarmlessLine == true && (intent.namesTheKey(combo, on: target.system) || intent.acts.contains(.paste))
+            }
             // Taking back a line that has not run loses nothing. With none waiting, the same key may end what is running.
             if combo.key == "delete" && !combo.modifiers.contains(.shift) || combo.modifiers == [.control] && ["c", "u"].contains(combo.key),
                target.shellLine?.isEmpty == false, intent.asksToTakeAway { return true }
@@ -416,7 +420,7 @@ public struct SafetyGate: Sendable {
             guard intent.namesTheKey(combo, on: target.system) || isEnter && combo.modifiers.isEmpty && target.shellLineIsFromThisRequest
             else { return false }
             // Only Enter runs the line that was typed.
-            return !isEnter || target.shellLine.map(waits) != true
+            return !isEnter || !target.shellLineIsUnread && target.shellLine.map(waits) != true
         case let .typeText(text, _):
             let runs = SafetyTextAnalysis.returnKeyCount(in: text) > 0
             // Their words, or only a listing. The grammar types what was dictated; a model's command is held to more.

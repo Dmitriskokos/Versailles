@@ -31,6 +31,8 @@ public actor RequestLedger {
         public var text = ""
         /// The request that was let type all of it with no question: its Enter is released too.
         public var releasedTurn: UUID?
+        /// Something was pasted into it after a question: nobody here knows what.
+        public var holdsWhatNobodyRead = false
     }
 
     /// By the terminal's application. Kept from one request to the next: a line may be dictated in one and run in another.
@@ -61,6 +63,10 @@ public actor RequestLedger {
             line.text += text
             shellLines[app] = line
         // Shift+Return and the like only break the line in many programs: what was typed may still be waiting.
+        case let .press(combo) where !allowed && (combo.key == "v" || combo.key == "insert"):
+            var line = shellLines[app] ?? ShellLine()
+            (line.holdsWhatNobodyRead, line.releasedTurn) = (true, nil)
+            shellLines[app] = line
         case let .press(combo) where combo.key == "return" && combo.modifiers.isEmpty || combo.modifiers == [.control] && ["c", "u"].contains(combo.key):
             shellLines[app] = nil
         default:

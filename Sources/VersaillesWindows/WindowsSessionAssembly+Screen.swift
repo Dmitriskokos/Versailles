@@ -4,6 +4,9 @@ import VersaillesPlatform
 import VersaillesRuntime
 import WinSDK
 
+/// Kept across sessions: a line dictated into a terminal waits for its Enter after the session that typed it is over.
+private let terminalLines = RequestLedger()
+
 // The ports of the screen, of the applications and of the gate.
 extension WindowsSessionAssembly {
     func connectScreen(to dependencies: inout SessionCoordinator.Dependencies) {
@@ -53,7 +56,8 @@ extension WindowsSessionAssembly {
             ownProcessIdentity: agentIdentity(),
             preferencesStore: UserDefaultsConfirmationPreferencesStore(),
             diagnostics: { WindowsTrace.log($0) },
-            readAround: { [accessibility] in await accessibility.surroundings(of: $0) }
+            readAround: { [accessibility] in await accessibility.surroundings(of: $0) },
+            requestLedger: terminalLines
         )
     }
 
