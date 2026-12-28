@@ -29,7 +29,9 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     // Local mode keeps the voice on this computer too.
     ("A transcrição e a voz são escolhidas à parte.", "A voz pela internet também fica desligada."),
     ("Transcription and voice are chosen separately.", "Voice over the internet is off too."),
-    ("volta após 60 segundos sem uso", "volta após 5 minutos sem uso"), ("freed after 60 seconds idle", "freed after 5 minutes idle"),
+    // Here, unlike on Windows, waiting for the name keeps the voice in the memory too (`LinuxParakeet.engine`).
+    ("volta após 60 segundos sem uso.", "volta após 60 segundos sem uso, a não ser com “Acionar pela voz” ligado."),
+    ("freed after 60 seconds idle.", "freed after 60 seconds idle, unless “Wake by voice” is on."),
     // No program outside a sandbox is asked for the microphone: without it there is none.
     ("Libere o microfone nas permissões para testar.", "Ligue um microfone para testar."),
     ("Allow the microphone in permissions to test.", "Connect a microphone to test."),
