@@ -19,10 +19,14 @@ struct LinuxPresenceTests {
         /// How long each wait to ask again was asked to be.
         var waits: [Duration] = []
         private var waiting: [CheckedContinuation<Void, Never>] = []
+        /// How many questions were answered, and the ones whose answer is still on its way.
+        private(set) var answered = 0
+        private(set) var held: [CheckedContinuation<Void, Never>] = []
+        private var holdsNext = false
         private(set) var presence: LinuxPresence!
 
         init() {
-            presence = LinuxPresence(probe: { await self.facts }, observe: { hear in
+            presence = LinuxPresence(probe: { await self.answer() }, observe: { hear in
                 self.deliver = hear
                 return {}
             }, limit: .seconds(30), sleep: { duration in await self.wait(duration) })
@@ -32,6 +36,20 @@ struct LinuxPresenceTests {
         private func wait(_ duration: Duration) async {
             waits.append(duration)
             await withCheckedContinuation { waiting.append($0) }
+        }
+
+        /// The next question is answered with what the system says as it is asked, and only when ``answerOldest()`` lets it arrive.
+        func holdNext() { holdsNext = true }
+        func answerOldest() { held.removeFirst().resume() }
+
+        private func answer() async -> LinuxPresence.Facts? {
+            let facts = facts
+            if holdsNext {
+                holdsNext = false
+                await withCheckedContinuation { held.append($0) }
+            }
+            answered += 1
+            return facts
         }
 
         /// Lets the next wait end, once there is one: what asks has read by then.
@@ -153,6 +171,71 @@ struct LinuxPresenceTests {
         bench.facts = .init(locked: true, onScreen: true)
         bench.deliver(.screenLocked)
         bench.presence.extensionSaysHere()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(bench.presence.absences == [.locked])
+    }
+
+    @Test("An older answer that says locked keeps the refusal and is asked again at once, and until answered", arguments: [true, false])
+    @MainActor func olderLockedAnswer(isAnsweredAtOnce: Bool) async {
+        let bench = Told()
+        await until { bench.answered == 1 }
+        bench.facts = .init(locked: true, onScreen: true)
+        bench.deliver(.screenLocked)
+        // Asked while locked, and answered only after the unlock and the word of the extension.
+        bench.holdNext()
+        let asked = Task { await bench.presence.confirmPresent() }
+        await until { !bench.held.isEmpty }
+        bench.facts = isAnsweredAtOnce ? .init(locked: false, onScreen: true) : nil
+        bench.deliver(.screenUnlocked)
+        bench.presence.extensionSaysHere()
+        bench.answerOldest()
+        #expect(await !asked.value)
+        if !isAnsweredAtOnce {
+            await until { !bench.waits.isEmpty }
+            #expect(bench.presence.absences == [.locked])
+            bench.facts = .init(locked: false, onScreen: true)
+            await bench.step()
+        }
+        await until { bench.presence.isPresent }
+        #expect(bench.changes == [false, true, false, true])
+    }
+
+    @Test("A lock right after an unlock stays, whatever an older answer said", arguments: [true, false])
+    @MainActor func lockRightAfterUnlock(olderSaidLocked: Bool) async {
+        let bench = Told()
+        await until { bench.answered == 1 }
+        bench.facts = .init(locked: olderSaidLocked, onScreen: true)
+        bench.holdNext()
+        let asked = Task { await bench.presence.confirmPresent() }
+        await until { !bench.held.isEmpty }
+        bench.deliver(.screenUnlocked)
+        bench.facts = .init(locked: true, onScreen: true)
+        bench.deliver(.screenLocked)
+        bench.answerOldest()
+        #expect(await !asked.value)
+        for _ in 0..<100 { await Task.yield() }
+        #expect(bench.presence.absences == [.locked])
+    }
+
+    @Test("A lock that lands while it is asked again stays")
+    @MainActor func lockWhileAskedAgain() async {
+        let bench = Told()
+        await until { bench.answered == 1 }
+        bench.facts = .init(locked: true, onScreen: true)
+        bench.holdNext()
+        let asked = Task { await bench.presence.confirmPresent() }
+        await until { !bench.held.isEmpty }
+        bench.facts = .init(locked: false, onScreen: true)
+        bench.deliver(.screenUnlocked)
+        bench.holdNext()
+        bench.answerOldest()
+        _ = await asked.value
+        // Asked again, and answered "unlocked" only after a new lock.
+        await until { !bench.held.isEmpty }
+        bench.facts = .init(locked: true, onScreen: true)
+        bench.deliver(.screenLocked)
+        bench.answerOldest()
+        await until { bench.answered == 3 }
         for _ in 0..<100 { await Task.yield() }
         #expect(bench.presence.absences == [.locked])
     }
