@@ -10,6 +10,8 @@ final class LongPage: AccessibilityReader, @unchecked Sendable {
     struct Rest: Sendable {
         /// What each part after the first adds.
         var parts: [[ScreenElement]]
+        var changesAt: Int?
+        var onObservation: (@Sendable (String?) -> Void)?
         /// How the reading of the whole page goes: to its end, never to it, to it only when begun again, or to a part that
         /// does not come back.
         var ends = Ends.always
@@ -24,11 +26,18 @@ final class LongPage: AccessibilityReader, @unchecked Sendable {
 
     func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot {
         var page = try await base.snapshot(query)
-        guard let sweep = query.sweep else { return page }
+        guard let sweep = query.sweep else {
+            rest.onObservation?(page.windowTitle)
+            return page
+        }
         let (part, isBegunAgain) = reads.withLock { reads in
             if reads.sweeps.last != sweep { (reads.sweeps, reads.parts) = (reads.sweeps + [sweep], 0) }
             reads.parts += 1
             return (reads.parts, reads.sweeps.count > 1)
+        }
+        if part == rest.changesAt, !isBegunAgain {
+            page.windowTitle = "Outra aba"
+            base.setSnapshots([page], frontmost: page.app)
         }
         if rest.ends == .onceBegunAgain, !isBegunAgain {
             page.truncated = true
@@ -76,6 +85,18 @@ struct PageReadInPartsTests {
 
     private static func waited(_ result: Harness.Outcome) -> Bool {
         result.log.contains { $0.hasPrefix("whole page waited") } && result.pill.contains(SpokenMessages.readingThePage())
+    }
+
+    @Test(arguments: [1, 2])
+    func aDifferentTabNeedsANewObservationAndDecision(part: Int) async {
+        let titles = PortableLock(initialState: [String?]())
+        let rest = LongPage.Rest(parts: [Self.filler(2)], changesAt: part, onObservation: { title in
+            titles.withLock { $0.append(title) }
+        })
+        let result = await Harness.run("another tab", request: "envia o formulário", snapshot: Self.page(),
+                                       shape: [.click("eSend")], route: .planner, nextRound: [], long: rest)
+        #expect(result.executed.isEmpty && result.confirmationsAsked == 0)
+        #expect(titles.withLock { $0.contains("Outra aba") })
     }
 
     @Test(arguments: risky)

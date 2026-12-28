@@ -29,13 +29,16 @@ extension PageInstructionScanning {
 
 /// What the reading of a document's tree found so far.
 public struct PageInstructionScan: Sendable, Equatable {
+    /// Where the reader actually found this part, which can change between two calls into the same application.
+    public let document: ScreenDocument
     public var assessment: ScreenInstructionAssessment
     /// False while part of the page was not read: finding nothing says nothing yet.
     public var isWhole: Bool
     /// How many elements were read, in all the parts.
     var elements = 0
 
-    public init(assessment: ScreenInstructionAssessment, isWhole: Bool) {
+    public init(document: ScreenDocument, assessment: ScreenInstructionAssessment, isWhole: Bool) {
+        self.document = document
         self.assessment = assessment
         self.isWhole = isWhole
     }
