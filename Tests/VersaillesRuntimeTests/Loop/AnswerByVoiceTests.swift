@@ -11,7 +11,7 @@ import VersaillesTestSupport
 struct AnswerByVoiceTests {
     private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
-        private var playing: Bool? = false, asked = 0
+        private var playing: Bool? = false, asked = 0, calls = 0
         private var call: Bool?
         private var tells = true
         init(call: Bool? = false) { self.call = call }
@@ -24,7 +24,8 @@ struct AnswerByVoiceTests {
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
         func isAnySoundPlaying() async -> Bool? { lock.withLock { asked += 1; return playing } }
         var timesAsked: Int { lock.withLock { asked } }
-        func isInACall() async -> Bool? { lock.withLock { call } }
+        var callsAsked: Int { lock.withLock { calls } }
+        func isInACall() async -> Bool? { lock.withLock { calls += 1; return call } }
     }
 
     /// The volume of this Mac. `answers`: what becomes of being asked for silence.
@@ -302,6 +303,11 @@ struct AnswerByVoiceTests {
         await bench.staysAsking()
         // The person does what it says, and says it again.
         await bench.plays(false)
+        // The sound and the call are checked independently. Let the watch see the call end as well.
+        if sound.silence == .inACall {
+            let before = bench.playback.callsAsked
+            #expect(await waitUntil { bench.playback.callsAsked > before })
+        }
         bench.time.advance(by: .seconds(3))
         await bench.say("sim")
         await bench.settle()
@@ -318,14 +324,18 @@ struct AnswerByVoiceTests {
         let bench = Bench(["Comprar"], silencing: silencing, call: false)
         let turn = await bench.ask()
         await bench.listening()
-        // Nobody spoke until this word, which the sound that comes with it tells from one said here.
-        let said = bench.times(of: yes.words, yes.heard)
+        // A quiet reading can land just after the word begins. It must not cover the end as well.
+        var said = bench.times(of: yes.words, yes.heard)
+        await bench.plays(false)
         if silencing == .silent {
             bench.playback.play(true)
             #expect(await waitUntil { bench.silencer?.log == ["silence"] })
         } else {
             await bench.plays(true)
         }
+        // The watch has heard the word, even if it has already turned down the volume.
+        bench.time.advance(by: .milliseconds(150))
+        said[said.count - 1] = bench.time.host
         await bench.say(yes.words, at: said)
         await bench.settle()
         #expect(await waitUntil { await bench.overlay.hints.count == 1 })
