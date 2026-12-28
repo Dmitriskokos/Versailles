@@ -43,6 +43,19 @@ public struct CitedApplicationFinder: Sendable {
         return CitedApplication(displayName: application.displayName, bundleID: application.bundleID, isOpen: isOpen)
     }
 
+    /// The application that "abre `name`" opens here, as the grammar reads it: a window is placed for the very one that opens, also
+    /// when only a piece of its name was said. Nil when asking to open it would ask which one, or do anything else.
+    func application(openedBy name: String, on system: HostSystem) -> CitedApplication? {
+        let now = Date()
+        let order = Transcript(id: UUID(), text: "abre " + name, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                               providerID: "window", origin: .typed)
+        let opening = FastPathEngine(appResolver: applications, system: system)
+            .evaluate(transcript: order, sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        guard opening.route == .local, opening.remainder == nil, opening.actions.count == 1, case let .openApplication(opened) = opening.actions[0],
+              let application = applications.resolveExactApplication(named: opened) else { return nil }
+        return CitedApplication(displayName: application.displayName, bundleID: application.bundleID, isOpen: openBundleIDs().contains(application.bundleID))
+    }
+
     /// "The browser": the one in front, and with none there the one of the system, which may be closed.
     func browser(front: AppRef?) -> CitedApplication? {
         if let front, let bundleID = front.bundleID, KnownApplications.isBrowser(bundleID) {

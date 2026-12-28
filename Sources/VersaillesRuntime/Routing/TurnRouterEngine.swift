@@ -509,7 +509,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         case .planner where !fast.actions.isEmpty:
             // Compound request: the FastPath closed its first step (opening an app). It runs now; the
             // model plans the rest from the screen that step leaves, never from the stale one.
-            let steps = fast.actions.enumerated().map { index, action in
+            let place = placement(leftBy: fast)
+            var steps = fast.actions.enumerated().map { index, action in
                 let kind = index < fast.actionItemKinds.count ? fast.actionItemKinds[index] : nil
                 var step = ActionStep(
                     id: UUID(), action: action,
@@ -517,10 +518,15 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
                     origin: .fastPath,
                     provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration)
                 )
-                if index == fast.actions.count - 1 { step.remainingOrder = fast.remainder }
+                if index == fast.actions.count - 1, place == nil { step.remainingOrder = fast.remainder }
                 return step
             }
             metrics.totalDuration = started.duration(to: clock.now)
+            if let place {
+                steps.append(ActionStep(id: UUID(), action: place, origin: .fastPath,
+                                        provenance: Self.provenance(for: place, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration)))
+                return .steps(steps, metrics: metrics, route: .local)
+            }
             var planned: [PlannedStep] = steps.map { .action($0) }
             if generator == nil, jevOnly == nil {
                 // Without a text model nobody can plan the rest: do the first step, then say so plainly.
@@ -632,6 +638,15 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         // Where Windows has no Store, the program of its calculator does not spell the word out.
         guard let program = app?.bundleID?.lowercased() else { return false }
         return program.contains("calculator") || program.hasSuffix(#"\win32calc.exe"#)
+    }
+
+    /// "Abre o Notas. Coloca ele na direita": what is left after an opening, when all it asks is where that window goes. It is
+    /// read by `WindowRequest` with the application in front, and no model is asked.
+    private func placement(leftBy fast: FastPathDecision) -> Action? {
+        guard case let .openApplication(name)? = fast.actions.last, let rest = fast.remainder,
+              let app = fastPath.appResolver?.resolveExactApplication(named: name) else { return nil }
+        let opened = AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0)
+        return WindowRequest.placement(of: opened, rest, applications: fastPath.appResolver, on: fastPath.system).map(Action.press)
     }
 
     /// The steps that place or hide a window (`WindowRequest`).
