@@ -12,6 +12,9 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("O Windows não guardou a chave, e nada foi alterado.", "O chaveiro do sistema não guardou a chave, e nada foi alterado. Salve de novo e, se ele pedir uma senha, digite-a."),
     ("Windows did not store the key, and nothing was changed.", "The system keyring did not store the key, and nothing was changed. Save again and, if it asks for a password, type it."),
     ("é do Windows ou dos programas", "é do sistema ou dos programas"), ("belongs to Windows or to", "belongs to the system or to"),
+    // Ctrl+Alt with a function key leaves the desktop.
+    ("com outra tecla, ou só uma de F1 a F11.", "com outra tecla (não Ctrl+Alt+F1–F12), ou só uma de F1 a F11."),
+    ("with another key, or one of F1 to F11 alone.", "with another key (not Ctrl+Alt+F1–F12), or one of F1 to F11 alone."),
     ("troca o idioma do teclado no Windows", "troca o idioma do teclado"), ("changes the keyboard language in Windows", "changes the keyboard language"),
     ("PC com Windows", "Computador com Linux"),
     ("Pede ao Windows", "Pede ao sistema"), ("Asks Windows", "Asks the system"),
