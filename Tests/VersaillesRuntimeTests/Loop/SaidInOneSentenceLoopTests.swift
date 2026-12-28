@@ -3,6 +3,13 @@ import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
 
+/// The key that puts a window away on the system the tests run on.
+#if os(Windows)
+private let minimize = "key minimize-window"
+#else
+private let minimize = "key m"
+#endif
+
 @Suite("One sentence, each thing once: on the screen", .timeLimit(.minutes(5)))
 struct SaidInOneSentenceLoopTests {
     private static func page(_ title: String, browser: VideoBrowser) -> VideoStand.Page {
@@ -40,8 +47,8 @@ struct SaidInOneSentenceLoopTests {
     }
 
     @Test("a scroll and a key said together are both done, with no model", arguments: [
-        ("rola pra baixo e minimiza a janela", ["other", "key m"]), ("próxima aba e rola pra baixo", ["key tab", "other"]),
-        ("scroll down and minimize the window", ["other", "key m"]), ("next tab and scroll down", ["key tab", "other"]),
+        ("rola pra baixo e minimiza a janela", ["other", minimize]), ("próxima aba e rola pra baixo", ["key tab", "other"]),
+        ("scroll down and minimize the window", ["other", minimize]), ("next tab and scroll down", ["key tab", "other"]),
     ])
     func bothDone(_ text: String, _ done: [String]) async {
         let did = await VideoSession.say(text, .init(browser: VideoBrowser.all[0], isList: true))
