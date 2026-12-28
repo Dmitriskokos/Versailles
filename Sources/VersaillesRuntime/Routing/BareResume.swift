@@ -37,8 +37,10 @@ extension TurnRouterEngine {
         }
         func unknown() -> RouteDecision { answer(SpokenMessages.pauseUnknown(preferredLanguages: languages)) }
         if context.videoPlayback == .playing { return answer(SpokenMessages.alreadyPlaying(preferredLanguages: languages)) }
+        // A just-paused browser can keep its audio output open after the media key.
+        let residualSound = video == nil && context.audioPlaying == true && context.mediaKeyPause?.allows(true) == true
         switch ScreenIntentResolver(on: plannerPromptBuilder.configuration.system)
-            .resolve(.media(.play), on: snapshot, audioPlaying: context.audioPlaying) {
+            .resolve(.media(.play), on: snapshot, audioPlaying: residualSound ? false : context.audioPlaying) {
         case .alreadyDone:
             return answer(SpokenMessages.alreadyPlaying(preferredLanguages: languages))
         case let .actions(actions) where actions != [ScreenIntentResolver.mediaKey]:
@@ -52,7 +54,7 @@ extension TurnRouterEngine {
             case .stopped: return local([ScreenIntentResolver.mediaKey])
             case .open, nil:
                 guard let pause = context.mediaKeyPause else { return context.openPlayer == nil ? nil : unknown() }
-                guard context.audioPlaying == false, pause.isCurrent else { return unknown() }
+                guard pause.allows(context.audioPlaying), pause.isCurrent else { return unknown() }
                 return local([ScreenIntentResolver.mediaKey], pause: pause)
             }
         }

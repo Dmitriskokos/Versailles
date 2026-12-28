@@ -1251,7 +1251,7 @@ public struct ActionExecutor: Sendable {
                 }
                 let playing = await mediaPlayback?.isAudioPlaying()
                 try Task.checkCancellation()
-                guard playing == false, pause.take() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                guard pause.allows(playing), pause.take() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
             }
             try await input.execute(.press(key))
             await tracker.markEffectApplied()

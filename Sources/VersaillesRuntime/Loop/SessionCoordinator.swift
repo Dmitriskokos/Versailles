@@ -9063,7 +9063,8 @@ public actor SessionCoordinator {
     private func noteThePause(_ action: Action, target: ScreenElement?, heard: Bool?) async {
         let isKey = action == ScreenIntentResolver.mediaKey
         if isKey, !turnGoesOn, turnIntent == .media(.pause) || heard == true {
-            dependencies.recentRequest.pause.keep(await openPrograms() ?? [], at: timeSource.now())
+            let pausedAt = timeSource.now()
+            dependencies.recentRequest.pause.keep(await openPrograms() ?? [], at: pausedAt, heard: heard == true)
         } else if isKey || turnGoesOn && AfterStep.isClick(action) {
             dependencies.recentRequest.pause.spend()
         } else if AfterStep.isClick(action) {

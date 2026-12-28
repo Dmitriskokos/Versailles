@@ -563,12 +563,15 @@ public struct StepProvenance: Hashable, Codable, Sendable {
 package final class MediaKeyPause: Sendable, Hashable {
     package let programs: Set<Int32>
     private let check: @Sendable (Bool) -> Bool
+    private let mayStillSound: @Sendable () -> Bool
 
-    package init(programs: Set<Int32>, check: @escaping @Sendable (Bool) -> Bool) {
+    package init(programs: Set<Int32>, mayStillSound: @escaping @Sendable () -> Bool = { false }, check: @escaping @Sendable (Bool) -> Bool) {
+        self.mayStillSound = mayStillSound
         self.programs = programs
         self.check = check
     }
 
+    package func allows(_ playing: Bool?) -> Bool { playing == false || playing == true && mayStillSound() }
     package var isCurrent: Bool { check(false) }
     package func take() -> Bool { check(true) }
     package static func == (lhs: MediaKeyPause, rhs: MediaKeyPause) -> Bool { lhs === rhs }

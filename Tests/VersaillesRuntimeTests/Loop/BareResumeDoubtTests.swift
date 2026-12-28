@@ -285,6 +285,18 @@ struct BareResumeDoubtTests {
         await desk.harness.coordinator.stop()
     }
 
+    @Test(arguments: ["continua", "continue"], [1, 3, 5, 8, 10, 11])
+    func theAudioOutputCanStayOpenAfterTheKey(text: String, seconds: Int) async {
+        let desk = Desk(sound: true, running: [Self.chrome])
+        #expect(await desk.say(text == "continue" ? "pause" : "pausa") == 1)
+        desk.harness.time.advance(by: .seconds(seconds))
+        await desk.speakers.set(true)
+        #expect(await desk.say(text) == (seconds <= 10 ? 2 : 1))
+        await desk.speakers.set(false)
+        #expect(await desk.say(text) == 2)
+        await desk.harness.coordinator.stop()
+    }
+
     @Test func onlyTheLatestAttemptCanUseThePause() throws {
         let pause = PendingPause()
         let now = ContinuousClock.now

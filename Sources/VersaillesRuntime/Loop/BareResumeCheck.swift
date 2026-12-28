@@ -8,11 +8,15 @@ final class PendingPause: @unchecked Sendable {
     private var programs: Set<Int32> = []
     private var expires: ContinuousClock.Instant?
     private var request: UUID?
+    private var soundUntil: ContinuousClock.Instant?
 
-    func keep(_ programs: Set<Int32>, at time: ContinuousClock.Instant) {
+    func keep(_ programs: Set<Int32>, at time: ContinuousClock.Instant, heard: Bool = false) {
         lock.withLock {
             request = nil
+            button = nil
             self.programs = programs
+            // Safari may keep the audio output running for about 7.5 seconds after the pause.
+            soundUntil = heard ? time.advanced(by: .seconds(10)) : nil
             expires = time.advanced(by: .seconds(30 * 60))
         }
     }
@@ -56,7 +60,8 @@ final class PendingPause: @unchecked Sendable {
             }
             let id = UUID()
             request = id
-            return MediaKeyPause(programs: programs) { [weak self] consume in
+            let until = soundUntil
+            return MediaKeyPause(programs: programs, mayStillSound: { until.map { now() <= $0 } ?? false }) { [weak self] consume in
                 guard let self else { return false }
                 return self.lock.withLock {
                     guard self.request == id else { return false }
