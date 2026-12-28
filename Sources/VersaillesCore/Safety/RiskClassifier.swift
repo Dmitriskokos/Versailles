@@ -1054,11 +1054,12 @@ public enum RiskClassifier {
     /// "Transferir arquivos", "Transferência de dados", "Transfer call": what is moved is a file, a photo, data or a call, and no money
     /// and no other payment is named. Who receives it says nothing: "Transferir para Dados Ltda" moves money.
     static func movesThingsOnly(_ text: String) -> Bool {
-        let words = RequestIntent.words(text)
+        let figures = TextNormalizer.normalizeNumberWords(text)
+        let words = RequestIntent.words(figures)
         let verbs = words.indices.filter { PurchaseClick.moving.contains(words[$0]) }
-        let priced = SafetyTextAnalysis.withoutZeroPrices(text, setApart: true)
+        let priced = SafetyTextAnalysis.withoutZeroPrices(figures, setApart: true)
         return !verbs.isEmpty && verbs.allSatisfy { PurchaseClick.movesAThing(words, at: $0) }
-            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(priced) && !namesMoney(priced)
+            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(priced) && !namesMoney(priced) && !ChargeNotice.isWarned(by: text)
     }
 
     /// Money, a balance, or what is kept and spent as money, with no amount needed.

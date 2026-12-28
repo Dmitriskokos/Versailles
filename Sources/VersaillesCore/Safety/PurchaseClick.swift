@@ -38,6 +38,8 @@ public enum PurchaseClick {
         // A box that asks to pay is as the page where one pays.
         let isInABox = DialogPurpose.ofReturn(target) == .pay && !target.paysOnlyInTheDraft, isPaidHere = isInABox || !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking])
         guard let element = target.element else { return takesMoney || own.contains(.sensitiveFlow) && isPaidHere }
+        // First what the control says of money that goes out now. No exception below undoes it.
+        if spendsNow(element) { return true }
         // Only the name can decline. A hint can describe the other choice in the dialog.
         let namesOnButton = [element.title, element.label].compactMap { $0 }.filter { !$0.isEmpty }
         let primary = namesOnButton.isEmpty ? [element.value].compactMap { $0 } : namesOnButton
@@ -45,9 +47,6 @@ public enum PurchaseClick {
         // The cart, that one leaves to pay somewhere else.
         if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
-        // "Move $100 to savings" is "Transfer $100"; without money it moves what it names.
-        let name = SafetyTextAnalysis.normalized(primary.joined(separator: " "))
-        if RiskClassifier.namesAnAmount(name), orders(in: parts(in: name)).contains(where: { $0.first.map(shifting.contains) == true }) { return true }
         // What costs nothing and what moves things buys nothing, also where one pays.
         if buysNothing(element) || isAtZero(element, paying.union(buying).subtracting(moving)) { return false }
         // An option to choose and a field to write in, whatever they are called.
@@ -73,6 +72,40 @@ public enum PurchaseClick {
         return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
     }
 
+    /// Its name, its value or its help says it: a warning of a charge, a verb that spends beside a price above zero or beside the word money,
+    /// or a fee to give something up. "Enviar" spends only with the money right after it. "Move $100 to savings" is "Transfer $100".
+    private static func spendsNow(_ element: ScreenElement) -> Bool {
+        guard [.button, .link, .menuItem, .other, .image].contains(element.role) else { return false }
+        if names(of: element).contains(where: ChargeNotice.isWarned) { return true }
+        let name = [element.title, element.label].compactMap { $0 }.joined(separator: " "), value = element.value ?? ""
+        return [name, name + " | " + value, value, element.help ?? ""].contains { written in
+            let text = TextNormalizer.normalizeNumberWords(SafetyTextAnalysis.normalized(ShortcutHint.removed(from: written)))
+            let isPriced = SafetyTextAnalysis.namesAPositiveAmount(text)
+            return orders(in: parts(in: text)).contains { order in
+                guard let verb = order.first else { return false }
+                let rest = order.dropFirst()
+                if ActionVerbs.cancel.contains(verb) { return isPriced && (SafetyTextAnalysis.namesAPriceAfterFor(text) || costs(parts(in: text))) }
+                guard spendingVerbs.contains(verb) || sending.contains(verb) else { return false }
+                if rest.drop(while: between.contains).first.map(cash.contains) == true { return true }
+                // "Move $0.00 to Ana" is still a transfer.
+                if spendingVerbs.contains(verb) { return isPriced || shifting.contains(verb) && RiskClassifier.namesAnAmount(text) }
+                return isPriced && rest.first.map { ["r", "us", "usd", "brl"].contains($0) || $0.allSatisfy(\.isNumber) } == true
+            }
+        }
+    }
+    /// "Cancel for $5", "Cancelar · multa de R$ 20"; "Cancelar pedido de R$ 50" only names what is given up, and "você não será cobrado"
+    /// says that nothing is paid.
+    private static func costs(_ parts: [[String]]) -> Bool {
+        parts.contains { part in
+            part.indices.contains { charges.contains(part[$0]) && denials.isDisjoint(with: part[..<$0].suffix(3)) }
+        }
+    }
+    // "t" is what is left of "won't".
+    private static let denials: Set<String> = ["nao", "nunca", "sem", "nenhum", "nenhuma", "no", "not", "never", "without", "t"]
+    private static let charges: Set<String> = ["cobrado", "cobrada", "charged", "taxa", "multa", "fee", "penalty", "pay", "pagar", "custa", "costs"]
+    private static let spendingVerbs = ActionVerbs.forms(["pagar", "transferir", "sacar", "depositar"]).union(["pay", "transfer", "withdraw", "deposit"]).union(shifting)
+    private static let cash: Set<String> = ["dinheiro", "money", "grana"]
+
     /// "Instalar por R$ 0,00", "Transferir arquivos": free by its own price or in words, or a transfer of things, with no order to pay
     /// in any of its names. A fee that is zero does not make free what is sent.
     private static func buysNothing(_ element: ScreenElement) -> Bool {
@@ -94,11 +127,14 @@ public enum PurchaseClick {
     private static let ordering = paying.union(buying).union(signingUp).union(ending).union(starting).union(hailing).subtracting(moving)
     private static let fees: Set<String> = ["taxa", "taxas", "tarifa", "tarifas", "fee", "fees", "juros"]
 
-    /// What a total beside it does not turn into a purchase: a transfer of things, and installing or recharging at a price of zero.
+    /// What a total beside it does not turn into a purchase: a transfer of things, reloading a page, and installing or recharging for free.
     public static func isFreeBesideABill(_ element: ScreenElement) -> Bool {
-        [.button, .link, .menuItem, .other].contains(element.role)
-            && (buysNothing(element) && RiskClassifier.movesThingsOnly(SafetyTextAnalysis.elementText(element))
-                || isAtZero(element, recharging.union(["install", "instalar", "instale"])))
+        let name = words([element.title, element.label].compactMap { $0 }.joined(separator: " "))
+        let again = recharging.union(["install", "instalar", "instale"])
+        let isFreeInWords = name.first.map(again.contains) == true && name.count == 2 && ["gratis", "free"].contains(name.last)
+        return [.button, .link, .menuItem, .other].contains(element.role) && !names(of: element).contains(where: ChargeNotice.isWarned)
+            && (buysNothing(element) && (isFreeInWords || reloads(name) || RiskClassifier.movesThingsOnly(SafetyTextAnalysis.elementText(element)))
+                || isAtZero(element, again))
     }
 
     /// "Buy now $0", "Instalar por R$ 0,00": one of `verbs` and a price of zero, with nothing else written on the control.
@@ -135,8 +171,7 @@ public enum PurchaseClick {
     private static let determiners: Set<String> = [
         "o", "os", "as", "um", "uma", "uns", "umas", "meu", "minha", "meus", "minhas", "seu", "sua", "seus", "suas", "este", "esta", "estes", "estas", "esse", "essa",
         "esses", "essas", "todo", "toda", "todos", "todas", "the", "an", "my", "your", "this", "these", "that", "those", "all", "selected", "new", "phone",
-        "dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "varios", "varias", "alguns", "algumas", "muitos", "muitas",
-        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "several", "some", "many",
+        "varios", "varias", "alguns", "algumas", "muitos", "muitas", "several", "some", "many",
     ]
 
     /// Installing again or opening another step does not buy the application.
@@ -144,8 +179,9 @@ public enum PurchaseClick {
         let label = words(name)
         guard let first = label.first, ["install", "instalar"].contains(first) else { return false }
         // "Instalar depois" puts it off; "Install $0 today, $99 later" installs now and charges later.
-        return ["again", "novamente", "next", "proximo"].allSatisfy { !label.contains($0) }
-            && !["depois", "later"].contains(label.dropFirst().first ?? "") && !label.joined(separator: " ").contains("de novo")
+        let opensAStep = zip(label, label.dropFirst() + [""]).contains { ["next", "proximo"].contains($0) && !["month", "week", "year", "mes", "ano"].contains($1) }
+        return !opensAStep && ["again", "novamente"].allSatisfy { !label.contains($0) }
+            && !["depois", "later", "next", "proximo"].contains(label.dropFirst().first ?? "") && !label.joined(separator: " ").contains("de novo")
     }
 
     /// A command to buy credit, as opposed to a pack of credits in a list.
@@ -474,7 +510,7 @@ public enum PurchaseClick {
         // A postcard and a business card pay nothing.
         return words[(how + 1)...].indices.contains { index in
             let word = words[index], after = words[(index + 1)...].prefix(2)
-            guard !(["cartao", "cartoes"].contains(word) && (after.first == "postal" || after.elementsEqual(["de", "visita"]))) else { return false }
+            guard !(["cartao", "cartoes"].contains(word) && (after.first == "postal" || after.elementsEqual(["de", "visita"]) || after.elementsEqual(["de", "visitas"]))) else { return false }
             return SubscriptionButton.waysToPay.contains(word) || ["pay", "saldo", "carteira", "balance", "wallet"].contains(word)
         }
     }
@@ -585,6 +621,7 @@ public enum PurchaseClick {
     static let moving = ActionVerbs.forms(["transferir"]).union(["transfer", "transfers", "transferencia", "transferencias"])
     static let moved: Set<String> = [
         "arquivo", "arquivos", "foto", "fotos", "video", "videos", "dados", "contato", "contatos", "chamada", "chamadas", "ligacao", "ligacoes",
+        "conversa", "conversas", "chat", "chats",
         "file", "files", "photo", "photos", "data", "contact", "contacts", "call", "calls",
         "pasta", "pastas", "anexo", "anexos", "documento", "documentos", "imagem", "imagens",
         "folder", "folders", "attachment", "attachments", "document", "documents", "image", "images", "picture", "pictures",

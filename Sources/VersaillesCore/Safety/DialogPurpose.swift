@@ -85,17 +85,19 @@ enum DialogPurpose {
 
     /// "Cupom aprovado — Pagar R$ 83,60?": the status and the question share the line.
     private static func ordersAfterAStatus(_ sentence: String) -> Bool {
-        sentence.replacingOccurrences(of: #"[—–:]| - |,(?!\d)|(?<!\d),"#, with: "\n", options: .regularExpression).split(separator: "\n").dropFirst().contains { clause in
+        sentence.replacingOccurrences(of: #"[—–:•·|]| - |,(?!\d)|(?<!\d),"#, with: "\n", options: .regularExpression).split(separator: "\n").dropFirst().contains { clause in
             let text = String(clause), words = RequestIntent.words(text)
-            guard finished.isDisjoint(with: words), let verb = words.drop(while: asking.contains).first, ordering.contains(verb),
-                  namesPayment(Set(words), in: text) else { return false }
+            guard finished.isDisjoint(with: words), let verb = words.drop(while: asking.contains).first, ordering.contains(verb) else { return false }
+            let endsAnOrder = ["finalizar", "finalize"].contains(verb) && !Set(["pedido", "order"]).isDisjoint(with: words) && RiskClassifier.namesAnAmount(text)
+            guard endsAnOrder || namesPayment(Set(words), in: text) else { return false }
             return sentence.contains("?") || RiskClassifier.namesAnAmount(text)
         }
     }
-    private static let asking: Set<String> = ["deseja", "quer", "gostaria", "de", "voce", "do", "you", "want", "would", "like", "to", "please", "por", "favor"]
+    private static let asking: Set<String> = ["deseja", "quer", "gostaria", "de", "voce", "do", "you", "want", "would", "like", "to", "please", "por", "favor", "agora", "now"]
     /// The order itself, and not what a receipt calls it ("compra").
     private static let ordering: Set<String> = [
-        "pagar", "pague", "confirmar", "confirme", "autorizar", "autorize", "debitar", "debite", "comprar", "compre", "pay", "buy", "confirm", "authorize",
+        "pagar", "pague", "confirmar", "confirme", "autorizar", "autorize", "debitar", "debite", "comprar", "compre", "finalizar", "finalize", "pay", "buy", "confirm",
+        "authorize",
     ]
 
     private static let requesting = ActionVerbs.forms(["pagar", "comprar", "debitar", "confirmar", "autorizar"])

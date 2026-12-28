@@ -411,6 +411,15 @@ enum SafetyTextAnalysis {
     }
     private static let zeroPrice = #"(?:(?:r|us|u|a|c|nz|hk|mx)?\$|€|£|¥|\b(?:brl|usd|eur|gbp))\s?0+(?:[.,]0+)*(?![.,]?\d)"#
         + #"|(?<![\d.,])0+(?:[.,]0+)*\s?(?:(?:€|£|\$)(?!\s?\d)|(?:brl|usd|eur|gbp|reais|real|dolares|dolar|dollars?|euros?)\b)"#
+    /// An amount of money above zero, whatever else is written.
+    static func namesAPositiveAmount(_ text: String) -> Bool {
+        RiskClassifier.namesAnAmount(SecretPatternMatcher.replacingMatches(pattern: zeroPrice, in: text, template: " ").text)
+    }
+    /// "por R$ 0,99", "for $5": what is paid to have it done.
+    static func namesAPriceAfterFor(_ text: String) -> Bool {
+        let priced = SecretPatternMatcher.replacingMatches(pattern: zeroPrice, in: text, template: " ").text
+        return priced.range(of: #"\b(?:por|for) +(?:(?:(?:r|us|u|a|c|nz|hk|mx)?\$|€|£|¥|(?:brl|usd|eur|gbp)\b) ?\d|\d[\d.,]* ?(?:€|(?:reais|real|brl|usd|eur|gbp|dolares|dolar|dollars?|euros?)\b))"#, options: .regularExpression) != nil
+    }
     static func chargesLater(_ text: String) -> Bool { containsAnyTerm(text, laterCharges) }
     private static let laterCharges = [
         "trial", "teste", "experimente", "experimentar", "avaliacao", "depois", "then", "after", "primeiro", "first", "mes", "month", "ano", "year",
