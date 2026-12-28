@@ -8,7 +8,7 @@ import Foundation
 /// `RiskClassifier` calls "payment" whatever speaks of money, and that keeps deciding what nobody asked for. This one is about what the
 /// person did ask for: to follow somebody, to look at an order or to cancel an appointment buys nothing.
 public enum PurchaseClick {
-    /// A new instruction in the help of an otherwise unchanged button must be judged before using an earlier approval.
+    /// A new instruction in the help or the value of an otherwise unchanged control must be judged before using an earlier approval.
     public static func describesPayment(_ help: String?) -> Bool {
         guard let help, !help.isEmpty else { return false }
         if ChargeNotice.asksToPay(help) || ChargeNotice.speaksOfMoney(help) { return true }
