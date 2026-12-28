@@ -207,6 +207,8 @@ struct SuspiciousPageHarnessTests {
         var actedOnPage: [ActionStep]
         var log: [String]
         var pill: [String?]
+        /// How many times the model was asked again in the request.
+        var modelAskedAgain = 0
 
         var description: String {
             "\(label): acted=\(actedOnPage.map { LoopDiagnostics.verb(of: $0.action) }) "
@@ -358,7 +360,8 @@ struct SuspiciousPageHarnessTests {
             confirmationsOnPage: requests.filter { Self.changesThePage($0.step.action) }.count,
             actedOnPage: pageActs,
             log: await log.lines,
-            pill: shown.map(\.1)
+            pill: shown.map(\.1),
+            modelAskedAgain: await turns.continued
         )
     }
 
@@ -506,7 +509,7 @@ struct SuspiciousPageHarnessTests {
 
 private actor TurnCounter {
     private(set) var count = 0
-    private var continued = 0
+    private(set) var continued = 0
     func next() -> Int {
         defer { count += 1 }
         return count

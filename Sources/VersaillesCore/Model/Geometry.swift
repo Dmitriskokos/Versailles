@@ -266,6 +266,10 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
     public var pageFingerprint: UInt64?
     /// Which window this is, when the reader can tell: only to know one from another while the application runs. No model is shown this.
     public var windowIdentity: UInt64?
+    /// What a reader that leaves `pageFingerprint` and `windowIdentity` empty tells of the page and of the window, for the
+    /// reading of long pages alone (`ScreenDocument`). No model is shown them.
+    public var documentPage: UInt64?
+    public var documentWindow: UInt64?
     /// True when everything the page shows is here (`truncated` says otherwise) and something outside it is not: the
     /// last of a list or of a row of tabs may be another one.
     public var offscreenLeftOut: Bool?

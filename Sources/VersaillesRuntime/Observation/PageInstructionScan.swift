@@ -62,55 +62,64 @@ struct PageScanCache {
         var isReadAgain = false
     }
 
-    private(set) var order: [ScreenDocument] = []
-    private var entries: [ScreenDocument: Entry] = [:]
+    /// Oldest first, each under the document it was begun for.
+    private var entries: [(document: ScreenDocument, entry: Entry)] = []
     let capacity: Int
 
     init(capacity: Int = 8) {
         self.capacity = max(1, capacity)
     }
 
-    subscript(document: ScreenDocument) -> Entry? { entries[document] }
+    var order: [ScreenDocument] { entries.map(\.document) }
+
+    private func index(_ document: ScreenDocument) -> Int? {
+        entries.lastIndex { $0.document.isSame(as: document) }
+    }
+
+    subscript(document: ScreenDocument) -> Entry? {
+        get { index(document).map { entries[$0].entry } }
+        set {
+            guard let at = index(document), let newValue else { return }
+            entries[at].entry = newValue
+        }
+    }
 
     mutating func insert(_ entry: Entry, for document: ScreenDocument) {
-        if entries[document] == nil { order.append(document) }
-        entries[document] = entry
-        while order.count > capacity {
-            let dropped = order.removeFirst()
-            entries.removeValue(forKey: dropped)
-        }
+        if let at = index(document) { return entries[at].entry = entry }
+        entries.append((document, entry))
+        while entries.count > capacity { entries.removeFirst() }
     }
 
     /// What a reading in parts already passed may be other now.
     mutating func changed(_ document: ScreenDocument) {
-        guard entries[document]?.latest?.isWhole != true else { return }
-        entries[document]?.changed = true
+        guard self[document]?.latest?.isWhole != true else { return }
+        self[document]?.changed = true
     }
 
     /// The query of the next part. The first one asked for after a change begins the page again, once.
     mutating func nextQuery(for document: ScreenDocument) -> AccessibilityQuery? {
-        if let entry = entries[document], entry.changed, !entry.isReadAgain {
+        if let entry = self[document], entry.changed, !entry.isReadAgain {
             readAgain(document)
-            entries[document]?.isReadAgain = true
+            self[document]?.isReadAgain = true
         }
-        return entries[document]?.query
+        return self[document]?.query
     }
 
     /// Begins the reading again, keeping what was found.
     mutating func readAgain(_ document: ScreenDocument) {
-        entries[document]?.query.sweep = UUID()
-        entries[document]?.idleParts = 0
-        entries[document]?.parts = 1
+        self[document]?.query.sweep = UUID()
+        self[document]?.idleParts = 0
+        self[document]?.parts = 1
     }
 
     mutating func forget(_ document: ScreenDocument) {
-        entries.removeValue(forKey: document)?.first.cancel()
-        order.removeAll { $0 == document }
+        guard let at = index(document) else { return }
+        entries.remove(at: at).entry.first.cancel()
     }
 
     /// Takes in a part of the reading named `sweep`. `counts`: it is one more, and was not cut short for another reading.
     mutating func update(_ document: ScreenDocument, sweep: UUID?, with part: PageInstructionScan, counts: Bool) {
-        guard var entry = entries[document], entry.query.sweep == sweep else { return }
+        guard var entry = self[document], entry.query.sweep == sweep else { return }
         var part = part
         // The last part of a reading in parts with a change in the middle is not the last: the page is read once more.
         if entry.changed, !entry.isReadAgain, entry.latest != nil { part.isWhole = false }
@@ -121,19 +130,18 @@ struct PageScanCache {
             entry.idleParts = entry.latest?.elements == part.elements ? entry.idleParts + 1 : 0
         }
         entry.latest = part
-        entries[document] = entry
+        self[document] = entry
     }
 
     /// A part that could not be read is one of the few there are: an application that is gone is not asked forever.
     mutating func partFailed(_ document: ScreenDocument, sweep: UUID?) {
-        guard entries[document]?.query.sweep == sweep else { return }
-        entries[document]?.parts += 1
+        guard self[document]?.query.sweep == sweep else { return }
+        self[document]?.parts += 1
     }
 
     mutating func removeAll() {
-        for entry in entries.values { entry.first.cancel() }
+        for (_, entry) in entries { entry.first.cancel() }
         entries.removeAll()
-        order.removeAll()
     }
 }
 

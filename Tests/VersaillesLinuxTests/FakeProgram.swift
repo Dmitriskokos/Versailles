@@ -26,6 +26,8 @@ final class FakeProgram: Sendable {
     private let count = Mutex(Count())
     private let inTurn = DispatchQueue(label: "fake.program")
     private let heard: @Sendable (_ method: String, Count) -> Void
+    /// The address of the web page a thing is, by its path; nil: it is no page.
+    private let address: @Sendable (String) -> String?
 
     var counted: Count { count.withLock { $0 } }
 
@@ -33,8 +35,9 @@ final class FakeProgram: Sendable {
     /// - Parameter heard: told of each question once it is answered.
     init(labels: Int, inGroupsOf group: Int? = nil, pace: useconds_t = 1_000, silent: Set<String> = [], gone: Set<String> = [],
          heard: @escaping @Sendable (_ method: String, Count) -> Void = { _, _ in },
-         name: @escaping @Sendable (String) -> String = { _ in "Label" }) {
-        (self.labels, self.heard) = (labels, heard)
+         name: @escaping @Sendable (String) -> String = { _ in "Label" },
+         address: @escaping @Sendable (String) -> String? = { _ in nil }) {
+        (self.labels, self.heard, self.address) = (labels, heard, address)
         (self.group, self.pace, self.silent, self.gone, self.name) = (group, pace, silent, gone, name)
         var ends: [Int32] = [-1, -1]
         socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue | SOCK_CLOEXEC.rawValue), 0, &ends)
@@ -90,7 +93,7 @@ final class FakeProgram: Sendable {
         switch method {
         // Showing and visible.
         case "GetState": return "([uint32 \(1 << 25 | 1 << 30), 0],)"
-        case "GetRole": return "(uint32 \(isWindow ? AccessibleKind.frame : path.hasPrefix("/g/") ? 39 : 29),)"
+        case "GetRole": return "(uint32 \(isWindow ? AccessibleKind.frame : address(path) != nil ? AccessibleKind.webDocument : path.hasPrefix("/g/") ? 39 : 29),)"
         case "GetInterfaces": return "(['org.a11y.atspi.Accessible'],)"
         case "GetExtents": return "((0, 0, 100, 100),)"
         case "GetChildren":
@@ -104,6 +107,7 @@ final class FakeProgram: Sendable {
             }
             guard !paths.isEmpty else { return "(@a(so) [],)" }
             return "([" + paths.map { "('\(window.program)', objectpath '\($0)')" }.joined(separator: ", ") + "],)"
+        case "GetAttributeValue": return address(path).map { "('\($0)',)" }
         case "Get": return "(<'\(name(path))'>,)"
         default: return nil
         }

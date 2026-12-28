@@ -56,6 +56,23 @@ struct LinuxSweepTests {
         #expect(after.counted.asked == before.counted.asked)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aPageStaysItselfUnderAnotherTitle() async {
+        let address = Mutex("https://example.com/inbox")
+        let program = FakeProgram(labels: 3, pace: 0, address: { path in path == "/a/1" ? address.withLock { $0 } : nil })
+        let bus = AccessibilityBus(way: program.way), pages = PageIdentities()
+        let tree = await read(program, bus, sweep: nil, limit: 100)
+        let first = await pages.identity(in: tree, title: "Inbox", on: bus)
+        var asked = program.counted.asked
+        #expect(first != nil)
+        // Nothing more is asked while the title stays.
+        #expect(await pages.identity(in: tree, title: "Inbox", on: bus) == first && program.counted.asked == asked)
+        #expect(await pages.identity(in: tree, title: "(1) Inbox", on: bus) == first && program.counted.asked == asked + 2)
+        address.withLock { $0 = "https://example.com/settings" }
+        asked = program.counted.asked
+        let other = await pages.identity(in: tree, title: "Settings", on: bus)
+        #expect(other != nil && other != first && program.counted.asked == asked + 2)
+    }
+
     @Test(.timeLimit(.minutes(1))) func whatNeverAnswersIsNotTakenForRead() async {
         let program = FakeProgram(labels: 20, pace: 0, silent: ["/a/5"])
         let bus = AccessibilityBus(way: program.way), id = UUID()

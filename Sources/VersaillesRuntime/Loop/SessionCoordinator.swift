@@ -9557,9 +9557,9 @@ public actor SessionCoordinator {
 
     /// False when the reading belongs to a different page and this step needs a new decision.
     private func mergePageReading(_ reading: PageInstructionScan?, for document: ScreenDocument) -> Bool {
-        guard suspiciousPage.front == document else { return false }
+        guard suspiciousPage.front?.isSame(as: document) == true else { return false }
         guard let reading else { return true }
-        guard reading.document == document else { return false }
+        guard reading.document.mayBeSame(as: document) else { return false }
         if suspiciousPage.merge(fullReading: reading.assessment, isWhole: reading.isWhole, for: document) {
             diagnose("suspicious page marked source=fullTree signals=[\(suspiciousPage.signals.joined(separator: ","))]")
         }
