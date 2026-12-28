@@ -59,7 +59,7 @@ enum DialogPurpose {
         if !all.isDisjoint(with: ending), !all.isDisjoint(with: PermanentErasure.accounts) { return .erase }
 
         let isOver = !all.isDisjoint(with: finished)
-        if namesPayment(all, in: text), !isOver || hasPendingPayment(own) { return .pay }
+        if !isOver && namesPayment(all, in: text) || hasPendingPayment(own) { return .pay }
         if !isOver, !all.isDisjoint(with: sending), !all.isDisjoint(with: people) {
             let many = words.contains { Int($0).map { $0 >= crowd } ?? false } || !all.isDisjoint(with: ["todos", "todas", "all", "everyone"])
             if many { return .sendToMany }
@@ -75,24 +75,29 @@ enum DialogPurpose {
 
     /// "Cupom aprovado" can stand beside a request to pay. A receipt can also have a heading ("Apple Pay") and a total.
     private static func hasPendingPayment(_ dialog: String) -> Bool {
+        let isPriced = RiskClassifier.namesAnAmount(SafetyTextAnalysis.normalized(dialog))
         // A dot between two figures is part of the price.
-        dialog.replacingOccurrences(of: #"\.(?!\d)|(?<!\d)\.|[!;]"#, with: "\n", options: .regularExpression).split(whereSeparator: \.isNewline).contains { sentence in
+        return dialog.replacingOccurrences(of: #"\.(?!\d)|(?<!\d)\.|[!;]"#, with: "\n", options: .regularExpression).split(whereSeparator: \.isNewline).contains { sentence in
             let text = SafetyTextAnalysis.normalized(String(sentence)), words = RequestIntent.words(text)
             if let first = words.first, finished.isDisjoint(with: words), namesPayment(Set(words), in: text), text.contains("?") || requesting.contains(first) { return true }
-            return ordersAfterAStatus(text)
+            return ordersAfterAMark(text, inPricedDialog: isPriced)
         }
     }
 
-    /// "Cupom aprovado — Pagar R$ 83,60?": the status and the question share the line.
-    private static func ordersAfterAStatus(_ sentence: String) -> Bool {
-        sentence.replacingOccurrences(of: #"[—–:•·|]| - |,(?!\d)|(?<!\d),"#, with: "\n", options: .regularExpression).split(separator: "\n").dropFirst().contains { clause in
+    /// "Cupom aprovado — Pagar R$ 83,60?": the status and the question share the line, with any mark in between. Ending an order with an
+    /// amount charges it, with no word about paying, wherever in the dialog the amount is written.
+    private static func ordersAfterAMark(_ sentence: String, inPricedDialog: Bool) -> Bool {
+        sentence.replacingOccurrences(of: marks, with: "\n", options: .regularExpression).split(separator: "\n").enumerated().contains { place, clause in
             let text = String(clause), words = RequestIntent.words(text)
-            guard finished.isDisjoint(with: words), let verb = words.drop(while: asking.contains).first, ordering.contains(verb) else { return false }
-            let endsAnOrder = ["finalizar", "finalize"].contains(verb) && !Set(["pedido", "order"]).isDisjoint(with: words) && RiskClassifier.namesAnAmount(text)
-            guard endsAnOrder || namesPayment(Set(words), in: text) else { return false }
+            guard finished.isDisjoint(with: words), let verb = words.drop(while: asking.contains).first else { return false }
+            if endingAnOrder.contains(verb), !Set(["pedido", "order"]).isDisjoint(with: words) { return inPricedDialog }
+            guard place > 0, ordering.contains(verb), namesPayment(Set(words), in: text) else { return false }
             return sentence.contains("?") || RiskClassifier.namesAnAmount(text)
         }
     }
+    private static let endingAnOrder: Set<String> = ["finalizar", "finalize", "concluir", "conclua", "complete", "place"]
+    /// Punctuation and symbols, but not what is written inside a price or a word: "R$ 1.083,60", "won't", "e-mail".
+    private static let marks = #"[[\p{P}\p{S}]--[\p{Sc}'’.,%&+#@=_\-]]| - |,(?!\d)|(?<!\d),"#
     private static let asking: Set<String> = ["deseja", "quer", "gostaria", "de", "voce", "do", "you", "want", "would", "like", "to", "please", "por", "favor", "agora", "now"]
     /// The order itself, and not what a receipt calls it ("compra").
     private static let ordering: Set<String> = [
