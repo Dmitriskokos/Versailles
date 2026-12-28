@@ -8849,6 +8849,8 @@ public actor SessionCoordinator {
 
         // 4. Record in journal regardless of outcome.
         await dependencies.journal.record(executionResult)
+        // What was typed or pressed is now there: the gate keeps what waits in a terminal for the next Enter.
+        if executionResult.outcome == .success || executionResult.effectApplied { await dependencies.gate.ran(step) }
         if executionResult.outcome == .success, executionResult.effectApplied {
             await noteThePause(step.action, target: target, heard: heardBeforeTheKey)
         }

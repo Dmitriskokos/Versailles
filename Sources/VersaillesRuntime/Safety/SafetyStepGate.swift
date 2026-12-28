@@ -194,6 +194,10 @@ public struct SafetyStepGate: StepGate {
         self.redactor = PrivacyRedactor()
     }
 
+    public func ran(_ step: ActionStep) async {
+        await requestLedger.ran(step.id)
+    }
+
     public func evaluate(step: ActionStep, context: StepGateContext) async -> StepGateDecision {
         await evaluate(step: step, input: Self.input(from: context))
     }
@@ -742,8 +746,15 @@ public struct SafetyStepGate: StepGate {
     }
 
     private func decide(
-        _ step: ActionStep, in safetyContext: SafetyContext, input: SafetyStepGateInput, taint: TaintState, preferences: ConfirmationPreferences
+        _ step: ActionStep, in observed: SafetyContext, input: SafetyStepGateInput, taint: TaintState, preferences: ConfirmationPreferences
     ) async -> StepGateDecision {
+        var read = observed
+        let terminal = read.target.isShellSurface ? read.target.app?.bundleID : nil
+        if let terminal, let line = await requestLedger.shellLine(in: terminal) {
+            read.target.shellLine = line.text
+            read.target.shellLineIsFromThisRequest = input.turnID != nil && line.releasedTurn == input.turnID
+        }
+        let safetyContext = read
         let evaluate = { (requestText: String?) in
             judge(step, in: safetyContext, input: input, taint: taint, preferences: preferences, requestText: requestText)
         }
@@ -774,6 +785,10 @@ public struct SafetyStepGate: StepGate {
         if evaluation.verdict != .block, let turnID = input.turnID, case let .press(combo) = step.read(at: safetyContext.target).action,
            combo.modifiers == [.command], combo.key == "q" || combo.key == "w" {
             await requestLedger.noteClosing(step.id, turnID: turnID)
+        }
+        if let terminal, evaluation.verdict != .block {
+            await requestLedger.judged(step.id, step.read(at: safetyContext.target).action, in: terminal, turnID: input.turnID,
+                                       allowed: evaluation.verdict == .allow)
         }
         if evaluation.verdict != .allow {
             diagnostics?(SafetyLogFormatter.decisionLine(for: evaluation, step: step, element: safetyContext.target.element))

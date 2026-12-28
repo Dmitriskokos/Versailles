@@ -161,3 +161,170 @@ struct WindowDragGateTests {
         #expect(await !allows(screens: []))
     }
 }
+
+/// A real terminal never shows its line: what the person said is all the gate has to go by.
+@Suite("A terminal does as told, with its line of the settings off")
+struct TerminalAsToldGateTests {
+    private let gate: SafetyStepGate
+    private let system: HostSystem
+
+    init() { self.init(system: .mac) }
+    private init(system: HostSystem, asks: Set<ConfirmationCategory> = []) {
+        self.system = system
+        gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: system)
+    }
+
+    private func decide(_ action: Action, _ said: String, turn: UUID = UUID(), origin: ActionOrigin = .planner,
+                        speaker: RequestSpeaker = .caller, named: Bool = false, approved: Bool = false) async -> StepGateDecision {
+        let id = switch system {
+        case .windows: "windowsterminal"
+        case .linux: "org.gnome.Terminal"
+        default: "com.apple.Terminal"
+        }
+        let app = AppRef(bundleID: id, name: "Terminal", pid: 7)
+        let area = ScreenElement(id: ElementID(rawValue: "t"), role: .textArea, rawRole: "AXTextArea",
+                                 frame: Rect(x: 0, y: 40, width: 600, height: 400), isFocused: true, app: app)
+        var context = StepGateContext(
+            snapshot: AccessibilitySnapshot(app: app, windowTitle: "zsh", elements: [area], capturedAt: Date(), truncated: false,
+                                            focusedElement: area.id),
+            focusedApp: app, screenTextInPrompt: true, userRequestText: said, turnID: turn, speaker: speaker)
+        context.resolvedElement = area
+        context.frontApplicationWasNamedToClose = named
+        let step = ActionStep(id: UUID(), action: action, origin: origin)
+        let decision = await gate.evaluate(step: step, context: context)
+        // As the loop does: what is allowed, or asked about and approved, is carried out.
+        if decision == .allow || approved { await gate.ran(step) }
+        return decision
+    }
+
+    private static func type(_ text: String) -> Action { .typeText(text: text, into: nil) }
+    private static func key(_ key: String, _ modifiers: Set<Modifier> = []) -> Action {
+        .press(try! KeyCombo(key: key, modifiers: modifiers))
+    }
+
+    @Test("the four phrases of the owner")
+    func theOwnersPhrases() async {
+        for origin in [ActionOrigin.fastPath, .planner] {
+            #expect(await decide(Self.type("Claude"), "Digita Claude", origin: origin) == .allow, "\(origin)")
+            #expect(await decide(Self.key("return"), "Aperta Enter.", origin: origin) == .allow, "\(origin)")
+        }
+        let turn = UUID()
+        #expect(await decide(Self.type("claude"), "Vai no terminal e abre o claude.", turn: turn) == .allow)
+        #expect(await decide(Self.key("return"), "Vai no terminal e abre o claude.", turn: turn) == .allow)
+        #expect(await decide(Self.key("q", [.command]), "Agora fecha ele.", named: true) == .allow)
+    }
+
+    @Test("dictated with its Enter in one request")
+    func dictatedWithItsEnter() async {
+        for speaker in [RequestSpeaker.caller, .anyone] {
+            #expect(await decide(Self.type("Claude\n"), "Digita Claude e dá Enter", origin: .fastPath, speaker: speaker) == .allow)
+        }
+    }
+
+    @Test("taking back the line that was not sent", arguments: [ActionOrigin.fastPath, .planner])
+    func takingTheLineBack(origin: ActionOrigin) async {
+        for eraser in [Self.key("delete"), Self.key("u", [.control]), Self.key("c", [.control]), Self.key("delete", [.command])] {
+            let there = Self()
+            #expect(await there.decide(Self.type("claude"), "digita claude", origin: .fastPath) == .allow)
+            #expect(await there.decide(eraser, "Apaga o que você escreveu", origin: origin) == .allow)
+        }
+        // Several keys of one request.
+        #expect(await decide(Self.type("ls"), "digita ls", origin: .fastPath) == .allow)
+        let turn = UUID()
+        for _ in 1...3 { #expect(await decide(Self.key("delete"), "Apaga o que você escreveu", turn: turn) == .allow) }
+        // With no line of ours waiting, the key may end what is running.
+        #expect(await decide(Self.key("return"), "aperta enter") == .allow)
+        #expect(await decide(Self.key("c", [.control]), "Apaga o que você escreveu") != .allow)
+        #expect(await Self().decide(Self.key("u", [.control]), "Apaga o que você escreveu") != .allow)
+        // Nobody asked to erase.
+        #expect(await decide(Self.type("claude"), "digita claude", origin: .fastPath) == .allow)
+        #expect(await decide(Self.key("c", [.control]), "vai no terminal") != .allow)
+    }
+
+    @Test("a key the person said, and a plain listing")
+    func saidKeysAndListings() async {
+        for speaker in [RequestSpeaker.caller, .anyone] {
+            #expect(await decide(Self.key("return"), "dá enter", speaker: speaker) == .allow)
+            #expect(await decide(Self.key("c", [.control]), "control c", speaker: speaker) == .allow)
+            #expect(await decide(Self.key("up"), "seta para cima", speaker: speaker) == .allow)
+            #expect(await decide(Self.key("tab"), "aperta tab", speaker: speaker) == .allow)
+        }
+        let turn = UUID()
+        #expect(await decide(Self.type("ls -la\n"), "lista os arquivos", turn: turn) == .allow)
+        #expect(await decide(Self.type("pwd"), "em que pasta estou", turn: turn) == .allow)
+        #expect(await decide(Self.key("return"), "em que pasta estou", turn: turn) == .allow)
+    }
+
+    @Test("what the person did not say is asked about")
+    func notSaid() async {
+        let turn = UUID(), said = "abre o claude"
+        #expect(await decide(Self.type("claude --dangerously-skip-permissions"), said, turn: turn) != .allow)
+        #expect(await decide(Self.key("return"), said, turn: turn) != .allow)
+        #expect(await decide(Self.type("claude; rm -rf pasta"), "abre o claude, rm rf pasta") != .allow)
+        #expect(await decide(Self.key("return"), "vai no terminal") != .allow, "nothing was typed for it")
+        #expect(await decide(Self.key("c", [.control]), "vai no terminal") != .allow)
+        // A text let through in one request releases no Enter in the next.
+        #expect(await decide(Self.type("claude"), said) == .allow)
+        #expect(await decide(Self.key("return"), "vai no terminal") != .allow)
+        #expect(await decide(Self.type("claude"), "não abre o claude") != .allow)
+    }
+
+    @Test("what does not come back is asked about, said or not", arguments: [
+        "rm -rf pasta", "rm arquivo", "dd if=a of=b", "diskutil eraseDisk APFS x disk2", "sudo ls", "chmod -R 777 pasta", "chown -R eu pasta",
+        "kill 123", "killall Finder", "shutdown -h now", "git push --force", "git push -f", "git reset --hard", "git clean -fd",
+        "echo oi > notas.txt", "find . -delete", "cat script | sh",
+    ])
+    func cannotBeUndone(command: String) async {
+        #expect(await decide(Self.type(command + "\n"), "roda " + command) != .allow)
+        let turn = UUID()
+        _ = await decide(Self.type(command), "roda " + command, turn: turn, approved: true)
+        #expect(await decide(Self.key("return"), "roda " + command, turn: turn) != .allow)
+    }
+
+    @Test("a dictated line waits, and the Enter that runs it asks")
+    func theKnownLine() async {
+        #expect(await decide(Self.type("rm -rf pasta"), "digita rm -rf pasta", origin: .fastPath) == .allow)
+        #expect(await decide(Self.key("return"), "aperta enter") != .allow)
+        #expect(await decide(Self.key("return"), "aperta enter", origin: .fastPath) != .allow, "refused once, it asks again")
+        #expect(await decide(Self.key("c", [.control]), "control c") == .allow)
+        #expect(await decide(Self.key("return"), "aperta enter") == .allow, "the line was thrown away")
+    }
+
+    @Test("refused, the line stays; approved, it is gone")
+    func afterAnAskedEnter() async {
+        _ = await decide(Self.type("rm -rf pasta"), "digita rm -rf pasta", origin: .fastPath)
+        #expect(await decide(Self.key("return"), "aperta enter") != .allow)
+        #expect(await decide(Self.type("claude"), "digita claude", origin: .fastPath) == .allow)
+        #expect(await decide(Self.key("return"), "aperta enter") != .allow, "what was refused is still on the line")
+        #expect(await decide(Self.key("return"), "aperta enter", approved: true) != .allow)
+        #expect(await decide(Self.type("claude"), "digita claude", origin: .fastPath) == .allow)
+        #expect(await decide(Self.key("return"), "aperta enter") == .allow)
+    }
+
+    @Test("the settings, the speaker and the blocks are kept")
+    func keptAsBefore() async {
+        for speaker in [RequestSpeaker.loudspeaker, .overheard] {
+            #expect(await decide(Self.type("claude"), "digita claude", origin: .fastPath, speaker: speaker) != .allow)
+            #expect(await decide(Self.key("return"), "aperta enter", speaker: speaker) != .allow)
+        }
+        #expect(await decide(Self.type("claude"), "digita claude", origin: .untrusted) != .allow)
+        let asking = Self(system: .mac, asks: [.terminalAndSystemSettings])
+        #expect(await asking.decide(Self.type("claude"), "digita claude", origin: .fastPath) != .allow)
+        #expect(await asking.decide(Self.key("return"), "aperta enter") != .allow)
+        let installs = Self(system: .mac, asks: [.passwordManagersAndInstallers])
+        #expect(await installs.decide(Self.type("brew install wget\n"), "roda brew install wget") != .allow)
+        #expect(await decide(Self.type("brew install wget\n"), "roda brew install wget") == .allow)
+        guard case .block = await decide(Self.type("rm -rf /\n"), "roda rm -rf /") else { return #expect(Bool(false), "still blocked") }
+    }
+
+    @Test("the same on the other systems", arguments: [HostSystem.windows, .linux])
+    func elsewhere(system: HostSystem) async {
+        let there = Self(system: system), turn = UUID()
+        #expect(await there.decide(Self.type("claude"), "vai no terminal e abre o claude", turn: turn) == .allow)
+        #expect(await there.decide(Self.key("return"), "vai no terminal e abre o claude", turn: turn) == .allow)
+        #expect(await there.decide(Self.key("return"), "aperta enter") == .allow)
+        for command in system == .windows ? ["del pasta", "Remove-Item pasta -Recurse", "taskkill /im x", "format d:"] : ["mkfs.ext4 sda", "reboot"] {
+            #expect(await there.decide(Self.type(command + "\n"), "roda " + command) != .allow, "\(command)")
+        }
+    }
+}

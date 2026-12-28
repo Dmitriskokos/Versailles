@@ -81,6 +81,9 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var isNamedToClose = false
     /// A drag that only moves the window in front (`SafetyStepGate`, from the reading of the screen).
     public var dragMovesTheFrontWindow = false
+    /// What the gate saw typed into this terminal and not yet run, and whether this request was let type it with no question.
+    public var shellLine: String?
+    public var shellLineIsFromThisRequest = false
     /// A password manager or a terminal was in front a moment ago: what it showed may be on its way somewhere.
     public var followsSensitiveApplication = false
     /// The target is part of the page itself, not of the browser around it. Also when nobody could tell the two apart.

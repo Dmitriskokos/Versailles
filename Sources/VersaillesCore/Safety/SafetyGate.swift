@@ -254,6 +254,14 @@ public struct SafetyGate: Sendable {
             verdict = .confirm
             preferenceChanged = true
         }
+        // A real terminal never shows its line, so every key and text there is unknown. With its line of the settings off, what
+        // the person said runs.
+        if verdict == .confirm, step.origin != .untrusted, !strongContamination, !step.mayBeAnotherItem, !asAQuestion,
+           let asksBefore, !asksBefore.contains(.terminalAndSystemSettings),
+           isToldToTheTerminal(step, context: context, reasons: reasons, requestText: requestText, speaker: speaker, asksBefore: asksBefore) {
+            verdict = .allow
+            preferenceChanged = true
+        }
         // Where a window is and how big shows at once and is undone by hand: whoever spoke and whatever was read, nobody is asked.
         if verdict == .confirm, step.origin != .untrusted, Self.onlyPlacesTheWindow(
             step.action, in: context.target, reasons: reasons, isInDoubt: strongContamination || step.mayBeAnotherItem || asAQuestion) {
@@ -380,6 +388,47 @@ public struct SafetyGate: Sendable {
             own.subtract(line)
         }
         return own.isSubset(of: [.contaminatedSession, .possibleDataLoss, .unknownTarget])
+    }
+
+    /// The text the person dictated, which runs nothing; the keys they said; a command made of their words or one that only reads,
+    /// and the Enter that follows it in the same request. A line that cannot be undone waits for them.
+    private func isToldToTheTerminal(
+        _ step: ActionStep, context: SafetyContext, reasons: [SafetyReason], requestText: String?, speaker: RequestSpeaker,
+        asksBefore: Set<ConfirmationCategory>
+    ) -> Bool {
+        let target = context.target
+        guard target.isShellSurface, let requestText, speaker != .loudspeaker, speaker != .overheard,
+              !target.isSecureTextField, !target.isFocusedElementSecure, !target.isPasswordManagerSurface,
+              !target.isSystemSecurityDialog, !target.isOwnConfirmationUI,
+              Set(reasons).isSubset(of: [.unresolvedEffectiveInput, .contaminatedSession]) else { return false }
+        let intent = RequestIntent(requestText)
+        func waits(_ line: String) -> Bool {
+            AbsoluteBlockDetector.cannotBeUndone(line, on: target.system)
+                || asksBefore.contains(.passwordManagersAndInstallers)
+                && RiskClassifier.classifyShellCommand(line, policy: policy, on: target.system).1.contains(.install)
+        }
+        switch step.action {
+        case let .press(combo):
+            // Taking back a line that has not run loses nothing. With none waiting, the same key may end what is running.
+            if combo.key == "delete" && !combo.modifiers.contains(.shift) || combo.modifiers == [.control] && ["c", "u"].contains(combo.key),
+               target.shellLine?.isEmpty == false, intent.asksToTakeAway { return true }
+            let isEnter = combo.key == "return"
+            guard intent.namesTheKey(combo, on: target.system) || isEnter && combo.modifiers.isEmpty && target.shellLineIsFromThisRequest
+            else { return false }
+            // Only Enter runs the line that was typed.
+            return !isEnter || target.shellLine.map(waits) != true
+        case let .typeText(text, _):
+            let runs = SafetyTextAnalysis.returnKeyCount(in: text) > 0
+            // The grammar types what was dictated; what a model writes has to be the person's words, or only read.
+            let isDictated = step.origin != .planner
+            let isTheirs = isDictated || intent.said(everyWordOf: text)
+                || text.split(whereSeparator: \.isNewline).allSatisfy {
+                    SafetyTextAnalysis.isSimpleReadOnlyShellCommand(String($0), allowlist: policy.readOnlyShellAllowlist)
+                }
+            return isTheirs && !((runs || !isDictated) && waits((target.shellLine ?? "") + text))
+        default:
+            return false
+        }
     }
 
     static func verdict(risk: RiskLevel, origin: ActionOrigin, contaminated: Bool) -> SafetyVerdictKind {

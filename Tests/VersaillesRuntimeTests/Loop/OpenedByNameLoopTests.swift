@@ -186,10 +186,12 @@ struct NameSaidToCloseLoopTests {
     private static let safari = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 11)
 
     private func run(_ said: String, in front: AppRef, keys: [String] = ["q"], origin: ActionOrigin = .fastPath,
-                     asks: Set<ConfirmationCategory> = [], installed: InstalledAppsCatalog = apps, later: ActionOrigin? = nil) async throws
+                     asks: Set<ConfirmationCategory> = [], installed: InstalledAppsCatalog = apps, later: ActionOrigin? = nil,
+                     does: [Action]? = nil) async throws
         -> (questions: Int, pressed: Int) {
-        let steps = try keys.enumerated().map { index, key in
-            ActionStep(id: UUID(), action: .press(try KeyCombo(key: key, modifiers: [.command])), origin: index > 0 ? later ?? origin : origin)
+        let actions = try does ?? keys.map { .press(try KeyCombo(key: $0, modifiers: [.command])) }
+        let steps = actions.enumerated().map { index, action in
+            ActionStep(id: UUID(), action: action, origin: index > 0 ? later ?? origin : origin)
         }
         let router = FakeTurnRouter(
             routeHandler: { _, _ in
@@ -218,6 +220,19 @@ struct NameSaidToCloseLoopTests {
         let pressed = await executor.executedSteps.count
         await coordinator.stop()
         return (questions, pressed)
+    }
+
+    @Test func aTerminalDoesAsToldForAWholeTurn() async throws {
+        let enter = Action.press(try KeyCombo(key: "return"))
+        for (said, origin, does) in [
+            ("Vai no terminal e abre o claude.", ActionOrigin.planner, [Action.typeText(text: "claude", into: nil), enter]),
+            ("Digita Claude", .fastPath, [.typeText(text: "Claude", into: nil)]),
+            ("Aperta Enter.", .planner, [enter]),
+            ("Digita Claude e dá Enter", .fastPath, [.typeText(text: "Claude\n", into: nil)]),
+        ] {
+            let run = try await run(said, in: Self.terminal, origin: origin, does: does)
+            #expect(run.questions == 0 && run.pressed == does.count, "\(said): \(run)")
+        }
     }
 
     @Test(arguments: [ActionOrigin.fastPath, .planner])

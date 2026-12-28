@@ -268,6 +268,33 @@ public enum AbsoluteBlockDetector {
         return reasons
     }
 
+    /// Programs that take something away for good, end what is running or change the system.
+    private static let takingAway: Set<String> = [
+        "rm", "rmdir", "unlink", "srm", "dd", "shred", "truncate", "diskutil", "fdisk", "parted", "wipefs", "format", "diskpart", "su", "kill",
+        "killall", "pkill", "shutdown", "reboot", "halt", "poweroff", "logoff", "systemctl", "launchctl", "del", "erase", "rd", "ri", "reg",
+        "remove-item", "clear-content", "clc", "stop-process", "spps", "taskkill", "stop-computer", "restart-computer", "format-volume", "clear-disk",
+    ]
+
+    /// Whether a command line may lose what does not come back, or change the system: asked about even with the terminal line off.
+    static func cannotBeUndone(_ command: String, on system: HostSystem) -> Bool {
+        command.split(whereSeparator: \.isNewline).map(String.init).contains { line in
+            // ">" writes over a file.
+            if SafetyTextAnalysis.normalizedShell(line).contains(">") || !shellAbsoluteBlockReasons(line, on: system).isEmpty
+                || pipelineInvokesShell(line, named: shells.union(powerShells), on: system)
+                || SafetyTextAnalysis.shellTokens(line).contains(where: ["sudo", "doas", "runas"].contains) { return true }
+            return invocations(in: line, on: system).contains { executable, arguments in
+                if executable.hasPrefix("mkfs") || takingAway.contains(executable) { return true }
+                return switch executable {
+                case "chmod", "chown", "chgrp": arguments.contains { $0 == "--recursive" || $0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("r") }
+                case "git": arguments.contains("clean") || arguments.contains("reset") && arguments.contains("--hard")
+                    || arguments.contains("push") && arguments.contains { $0 == "-f" || $0.hasPrefix("--force") }
+                case "find": arguments.contains("-delete") || arguments.contains("rm")
+                default: false
+                }
+            }
+        }
+    }
+
     private static func isRemoteCodeExecution(_ command: String, on system: HostSystem) -> Bool {
         if system == .windows {
             if runsWhatItFetches(command) { return true }

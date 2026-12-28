@@ -571,9 +571,13 @@ public protocol StepGate: Sendable {
 
     /// Decides now unless a model step needs the rest of the page. Nil defers the decision until after that wait.
     func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision?
+    /// `step` was carried out, whether it was asked about or not.
+    func ran(_ step: ActionStep) async
 }
 
 extension StepGate {
+    public func ran(_ step: ActionStep) async {}
+
     public func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision? {
         await evaluate(step: step, context: context)
     }
