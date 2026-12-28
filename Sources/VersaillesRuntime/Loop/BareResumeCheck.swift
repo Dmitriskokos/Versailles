@@ -21,13 +21,27 @@ final class PendingPause: @unchecked Sendable {
 
     private var button: PauseButton?
 
-    /// Compare consecutive media requests, even when they belong to different sessions. A single Play label
-    /// could be permanent. Only the same control changing from Pause to Play tells us what it does.
-    func previousButton(on screen: AccessibilitySnapshot) -> PauseButton? {
-        let next = PauseButton(on: screen, named: ScreenControlVocabulary.pause)
-        return lock.withLock {
-            defer { button = next }
-            return button
+    var previousButton: PauseButton? { lock.withLock { button } }
+
+    /// Only a successful press of the player's own Pause control can establish a change of label.
+    func pressed(_ action: Action, target: ScreenElement?, on screen: AccessibilitySnapshot?) {
+        guard let screen, AfterStep.isClick(action) else { return }
+        let id: ElementID?
+        switch action {
+        case let .performElementAction(element, _), let .click(.element(element), _, _): id = element
+        case .click: id = target?.id
+        default: return
+        }
+        guard let id, let control = target ?? screen.elements.first(where: { $0.id == id }),
+              !ScreenIntentResolver.buttons(in: [control], named: ScreenControlVocabulary.pause.union(ScreenControlVocabulary.play)).isEmpty else { return }
+        if let paused = PauseButton(on: screen, named: ScreenControlVocabulary.pause), paused.id == id {
+            lock.withLock {
+                request = nil
+                programs = []
+                button = paused
+            }
+        } else if PauseButton(on: screen, named: ScreenControlVocabulary.play)?.id == id {
+            spend()
         }
     }
 
@@ -64,7 +78,7 @@ struct PauseButton: Equatable, Sendable {
     private let window, page: UInt64?
     private let title: Int?
     private let player, control: Rect
-    private let id: ElementID
+    let id: ElementID
     private let duration: Int?
 
     init?(on screen: AccessibilitySnapshot, named name: Set<String>) {

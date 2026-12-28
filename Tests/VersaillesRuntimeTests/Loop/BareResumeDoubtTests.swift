@@ -51,6 +51,31 @@ struct BareResumeDoubtTests {
         }
     }
 
+    @Test(arguments: VideoBrowser.all)
+    func shortPauseRecordsTheButton(browser: VideoBrowser) async {
+        let did = await VideoSession.say(browser.english ? "continue" : "continua",
+                                         .init(browser: browser, second: 60, plays: true, soundStays: .seconds(8)),
+                                         after: [browser.english ? "pause" : "pausa"])
+        #expect(did.done == ["video-play", "video-play"] && did.plays && did.errors.isEmpty)
+        #expect(did.beforePress < .milliseconds(100))
+    }
+
+    @Test(arguments: VideoBrowser.all)
+    func aPressByNameCanProveThePause(browser: VideoBrowser) async {
+        let screen = await VideoStand(.init(browser: browser, second: 60), time: PassingTime()).snapshot
+        let id = ElementID(rawValue: "video-play")
+        let click = Action.click(target: .element(id), button: .left, count: 1)
+        for action in [click, .performElementAction(id, name: "AXPress")] {
+            let pause = PendingPause()
+            pause.pressed(.performElementAction(ElementID(rawValue: "other"), name: "AXPress"), target: nil, on: screen)
+            #expect(pause.previousButton == nil)
+            pause.pressed(action, target: nil, on: screen)
+            #expect(pause.previousButton != nil)
+            let did = await state(.init(browser: browser, second: 60, plays: false), sound: true, previous: pause.previousButton)
+            #expect(did == (Self.button, .zero, 0))
+        }
+    }
+
     // MARK: - What it takes to say it is stopped
 
     private actor Reads {

@@ -3935,6 +3935,7 @@ public actor SessionCoordinator {
         turnSawItStarted = false
         turnAwaitsItsBar = false
         turnSkip = nil
+        if pausesPlayer { dependencies.recentRequest.pause.spend() }
         noteWhatIsAsked(continuedQuestion == nil && !pausesPlayer ? transcript : nil)
         turnEarlier = whatCameBefore(transcript)
         turnTexts = turnEarlier.compactMap(\.text)
@@ -4323,16 +4324,14 @@ public actor SessionCoordinator {
         )
         routingContext.earlier = turnEarlier
         routingContext.pictureCheck = pictureCheck(for: pictured)
-        var previousButton: PauseButton?
         if PlayerControls.playsOrPauses(transcript) {
-            previousButton = dependencies.recentRequest.pause.previousButton(on: observation.snapshot)
             routingContext.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
         }
         if FastPathEngine().saysResumeAlone(transcript) {
             routingContext.openPlayer = await openPlayer()
             routingContext.mediaKeyPause = dependencies.recentRequest.pause.held(open: await openPrograms(), player: routingContext.openPlayer, now: timeSource.now)
             routingContext.videoPlayback = await VideoPlayback.read(
-                on: observation.snapshot, audioPlaying: routingContext.audioPlaying, system: system, clock: timeSource, previous: previousButton,
+                on: observation.snapshot, audioPlaying: routingContext.audioPlaying, system: system, clock: timeSource, previous: dependencies.recentRequest.pause.previousButton,
                 read: { await self.treeAsItIs()?.snapshot })
             try Task.checkCancellation()
         }
@@ -8724,7 +8723,9 @@ public actor SessionCoordinator {
 
         // 4. Record in journal regardless of outcome.
         await dependencies.journal.record(executionResult)
-        if executionResult.outcome == .success { await noteThePause(step.action, heard: heardBeforeTheKey) }
+        if executionResult.outcome == .success, executionResult.effectApplied {
+            await noteThePause(step.action, target: target, heard: heardBeforeTheKey)
+        }
         if continuousRunGeneration == generation, executionResult.outcome == .success {
             continuousGlide?.wheel = executionResult.wheelPoint.flatMap { point in
                 gateContext.focusedApp.map { ContinuousGlide.Wheel(point: point, app: $0) }
@@ -9059,12 +9060,14 @@ public actor SessionCoordinator {
     }
 
     /// What the play key left paused, for a "continua" to come; what resumes it spends it.
-    private func noteThePause(_ action: Action, heard: Bool?) async {
+    private func noteThePause(_ action: Action, target: ScreenElement?, heard: Bool?) async {
         let isKey = action == ScreenIntentResolver.mediaKey
         if isKey, !turnGoesOn, turnIntent == .media(.pause) || heard == true {
             dependencies.recentRequest.pause.keep(await openPrograms() ?? [], at: timeSource.now())
         } else if isKey || turnGoesOn && AfterStep.isClick(action) {
             dependencies.recentRequest.pause.spend()
+        } else if AfterStep.isClick(action) {
+            dependencies.recentRequest.pause.pressed(action, target: target, on: currentObservation?.snapshot)
         }
     }
 
