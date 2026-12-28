@@ -158,6 +158,20 @@ struct PaymentControlTests {
         }
     }
 
+    @Test func aChargeNextMonthIsStillNow() async {
+        for name in ["Install $0 today, $99 next month", "Install now · $0 today · $10 next month", "Install for $0, $9.99 per month starting next week"] {
+            await check(name, pays: true, at: .program)
+        }
+    }
+
+    @Test func reloadingBesideABillBuysNothing() async {
+        let bill = ["Total R$ 83,60", "Visa •••• 8192"]
+        for name in ["Recarregar a página", "Reload this page", "Recarregar grátis"] { await check(name, pays: false, at: .checkout, texts: bill) }
+        await check("Recarregar R$ 20", pays: true, at: .checkout, texts: bill)
+        let card = Purchase.Screen(control: .init(name: "Pedir com cartão de visitas", place: .page, role: .button))
+        #expect(await Purchase.answer(card, "clica em pedir com cartão de visitas", .planner) != .pays)
+    }
+
     @Test func theSameForwardStepAsTheLocalGrammar() async {
         let question = StepScreen.text("question", "Pagar R$ 83,60?", at: 100, 120)
         let next = StepScreen.button("go", "Continuar", at: 100, 160)

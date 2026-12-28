@@ -1058,7 +1058,7 @@ public enum RiskClassifier {
         let verbs = words.indices.filter { PurchaseClick.moving.contains(words[$0]) }
         let priced = SafetyTextAnalysis.withoutZeroPrices(text, setApart: true)
         return !verbs.isEmpty && verbs.allSatisfy { PurchaseClick.movesAThing(words, at: $0) }
-            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(priced) && !namesMoney(priced)
+            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(priced) && !namesMoney(priced) && !ChargeNotice.isWarned(by: text)
     }
 
     /// Money, a balance, or what is kept and spent as money, with no amount needed.
