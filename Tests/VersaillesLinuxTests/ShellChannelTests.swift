@@ -30,6 +30,7 @@ struct ShellMessageTests {
         #expect(event("focus", #"{"id":7,"takesText":true}"#) == .focus(window: 7, takesText: true))
         #expect(event("focus", #"{"id":null,"takesText":false}"#) == .focus(window: nil, takesText: false))
         #expect(event("click", #"{"x":10,"y":20.5}"#) == .input(.click, at: Point(x: 10, y: 20.5)))
+        #expect(event("move", #"{"x":10,"y":20.5}"#) == .input(.move, at: Point(x: 10, y: 20.5)))
         #expect(event("takenBack") == .takenBack)
         #expect(event("denied", #"{"id":"a"}"#) == .action(.confirmationResolved(requestID: "a", approved: false)))
         #expect(event("text", #"{"text":"abra a Calculadora"}"#) == .action(.invocationTextSubmitted("abra a Calculadora")))

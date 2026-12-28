@@ -27,21 +27,24 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
         }
     }
 
-    private struct Watch: Encodable, Sendable { var on: Bool }
+    /// `moves`: the movements of the mouse too, which only a request under way has a use for.
+    struct Watch: Encodable, Equatable, Sendable { var on: Bool, moves: Bool }
     /// The shell tells the program what the person does, not each stream of each driver: the end of one must not leave the
     /// others deaf to Esc. And it is only asked to while there is work, for the session keeps its stream open all the time.
     struct Watching {
         var streams = 0, isWorking = true
         /// Windows that are kept in their place, also after the request.
         var windows = 0
-        private(set) var isOn = false
+        private(set) var told = Watch(on: false, moves: false)
 
         /// What to tell the shell, if anything.
-        mutating func change(_ body: (inout Self) -> Void) -> Bool? {
+        mutating func change(_ body: (inout Self) -> Void) -> Watch? {
             body(&self)
-            guard (streams > 0 && isWorking || windows > 0) != isOn else { return nil }
-            isOn.toggle()
-            return isOn
+            let moves = streams > 0 && isWorking
+            let now = Watch(on: moves || windows > 0, moves: moves)
+            guard now != told else { return nil }
+            told = now
+            return now
         }
     }
 
@@ -49,7 +52,7 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
     private nonisolated(unsafe) static var watching = Watching()
 
     private static func watch(_ change: (inout Watching) -> Void) {
-        watchingLock.withLock { if let on = watching.change(change) { GnomeShell().send("Watch", Watch(on: on)) } }
+        watchingLock.withLock { if let told = watching.change(change) { GnomeShell().send("Watch", told) } }
     }
 
     public static func setWorking(_ isWorking: Bool) { watch { $0.isWorking = isWorking } }
@@ -57,7 +60,7 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
 
     /// To an extension that was away and knows nothing of it.
     static func watchAgain() {
-        watchingLock.withLock { if watching.isOn { GnomeShell().send("Watch", Watch(on: true)) } }
+        watchingLock.withLock { if watching.told.on { GnomeShell().send("Watch", watching.told) } }
     }
 
     public var userActivityWithPoint: AsyncStream<(UserInputEvent, Point?)> {
@@ -68,6 +71,7 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
                 case .escape: continuation.yield((.escapePressed(Date()), nil))
                 case .key: continuation.yield((.keyPressed, nil))
                 case .click: continuation.yield((.mouseClicked, place))
+                case .move: continuation.yield((.mouseMoved, place))
                 }
             }
             Self.watch { $0.streams += 1 }

@@ -8,7 +8,7 @@ struct ShellMessage: Equatable, Sendable {
     /// GNOME keeps the extension it loaded at the last login. One that speaks another version is not talked to until the next.
     static let version = 1
 
-    enum Input: String, Decodable, Sendable { case key, click, escape }
+    enum Input: String, Decodable, Sendable { case key, click, escape, move }
 
     enum Gesture: String, Decodable, Sendable {
         case pressed, repeated, released, cancelled

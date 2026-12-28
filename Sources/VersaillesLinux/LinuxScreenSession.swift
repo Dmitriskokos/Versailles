@@ -31,7 +31,6 @@ extension WindowsSessionAssembly {
             applications: applications,
             accessibility: accessibility,
             eventBus: eventBus,
-            configuration: ActionExecutorConfiguration(interruptOnMouseMove: false),
             applicationResolver: CatalogAndFolders(catalog: catalog),
             textInserter: textInserter,
             pointerGuide: pointerGuide,

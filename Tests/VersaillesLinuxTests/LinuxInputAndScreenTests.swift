@@ -9,15 +9,21 @@ struct LinuxKeysTests {
     @Test("The shell listens while there is work and somebody to tell, and the end of one stream silences no other")
     func watching() {
         var watching = LinuxInputDriver.Watching()
+        let request = LinuxInputDriver.Watch(on: true, moves: true), window = LinuxInputDriver.Watch(on: true, moves: false)
+        let nothing = LinuxInputDriver.Watch(on: false, moves: false)
         #expect(watching.change { $0.isWorking = false } == nil)
         #expect(watching.change { $0.streams += 1 } == nil, "the session is open, and idle")
-        #expect(watching.change { $0.isWorking = true } == true)
+        #expect(watching.change { $0.isWorking = true } == request)
         #expect(watching.change { $0.streams += 1 } == nil)
         #expect(watching.change { $0.streams -= 1 } == nil, "a step ended, not the request")
-        #expect(watching.change { $0.isWorking = false } == false)
+        #expect(watching.change { $0.windows += 1 } == nil)
+        #expect(watching.change { $0.isWorking = false } == window, "the movements of the mouse are no use once the request is over")
+        #expect(watching.change { $0.windows -= 1 } == nothing)
         #expect(watching.change { $0.isWorking = false } == nil)
-        #expect(watching.change { $0.windows += 1 } == true, "a window is kept in its place after the request")
-        #expect(watching.change { $0.windows -= 1 } == false)
+        #expect(watching.change { $0.windows += 1 } == window, "a window is kept in its place after the request")
+        #expect(watching.change { $0.isWorking = true } == request)
+        #expect(watching.change { $0.isWorking = false } == window)
+        #expect(watching.change { $0.windows -= 1 } == nothing)
     }
 
     @Test("The end of a sum is a key in a calculator, and a letter everywhere else", arguments: [

@@ -35,8 +35,6 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("Microfone sem permissão", "Nenhum microfone encontrado"), ("Microphone not allowed", "No microphone found"),
     // The words of the Mac, where the pages of Windows have others.
     ("Voltar à lista", "Lista"), ("Back to list", "List"),
-    ("Mexer no mouse ou teclado pausa o Versailles.", "Clicar ou digitar pausa o Versailles."),
-    ("Using the mouse or keyboard pauses Versailles.", "Clicking or typing pauses Versailles."),
 ]
 
 func onLinux(_ text: String) -> String { wordsOfLinux.reduce(text) { $0.replacingOccurrences(of: $1.theirs, with: $1.here) } }
