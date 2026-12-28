@@ -381,6 +381,7 @@ struct VideoSession {
         var shown: [String]
         var answers: [String]
         var spoken: [String]
+        var confirmations: Int
         var beforePress: Duration
         var took: Duration
         /// Readings after the last thing that was done, and how long after it the last one was.
@@ -458,6 +459,7 @@ struct VideoSession {
         return await Outcome(
             done: stand.done, second: stand.second, plays: stand.plays, isList: stand.isList, isFullScreen: stand.isFullScreen, anotherPlays: stand.anotherPlays,
             radioPlays: stand.radioPlays,
-            asked: asked.all.count, errors: states.filter { $0.0 == .error }.compactMap(\.1), shown: states.compactMap(\.1), answers: await overlay.answers.map(\.text), spoken: await voice.spokenTexts, beforePress: stand.doneAt - began, took: took, readings: readings, after: after, lines: lines.all)
+            asked: asked.all.count, errors: states.filter { $0.0 == .error }.compactMap(\.1), shown: states.compactMap(\.1), answers: await overlay.answers.map(\.text), spoken: await voice.spokenTexts,
+            confirmations: await overlay.confirmationRequests.count, beforePress: stand.doneAt - began, took: took, readings: readings, after: after, lines: lines.all)
     }
 }

@@ -2,16 +2,22 @@ import Foundation
 import VersaillesCore
 import VersaillesPlatform
 
-/// A recent media request helps interpret "continua". A process alone never authorizes a key.
+/// A pause made by the media key is good for one request, across sessions.
 final class PendingPause: @unchecked Sendable {
     private let lock = NSLock()
-    /// The players and browsers that were open when the key paused: one of them was playing, and nobody says which.
     private var programs: Set<Int32> = []
+    private var expires: ContinuousClock.Instant?
+    private var request: UUID?
 
-    /// None known to be open: there is nothing to hold the pause to, and it is not kept.
-    func keep(_ programs: Set<Int32>) { lock.withLock { self.programs = programs } }
+    func keep(_ programs: Set<Int32>, at time: ContinuousClock.Instant) {
+        lock.withLock {
+            request = nil
+            self.programs = programs
+            expires = time.advanced(by: .seconds(30 * 60))
+        }
+    }
 
-    func spend() { lock.withLock { programs = []; button = nil } }
+    func spend() { lock.withLock { request = nil; programs = []; button = nil } }
 
     private var button: PauseButton?
 
@@ -25,11 +31,22 @@ final class PendingPause: @unchecked Sendable {
         }
     }
 
-    /// The programs the pause is held to, while every one is still open and no player says it plays again.
-    func held(open: Set<Int32>, player: OpenPlayer?) -> Set<Int32>? {
+    /// Transfer the pause to this request only. An expired pause still explains the words, so the router can answer.
+    func held(open: Set<Int32>, player: OpenPlayer?, now: @escaping @Sendable () -> ContinuousClock.Instant) -> MediaKeyPause? {
         lock.withLock {
-            if player == .playing || !programs.isSubset(of: open) { programs = [] }
-            return programs.isEmpty ? nil : programs
+            request = nil
+            defer { programs = [] }
+            guard !programs.isEmpty, let expires, player != .playing, programs.isSubset(of: open) else { return nil }
+            let id = UUID()
+            request = id
+            return MediaKeyPause(programs: programs) { [weak self] consume in
+                guard let self else { return false }
+                return self.lock.withLock {
+                    guard self.request == id, now() <= expires else { return false }
+                    if consume { self.request = nil }
+                    return true
+                }
+            }
         }
     }
 }
@@ -61,7 +78,7 @@ struct PauseButton: Equatable, Sendable {
 enum VideoPlayback: Hashable, Sendable {
     /// No play button of a video in sight: for whoever reads the screen.
     case noButton
-    case unproven, playing, stopped(ElementID)
+    case unproven, playing, stopped(ElementID), silent(ElementID)
 
     /// An explicit state or a change of label proves a pause immediately. An advancing clock proves playback,
     /// but a stationary reading cannot rule out a slow, muted or buffering video.
@@ -77,6 +94,8 @@ enum VideoPlayback: Hashable, Sendable {
         if let previous, stillPaused(button), previous == PauseButton(on: snapshot, named: ScreenControlVocabulary.play) {
             return .stopped(id)
         }
+
+        if audioPlaying == false, stillPaused(button), !offersMoreThanPlay(on: snapshot, frame) { return .silent(id) }
 
         // Another player's clock cannot vouch for this button.
         func time(on page: AccessibilitySnapshot) -> (second: Int, total: Int)? {
@@ -121,5 +140,33 @@ enum VideoPlayback: Hashable, Sendable {
         guard button.isEnabled, !ScreenIntentResolver.buttons(in: [button], named: ScreenControlVocabulary.play).isEmpty,
               ScreenIntentResolver.buttons(in: [button], named: ScreenControlVocabulary.pause).isEmpty else { return false }
         return button.role == .button || declared(by: button, as: button.id) == .stopped(button.id)
+    }
+
+    static func position(on page: AccessibilitySnapshot, in frame: Rect) -> Int? {
+        var player = page
+        player.elements = page.elements.filter { PlayerControls.isOnThePlayer($0, frame) }
+        return ScreenIntentResolver.mediaPosition(in: player)
+    }
+
+    /// A controls-only reading can omit the video surface. Use its original bounds and leave the pinned references intact.
+    static func stillOffersPlay(on button: ScreenElement?, frame: Rect, from start: Int?, reader: any AccessibilityReader) async -> Bool {
+        guard let button else { return false }
+        var query = AccessibilityQuery(app: button.app, maxElements: 500, maxDepth: 32, interactiveOnly: false, includeOffscreen: false)
+        query.controlsOnly = true
+        query.record = .nothing
+        guard let page = try? await reader.snapshot(query), !offersMoreThanPlay(on: page, frame) else { return false }
+        if let start, let current = position(on: page, in: frame), current > start { return false }
+        return true
+    }
+
+    /// A button to pause, or a sign that the player is muted: its button to take the sound back, or its volume at nothing. Silence
+    /// then says nothing of whether it plays.
+    private static func offersMoreThanPlay(on snapshot: AccessibilitySnapshot, _ frame: Rect) -> Bool {
+        let its = snapshot.elements.filter { $0.subrole != ScreenElement.floatingPlayerSubrole && PlayerControls.isOnThePlayer($0, frame) }
+        return !ScreenIntentResolver.buttons(in: its, named: ScreenControlVocabulary.pause.union(ScreenControlVocabulary.unmute)).isEmpty
+            || its.contains { element in
+                element.role == .slider && ScreenControlVocabulary.mentions(ScreenControlVocabulary.volumeWords, in: ScreenIntentResolver.names(of: element))
+                    && element.value.flatMap(Double.init) == 0
+            }
     }
 }

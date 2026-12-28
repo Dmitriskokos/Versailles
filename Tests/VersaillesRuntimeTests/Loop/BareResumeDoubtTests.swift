@@ -158,7 +158,7 @@ struct BareResumeDoubtTests {
         let applications: FakeApplicationController
         let harness: LoopTestHarness
 
-        init(sound: Bool, running: [AppRef]) {
+        init(sound: Bool, running: [AppRef], deferResume: Bool = false) {
             let engine = TurnRouterEngine(), speakers = Speakers(sound)
             self.speakers = speakers
             applications = FakeApplicationController(runningApplications: running)
@@ -166,6 +166,9 @@ struct BareResumeDoubtTests {
                 observer: FakeObserver(snapshot: BareResumeDoubtTests.blank),
                 router: FakeTurnRouter(routeHandler: { try await engine.route(transcript: $0, context: $1) }),
                 executor: FakeStepExecutor(customHandler: { step in
+                    if deferResume, step.resumesAPause != nil {
+                        return ActionExecutionResult(step: step, outcome: .cancelled, duration: .zero, effectApplied: false)
+                    }
                     if step.action == ScreenIntentResolver.mediaKey { await speakers.toggle() }
                     return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
                 }),
@@ -180,13 +183,13 @@ struct BareResumeDoubtTests {
 
     /// Music in a tab of a browser, which no player tells of.
     @Test(arguments: ["continua", "toca", "continue"])
-    func aProcessCannotIdentifyThePausedTab(text: String) async {
+    func theKeyResumesOnlyOnce(text: String) async {
         let desk = Desk(sound: true, running: [Self.chrome])
         #expect(await desk.say("pausa a música") == 1)
-        #expect(await desk.say(text) == 1)
+        #expect(await desk.say(text) == 2)
         // The music ended: the old pause is no reason for another press.
         await desk.speakers.set(false)
-        #expect(await desk.say(text) == 1)
+        #expect(await desk.say(text) == 2)
         await desk.harness.coordinator.stop()
     }
 
@@ -200,7 +203,7 @@ struct BareResumeDoubtTests {
         await desk.harness.coordinator.stop()
     }
 
-    @Test(arguments: ["continua", "toca"], [true, false])
+    @Test(arguments: ["continua", "continue", "toca"], [true, false])
     func aProgramClosedTookThePauseWithIt(text: String, isAPlayer: Bool) async throws {
         let played = isAPlayer ? Self.spotify : Self.chrome
         let desk = Desk(sound: true, running: isAPlayer ? [Self.spotify, Self.chrome] : [Self.chrome])
@@ -223,26 +226,59 @@ struct BareResumeDoubtTests {
         func play() -> PlayResult { .alreadyPlaying }
     }
 
-    /// Even a previously scheduled key cannot go to an unidentified player.
-    @Test(arguments: [(false, false, false), (true, false, false), (false, true, false), (false, false, true)])
-    func aProcessNeverAuthorizesTheKey(changes: (closed: Bool, sounds: Bool, playerPlays: Bool)) async throws {
+    @Test(arguments: ["continua", "continue"], [1_799, 1_800, 1_801])
+    func thePauseLastsThirtyMinutes(text: String, seconds: Int) async {
+        let desk = Desk(sound: true, running: [Self.chrome])
+        #expect(await desk.say(text == "continue" ? "pause the music" : "pausa a música") == 1)
+        desk.harness.time.advance(by: .seconds(seconds))
+        #expect(await desk.say(text) == (seconds <= 1_800 ? 2 : 1))
+        if seconds > 1_800 { #expect(await desk.harness.overlay.answers.last?.text == SpokenMessages.pauseUnknown()) }
+        await desk.harness.coordinator.stop()
+    }
+
+    @Test(arguments: ["continua", "continue"])
+    func anotherMediaRequestEvenWithoutAnEffectSpendsThePause(text: String) async {
+        let desk = Desk(sound: true, running: [Self.chrome])
+        let pause = text == "continue" ? "pause the music" : "pausa a música"
+        #expect(await desk.say(pause) == 1)
+        #expect(await desk.say(pause) == 1)
+        #expect(await desk.say(text) == 1)
+        await desk.harness.coordinator.stop()
+    }
+
+    enum Change: CaseIterable { case none, closed, sounds, unknown, playerPlays, expired, anotherRequest }
+
+    @Test(arguments: ["continua", "continue"], Change.allCases)
+    func checkAgainAtTheKey(text: String, change: Change) async throws {
+        let desk = Desk(sound: true, running: [Self.blank.app, Self.chrome], deferResume: true)
+        let pause = text == "continue" ? "pause the music" : "pausa a música"
+        #expect(await desk.say(pause) == 1)
+        desk.harness.time.advance(by: .seconds(1_800))
+        #expect(await desk.say(text) == 2)
+        guard let step = await desk.harness.executor.executedSteps.last, step.resumesAPause != nil else {
+            Issue.record("Expected a resume of the app's own pause")
+            await desk.harness.coordinator.stop()
+            return
+        }
+        if change == .closed { try await desk.applications.quit(Self.chrome, launchedSince: .distantPast) }
+        if change == .expired { desk.harness.time.advance(by: .milliseconds(1)) }
+        if change == .anotherRequest { _ = await desk.say(pause) }
         var page = Self.blank.elements[0]
         page.app = Self.blank.app
-        let applications = FakeApplicationController(runningApplications: [Self.blank.app, Self.chrome])
-        var step = ActionStep(id: UUID(), action: ScreenIntentResolver.mediaKey, origin: .fastPath)
-        step.resumesAPause = [Self.chrome.pid]
-        if changes.closed { try await applications.quit(Self.chrome, launchedSince: .distantPast) }
         let input = FakeInputDriver()
         let executor = ActionExecutor(
-            input: input, applications: applications, accessibility: FakeAccessibilityReader(snapshots: [Self.blank], frontmost: Self.blank.app),
-            players: changes.playerPlays ? Playing() : nil, mediaPlayback: FakeMediaPlayback(playing: changes.sounds))
+            input: input, applications: desk.applications, accessibility: FakeAccessibilityReader(snapshots: [Self.blank], frontmost: Self.blank.app),
+            players: change == .playerPlays ? Playing() : nil, mediaPlayback: change == .unknown ? nil : FakeMediaPlayback(playing: change == .sounds))
         let result = await executor.executeStep(step, approvedTarget: page)
-        #expect(input.recordedPrimitives().isEmpty && result.outcome != .success, "\(result.outcome)")
+        #expect(input.recordedPrimitives().count == (change == .none ? 1 : 0))
+        #expect(result.effectApplied == (change == .none))
+        await desk.harness.coordinator.stop()
     }
 
     private func route(_ text: String, sound: Bool, player: OpenPlayer) async throws -> (keys: Int, said: String?, asksThePlayer: Bool) {
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: sound)
-        (context.openPlayer, context.pausedPrograms) = (player, [7])
+        context.openPlayer = player
+        context.mediaKeyPause = MediaKeyPause(programs: [7]) { _ in true }
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil, context: context, speculated: nil)
         switch decision {

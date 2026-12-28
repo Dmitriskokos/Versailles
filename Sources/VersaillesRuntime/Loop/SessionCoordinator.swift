@@ -4330,7 +4330,7 @@ public actor SessionCoordinator {
         }
         if FastPathEngine().saysResumeAlone(transcript) {
             routingContext.openPlayer = await openPlayer()
-            routingContext.pausedPrograms = dependencies.recentRequest.pause.held(open: await openPrograms(), player: routingContext.openPlayer)
+            routingContext.mediaKeyPause = dependencies.recentRequest.pause.held(open: await openPrograms(), player: routingContext.openPlayer, now: timeSource.now)
             routingContext.videoPlayback = await VideoPlayback.read(
                 on: observation.snapshot, audioPlaying: routingContext.audioPlaying, system: system, clock: timeSource, previous: previousButton,
                 read: { await self.treeAsItIs()?.snapshot })
@@ -9039,6 +9039,7 @@ public actor SessionCoordinator {
         case .some: false
         case nil: request.map { PlaybackRequest.asks($0.text, opened: []) } ?? false
         }
+        if turnIsMedia, request.map(FastPathEngine().saysResumeAlone) != true { dependencies.recentRequest.pause.spend() }
         turnFollowUpLine = decision.flatMap { FollowUpRequest.line(of: $0, saying: request?.text ?? "") }
     }
 
@@ -9061,7 +9062,7 @@ public actor SessionCoordinator {
     private func noteThePause(_ action: Action, heard: Bool?) async {
         let isKey = action == ScreenIntentResolver.mediaKey
         if isKey, !turnGoesOn, turnIntent == .media(.pause) || heard == true {
-            dependencies.recentRequest.pause.keep(await openPrograms())
+            dependencies.recentRequest.pause.keep(await openPrograms(), at: timeSource.now())
         } else if isKey || turnGoesOn && AfterStep.isClick(action) {
             dependencies.recentRequest.pause.spend()
         }

@@ -559,6 +559,22 @@ public struct StepProvenance: Hashable, Codable, Sendable {
     }
 }
 
+/// A single attempt to resume a pause made by this app. A later media request can revoke it even after routing.
+package final class MediaKeyPause: Sendable, Hashable {
+    package let programs: Set<Int32>
+    private let check: @Sendable (Bool) -> Bool
+
+    package init(programs: Set<Int32>, check: @escaping @Sendable (Bool) -> Bool) {
+        self.programs = programs
+        self.check = check
+    }
+
+    package var isCurrent: Bool { check(false) }
+    package func take() -> Bool { check(true) }
+    package static func == (lhs: MediaKeyPause, rhs: MediaKeyPause) -> Bool { lhs === rhs }
+    package func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+}
+
 /// One proposed or executed action with provenance and optional risk metadata.
 public struct ActionStep: Hashable, Codable, Sendable {
     public var id: UUID
@@ -579,10 +595,13 @@ public struct ActionStep: Hashable, Codable, Sendable {
     /// The local grammar read a request about the media in the person's words ("tela cheia", "avança 10 segundos") and found
     /// the player's own control for it. Set by the router, never decoded, as above: a model cannot grant it.
     public var movesThePlayer: Bool = false
-    /// A bare resume must use direct playback or recheck its live play button. Never decoded.
+    /// A bare resume needs a final check before pressing a button or key. Never decoded.
     public var resumesAPlayer: Bool = false
-    /// A legacy process-only resume is refused because it cannot identify the media. Never decoded.
-    public var resumesAPause: Set<Int32>?
+    /// Only a recent pause by the media key allows a bare resume to send that key. Never decoded.
+    package var resumesAPause: MediaKeyPause?
+    /// A Play label alone needs silence and no evidence of progress right up to the press. Never decoded.
+    package var silentPlayerFrame: Rect?
+    package var resumePosition: Int?
     /// The order left after this opening. Only the live turn owns these words, never the journal.
     package var remainingOrder: String?
     package var remainingPlayerIntent: ScreenIntent?

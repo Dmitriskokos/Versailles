@@ -86,12 +86,12 @@ struct ResumeProofTests {
     }
 
     @Test(arguments: systems, ["continua", "continue"])
-    func aProcessIsNotAPause(system: HostSystem, text: String) async throws {
+    func onlyAKnownSilenceResumesThePause(system: HostSystem, text: String) async throws {
         let screen = VideoBrowser.all[0].page("Page", [])
         for player in [OpenPlayer.open, nil] {
-            var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
+            var context = RouterSessionContext(sessionOpen: true, audioPlaying: nil)
             context.openPlayer = player
-            context.pausedPrograms = [screen.app.pid]
+            context.mediaKeyPause = MediaKeyPause(programs: [screen.app.pid]) { _ in true }
             let engine = TurnRouterEngine(fastPath: FastPathEngine(system: system),
                                           plannerPromptBuilder: PlannerPromptBuilder(configuration: .init(isWindows: system == .windows, isLinux: system == .linux)))
             let route = try await engine.route(transcript: LoopTestFixtures.transcript(text), snapshot: screen, screenImage: nil, context: context, speculated: nil)
@@ -104,6 +104,10 @@ struct ResumeProofTests {
                 if case let .control(.answer(answer)) = step { said = answer.text }
             }
             #expect(said == SpokenMessages.pauseUnknown())
+            context.audioPlaying = false
+            let resume = try await engine.route(transcript: LoopTestFixtures.transcript(text), snapshot: screen, screenImage: nil, context: context, speculated: nil)
+            guard case let .steps(steps, _, _) = resume else { Issue.record("Expected the media key"); continue }
+            #expect(steps.map(\.action) == [ScreenIntentResolver.mediaKey] && steps.first?.resumesAPause === context.mediaKeyPause)
         }
     }
 
@@ -116,6 +120,11 @@ struct ResumeProofTests {
             let page = VideoStand.Page(browser: browser, second: 60, playbackRate: speed, alwaysSaysPlay: true,
                                        tellsTime: clock, barSaysTheWhole: true, muted: muted)
             let did = await VideoSession.say(english ? "continue" : "continua", page, system: system)
+            // A silent track with no mute indicator looks exactly like a pause.
+            if muted {
+                #expect(did.done == ["video-play"] && !did.plays && did.beforePress < .milliseconds(100))
+                continue
+            }
             let reply = clock && speed == 1 ? SpokenMessages.alreadyPlaying() : SpokenMessages.pauseUnknown()
             #expect(did.done.isEmpty && did.plays && did.errors.isEmpty, "\(clock) \(muted) \(speed) \(did.done)")
             #expect(did.lines.contains { $0.contains("actions=[answer] chars=\(reply.count)") })
@@ -130,14 +139,14 @@ struct ResumeProofTests {
             let page = VideoStand.Page(browser: browser, second: 60, plays: false, alwaysSaysPlay: fixed ? true : nil,
                                        tellsTime: clock, barSaysTheWhole: fixed)
             let did = await VideoSession.say(text, page, system: system)
-            #expect(did.done.isEmpty && !did.plays && did.errors.isEmpty, "\(fixed) \(clock) \(did.done)")
-            #expect(did.answers == [SpokenMessages.pauseUnknown()] && did.spoken == did.answers)
+            #expect(did.done == ["video-play"] && did.plays && did.errors.isEmpty, "\(fixed) \(clock) \(did.done)")
+            #expect(did.beforePress < .milliseconds(100) && did.asked == 0 && did.confirmations == 0)
         }
         let declared = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false, alwaysSaysPlay: true, saysItIsDown: true), system: system)
-        let changed = await VideoSession.say(text, .init(browser: browser, second: 60), after: ["pausa o vídeo"], system: system)
+        let changed = await VideoSession.say(text, .init(browser: browser, second: 60), after: [english ? "pause the video" : "pausa o vídeo"], system: system)
         #expect(declared.beforePress < .milliseconds(100) && changed.beforePress < .milliseconds(100))
-        #expect(declared.done == ["video-play"] && declared.plays && declared.asked == 0)
-        #expect(changed.done == ["video-play", "video-play"] && changed.plays && changed.asked == 0)
+        #expect(declared.done == ["video-play"] && declared.plays && declared.asked == 0 && declared.confirmations == 0)
+        #expect(changed.done == ["video-play", "video-play"] && changed.plays && changed.asked == 0 && changed.confirmations == 0)
     }
 
     @Test(arguments: systems, [false, true])
@@ -170,6 +179,35 @@ struct ResumeProofTests {
         }
     }
 
+    @Test(arguments: systems, [false, true])
+    func silenceIsCheckedAtTheButton(system: HostSystem, english: Bool) async throws {
+        let browser = VideoBrowser(kind: .chrome, english: english)
+        let screen = await VideoStand(.init(browser: browser, second: 60, plays: false), time: PassingTime()).snapshot
+        var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
+        context.videoPlayback = await VideoPlayback.read(on: screen, audioPlaying: false, system: system, clock: PassingTime().source, read: { screen })
+        let engine = TurnRouterEngine(fastPath: FastPathEngine(system: system),
+                                      plannerPromptBuilder: PlannerPromptBuilder(configuration: .init(isWindows: system == .windows, isLinux: system == .linux)))
+        let transcript = LoopTestFixtures.transcript(english ? "continue" : "continua")
+        let route = try await engine.route(transcript: transcript, snapshot: screen, screenImage: nil, context: context, speculated: nil)
+        guard case let .steps(steps, _, _) = route, let step = steps.first,
+              case let .performElementAction(id, _) = step.action, let button = screen.elements.first(where: { $0.id == id }) else {
+            Issue.record("Expected the play button")
+            return
+        }
+        let advanced = await VideoStand(.init(browser: browser, second: 61, plays: false), time: PassingTime()).snapshot
+        let muted = await VideoStand(.init(browser: browser, second: 60, plays: false, offersSound: true), time: PassingTime()).snapshot
+        let checks: [(AccessibilitySnapshot, Bool?, Bool)] = [
+            (screen, false, true), (screen, true, false), (screen, nil, false), (advanced, false, false), (muted, false, false)
+        ]
+        for (live, sound, presses) in checks {
+            let reader = FakeAccessibilityReader(snapshots: [live], frontmost: screen.app)
+            let executor = ActionExecutor(input: FakeInputDriver(), applications: FakeApplicationController(runningApplications: [screen.app]),
+                                          accessibility: reader, mediaPlayback: sound.map { FakeMediaPlayback(playing: $0) }, system: system)
+            let result = await executor.executeStep(step, approvedTarget: button)
+            #expect(result.effectApplied == presses)
+        }
+    }
+
     @Test(arguments: ["continua", "continue"])
     func aFailedResumeEndsTheTurn(text: String) async {
         let router = FakeTurnRouter { _, _ in
@@ -196,7 +234,7 @@ struct ResumeProofTests {
         let previous = PauseButton(on: playing, named: ScreenControlVocabulary.pause)
         var other = await VideoStand(.init(browser: browser, second: 60, alwaysSaysPlay: true, muted: true), time: PassingTime()).snapshot
         other.pageFingerprint = 2
-        let state = await VideoPlayback.read(on: other, audioPlaying: false, system: .mac, clock: PassingTime().source, previous: previous, read: { nil })
+        let state = await VideoPlayback.read(on: other, audioPlaying: nil, system: .mac, clock: PassingTime().source, previous: previous, read: { nil })
         #expect(previous != nil && state == .unproven)
     }
 }

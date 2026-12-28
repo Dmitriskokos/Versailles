@@ -82,9 +82,9 @@ struct BareResumeTests {
     }
 
     @Test(arguments: ["continua", "toca"])
-    func aPauseOfTheAppDoesNotIdentifyTheMedia(text: String) async throws {
+    func anExpiredPauseGivesAnAnswer(text: String) async throws {
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
-        context.pausedPrograms = [7]
+        context.mediaKeyPause = MediaKeyPause(programs: [7]) { _ in false }
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil, context: context, speculated: nil)
         guard case let .planned(stream, _) = decision else { Issue.record("\(decision)"); return }
@@ -133,13 +133,13 @@ struct BareResumeTests {
         func play() async -> PlayResult { answers }
     }
 
-    /// The whole loop: "pausa a música" presses the key, and the same browser may now be on a different tab.
+    /// The whole loop: "pausa a música" presses the key, and the same browser is still open.
     @Test func afterTheSoundWasPaused() async {
         let key = [ScreenIntentResolver.mediaKey]
         let browser = FakeApplicationController(runningApplications: [Self.blank.app])
         for (first, sound) in [("pausa a música", true), ("aumenta o volume", false)] {
             let pressed = await Self.said([first, "continua"], sound: sound, applications: browser)
-            #expect(pressed.filter { key.contains($0) }.count == (sound ? 1 : 0), "\(first) \(pressed)")
+            #expect(pressed.filter { key.contains($0) }.count == (sound ? 2 : 0), "\(first) \(pressed)")
         }
     }
 

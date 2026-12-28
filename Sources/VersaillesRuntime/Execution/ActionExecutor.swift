@@ -437,6 +437,7 @@ public struct ActionExecutor: Sendable {
     private let trail: PointerTrail
     private let logSink: (any LogSink)?
     private let players: (any PlayerTelling)?
+    private let mediaPlayback: (any MediaPlaybackProbing)?
 
     /// - Parameters:
     ///   - textInserter: writes a whole text at the keyboard focus without keystrokes ("só colar o texto").
@@ -489,6 +490,7 @@ public struct ActionExecutor: Sendable {
         self.style = style
         self.logSink = logSink
         self.players = players
+        self.mediaPlayback = mediaPlayback
         self.interruptSession = InterruptSession(configuration: configuration)
     }
 
@@ -687,8 +689,7 @@ public struct ActionExecutor: Sendable {
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
                 // A process can host several tabs. Never let a failed or missing direct command turn into a global toggle.
-                if step.resumesAPause != nil { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
-                if step.resumesAPlayer, step.action == ScreenIntentResolver.mediaKey {
+                if step.resumesAPlayer, step.resumesAPause == nil, step.action == ScreenIntentResolver.mediaKey {
                     switch await self.players?.play() {
                     case .started: return await tracker.markEffectApplied()
                     case .alreadyPlaying: return
@@ -711,7 +712,7 @@ public struct ActionExecutor: Sendable {
                         mayHover: BarGoal(of: step, on: approvedTarget) == nil,
                         deleting: step.deletedItem,
                         isForItsWindow: step.isForItsWindow,
-                        resuming: step.resumesAPlayer,
+                        resuming: step.resumesAPlayer ? step : nil,
                         style: style,
                         tracker: tracker,
                         pointer: pointer
@@ -1065,7 +1066,7 @@ public struct ActionExecutor: Sendable {
         mayHover: Bool = true,
         deleting deletedItem: AskedDeletion.Item? = nil,
         isForItsWindow: Bool = false,
-        resuming: Bool = false,
+        resuming: ActionStep? = nil,
         style: ActionStyle,
         tracker: StepMetadataTracker,
         pointer: StepPointer
@@ -1242,6 +1243,12 @@ public struct ActionExecutor: Sendable {
             let key = await asThisMacTakesIt(combo, in: app)
             try Task.checkCancellation()
             await tracker.use(.keys)
+            if let pause = resuming?.resumesAPause {
+                guard let running = try? await applications.runningApplications(), pause.programs.isSubset(of: Set(running.map(\.pid))),
+                      await players?.openPlayer() != .playing, await mediaPlayback?.isAudioPlaying() == false, pause.take()
+                else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                try Task.checkCancellation()
+            }
             try await input.execute(.press(key))
             await tracker.markEffectApplied()
 
@@ -1296,9 +1303,13 @@ public struct ActionExecutor: Sendable {
         case let .performElementAction(elementID, name):
             if let deletedItem { try await requireSame(deletedItem) }
             await tracker.use(.accessibility)
+            if let resuming, let frame = resuming.silentPlayerFrame {
+                guard await VideoPlayback.stillOffersPlay(on: approvedTarget, frame: frame, from: resuming.resumePosition, reader: accessibility),
+                      await mediaPlayback?.isAudioPlaying() == false else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+            }
             let element = try await pinElement(elementID, approvedTarget: approvedTarget)
             try Task.checkCancellation()
-            if resuming, !VideoPlayback.stillPaused(element) { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+            if resuming != nil, !VideoPlayback.stillPaused(element) { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
             if let titles = ItemDeletion.menuTitles(for: name) {
                 // The menu takes what is chosen now, which has to be the very item that was judged.
                 guard element.isSelected else { throw ApprovedElementError.changed(elementID, attribute: "selection") }
