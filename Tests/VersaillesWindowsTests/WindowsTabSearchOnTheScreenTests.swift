@@ -48,7 +48,8 @@ extension WindowsPillTests {
             read = await tabs.openTabs(of: app, within: .seconds(1))
             try await Task.sleep(for: .milliseconds(100))
         }
-        #expect(areAllRead(), "\(read)")
+        // Without its tabs there is nothing to search, and every search after this would fail for that alone.
+        try #require(areAllRead(), "\(read)")
         #expect(!read.contains { $0.contains("Aba da pagina") }, "\(read)")
 
         // A window that just opened gives the keys to none of its pages.
