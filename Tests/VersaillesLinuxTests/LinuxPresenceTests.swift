@@ -19,10 +19,14 @@ struct LinuxPresenceTests {
         /// How long each wait to ask again was asked to be.
         var waits: [Duration] = []
         private var waiting: [CheckedContinuation<Void, Never>] = []
+        /// How many questions were answered, and the ones whose answer is still on its way.
+        private(set) var answered = 0
+        private(set) var held: [CheckedContinuation<Void, Never>] = []
+        private var holdsNext = false
         private(set) var presence: LinuxPresence!
 
         init() {
-            presence = LinuxPresence(probe: { await self.facts }, observe: { hear in
+            presence = LinuxPresence(probe: { await self.answer() }, observe: { hear in
                 self.deliver = hear
                 return {}
             }, limit: .seconds(30), sleep: { duration in await self.wait(duration) })
@@ -32,6 +36,20 @@ struct LinuxPresenceTests {
         private func wait(_ duration: Duration) async {
             waits.append(duration)
             await withCheckedContinuation { waiting.append($0) }
+        }
+
+        /// The next question is answered with what the system says as it is asked, and only when ``answerOldest()`` lets it arrive.
+        func holdNext() { holdsNext = true }
+        func answerOldest() { held.removeFirst().resume() }
+
+        private func answer() async -> LinuxPresence.Facts? {
+            let facts = facts
+            if holdsNext {
+                holdsNext = false
+                await withCheckedContinuation { held.append($0) }
+            }
+            answered += 1
+            return facts
         }
 
         /// Lets the next wait end, once there is one: what asks has read by then.
@@ -157,6 +175,71 @@ struct LinuxPresenceTests {
         #expect(bench.presence.absences == [.locked])
     }
 
+    @Test("An older answer that says locked keeps the refusal and is asked again at once, and until answered", arguments: [true, false])
+    @MainActor func olderLockedAnswer(isAnsweredAtOnce: Bool) async {
+        let bench = Told()
+        await until { bench.answered == 1 }
+        bench.facts = .init(locked: true, onScreen: true)
+        bench.deliver(.screenLocked)
+        // Asked while locked, and answered only after the unlock and the word of the extension.
+        bench.holdNext()
+        let asked = Task { await bench.presence.confirmPresent() }
+        await until { !bench.held.isEmpty }
+        bench.facts = isAnsweredAtOnce ? .init(locked: false, onScreen: true) : nil
+        bench.deliver(.screenUnlocked)
+        bench.presence.extensionSaysHere()
+        bench.answerOldest()
+        #expect(await !asked.value)
+        if !isAnsweredAtOnce {
+            await until { !bench.waits.isEmpty }
+            #expect(bench.presence.absences == [.locked])
+            bench.facts = .init(locked: false, onScreen: true)
+            await bench.step()
+        }
+        await until { bench.presence.isPresent }
+        #expect(bench.changes == [false, true, false, true])
+    }
+
+    @Test("A lock right after an unlock stays, whatever an older answer said", arguments: [true, false])
+    @MainActor func lockRightAfterUnlock(olderSaidLocked: Bool) async {
+        let bench = Told()
+        await until { bench.answered == 1 }
+        bench.facts = .init(locked: olderSaidLocked, onScreen: true)
+        bench.holdNext()
+        let asked = Task { await bench.presence.confirmPresent() }
+        await until { !bench.held.isEmpty }
+        bench.deliver(.screenUnlocked)
+        bench.facts = .init(locked: true, onScreen: true)
+        bench.deliver(.screenLocked)
+        bench.answerOldest()
+        #expect(await !asked.value)
+        for _ in 0..<100 { await Task.yield() }
+        #expect(bench.presence.absences == [.locked])
+    }
+
+    @Test("A lock that lands while it is asked again stays")
+    @MainActor func lockWhileAskedAgain() async {
+        let bench = Told()
+        await until { bench.answered == 1 }
+        bench.facts = .init(locked: true, onScreen: true)
+        bench.holdNext()
+        let asked = Task { await bench.presence.confirmPresent() }
+        await until { !bench.held.isEmpty }
+        bench.facts = .init(locked: false, onScreen: true)
+        bench.deliver(.screenUnlocked)
+        bench.holdNext()
+        bench.answerOldest()
+        _ = await asked.value
+        // Asked again, and answered "unlocked" only after a new lock.
+        await until { !bench.held.isEmpty }
+        bench.facts = .init(locked: true, onScreen: true)
+        bench.deliver(.screenLocked)
+        bench.answerOldest()
+        await until { bench.answered == 3 }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(bench.presence.absences == [.locked])
+    }
+
     @Test("Before starting and after stopping, nobody is there")
     @MainActor func notObserving() async {
         let presence = LinuxPresence(probe: { .init(locked: false, onScreen: true) }, observe: { _ in {} })
@@ -185,18 +268,25 @@ struct LinuxPresenceTests {
         #expect(await LinuxPresence.Logind(bus: logind.way, environment: [:]).sessionPath() == nil)
     }
 
-    @MainActor private func heard(_ logind: FakeLogind) -> (presence: LinuxPresence, changes: OSAllocatedUnfairLock<[Bool]>) {
-        let presence = LinuxPresence(logind: .init(bus: logind.way, environment: [:]), limit: .seconds(10),
-                                     sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
+    /// Started and already answered once: an answer of the start still on its way as the test locks would arrive as news of after.
+    @MainActor private func heard(_ logind: FakeLogind) async -> (presence: LinuxPresence, changes: OSAllocatedUnfairLock<[Bool]>) {
+        let way = LinuxPresence.Logind(bus: logind.way, environment: [:])
+        let answered = OSAllocatedUnfairLock(initialState: false)
+        let presence = LinuxPresence(probe: {
+            let facts = await way.facts()
+            answered.withLock { $0 = true }
+            return facts
+        }, observe: { way.observe($0) }, limit: .seconds(10), sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
         let changes = OSAllocatedUnfairLock(initialState: [Bool]())
         presence.start { present in changes.withLock { $0.append(present) } }
+        await until { answered.withLock { $0 } }
         return (presence, changes)
     }
 
     @Test("Lock and Unlock of the person's session are heard, and another's are not")
     @MainActor func lockSignals() async {
         let logind = FakeLogind()
-        let (presence, changes) = heard(logind)
+        let (presence, changes) = await heard(logind)
         #expect(await presence.confirmPresent())
         logind.change { $0.locked = true }
         logind.tell("Lock")
@@ -214,7 +304,7 @@ struct LinuxPresenceTests {
     @Test("The screen GNOME locks and unlocks with the password is heard by LockedHint")
     @MainActor func lockedHint() async {
         let logind = FakeLogind()
-        let (presence, _) = heard(logind)
+        let (presence, _) = await heard(logind)
         #expect(await presence.confirmPresent())
         logind.set(locked: true)
         await until { presence.absences == [.locked] }
@@ -226,7 +316,7 @@ struct LinuxPresenceTests {
     @Test("Another user on the screen is heard, and so is the way back")
     @MainActor func otherUser() async {
         let logind = FakeLogind()
-        let (presence, _) = heard(logind)
+        let (presence, _) = await heard(logind)
         #expect(await presence.confirmPresent())
         logind.set(active: false)
         await until { presence.absences == [.otherUser] }
@@ -237,7 +327,7 @@ struct LinuxPresenceTests {
     @Test("Sleep is heard, and the wake lets in once the screen is read")
     @MainActor func sleepAndWake() async {
         let logind = FakeLogind()
-        let (presence, _) = heard(logind)
+        let (presence, _) = await heard(logind)
         #expect(await presence.confirmPresent())
         logind.sleeps(true)
         await until { presence.absences == [.asleep] }
@@ -252,7 +342,7 @@ struct LinuxPresenceTests {
     @Test("An app born before its session is ready finds it and hears it")
     @MainActor func bornBeforeTheSession() async {
         let logind = FakeLogind(.init(locked: true, isShown: false))
-        let (presence, _) = heard(logind)
+        let (presence, _) = await heard(logind)
         #expect(await presence.confirmPresent())
         logind.shows()
         await until { presence.absences == [.locked] }

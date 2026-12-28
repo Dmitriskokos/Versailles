@@ -9,7 +9,7 @@ import VersaillesRuntime
 ///
 /// The names are the ones of `SessionPresence` (Mac and Windows). The GNOME extension has its own word, over its own way
 /// (`ShellMessage`), and somebody is here only when neither says otherwise (`LinuxVoiceSession`). Nothing runs while it waits: it hears
-/// the signals of the system, and asks again, ever less often, only while a way back is still unanswered.
+/// the signals of the system, and asks again, ever less often, only while a way back is unanswered or an older answer is in doubt.
 @MainActor
 final class LinuxPresence {
     enum Absence: String, Hashable, Sendable, CaseIterable {
@@ -111,11 +111,17 @@ final class LinuxPresence {
         if !facts.onScreen { found.insert(.otherUser) }
         // News that came meanwhile is newer than this answer, which then only adds. Asleep is not for it to say: only waking is.
         let isCurrent = before == news
+        // An older answer that puts somebody away may be of before what was told since: the refusal stays, and it is asked again.
+        let isInDoubt = !isCurrent && !found.isSubset(of: absences)
         let over: Set<Absence> = isCurrent ? unanswered.union([.locked, .otherUser]) : []
         if isCurrent { unanswered = [] }
         update {
             $0.subtract(over)
             $0.formUnion(found)
+        }
+        if isInDoubt {
+            unanswered.formUnion(found)
+            askUntilAnswered(after: .zero)
         }
         return isCurrent
     }
@@ -162,14 +168,20 @@ final class LinuxPresence {
     private func comeBack(_ absence: Absence) {
         guard absences.contains(absence) else { return }
         unanswered.insert(absence)
+        askUntilAnswered(after: settle)
+    }
+
+    /// Asks after `first`, and then ever less often while something is left unanswered.
+    private func askUntilAnswered(after first: Duration) {
         asking?.cancel()
-        asking = Task { [weak self, sleep, settle] in
-            var wait = settle
+        asking = Task { [weak self, sleep] in
+            var wait = first
             while !Task.isCancelled {
-                do { try await sleep(wait) } catch { return }
+                if wait > .zero { do { try await sleep(wait) } catch { return } }
                 guard let self, !unanswered.isEmpty else { return }
                 await read()
-                if unanswered.isEmpty { return }
+                // What it read may have started the asking anew.
+                if Task.isCancelled || unanswered.isEmpty { return }
                 wait = min(max(wait * 2, .seconds(1)), .seconds(60))
             }
         }
