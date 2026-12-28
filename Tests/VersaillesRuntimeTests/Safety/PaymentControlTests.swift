@@ -89,8 +89,16 @@ struct PaymentControlTests {
             await check(name, pays: true, at: .program)
             await check(name, pays: false)
         }
+        for name in ["Install $0 today, $99 later", "Install R$ 0 hoje, R$ 19,90 depois"] {
+            await check(name, pays: true, at: .program)
+        }
         for name in ["Install $0.00", "Reinstalar · R$ 9,90", "Install again · $3.99"] {
             await check(name, pays: false, at: .program)
+        }
+        // Putting an installation off buys nothing; the line about installers may still ask of it.
+        for name in ["Instalar depois", "Install later"] {
+            let screen = Purchase.Screen(control: .init(name: name, place: .program, role: .button))
+            for origin in [ActionOrigin.fastPath, .planner] { #expect(await Purchase.answer(screen, "clica em \(name)", origin) != .pays, "\(name) \(origin)") }
         }
     }
 
@@ -108,6 +116,45 @@ struct PaymentControlTests {
             let receipt = lines.contains("Pagamento concluído") || lines.contains("Pagamento aprovado") || lines.contains("Payment completed")
             #expect(await answer(screen, said: "avança", on: true) == (receipt ? .runs : .pays), "\(lines)")
             #expect(await answer(screen, said: "avança", on: false) == .runs, "\(lines)")
+        }
+    }
+
+    @Test func aStatusAndAChargeOnTheSameLine() async {
+        for (lines, pays) in [
+            (["Cupom aprovado — Pagar R$ 83,60?"], true), (["Cupom aprovado, pagar R$ 83,60?"], true), (["Cupom aprovado: confirmar pagamento de R$ 83,60?"], true),
+            (["Código recebido", "Deseja pagar US$ 17.50?"], true), (["Cupom aprovado - Pagar US$ 17.50?"], true), (["Desconto aplicado, deseja pagar R$ 83,60?"], true),
+            (["Pagamento concluído — R$ 83,60"], false), (["Pagamento aprovado: quer o comprovante da compra?"], false), (["Payment completed. Total: $17.50"], false),
+        ] {
+            let words = lines.enumerated().map { StepScreen.text("t\($0.offset)", $0.element, at: 100, 40 + 30 * Double($0.offset)) }
+            let screen = StepScreen(app: StepScreen.other, title: "Aurora", nodes: [
+                StepScreen.group("sheet", "AXSheet", words + [StepScreen.button("go", "Continuar", at: 100, 200)]),
+            ]).snapshot
+            for origin in [ActionOrigin.fastPath, .planner] {
+                #expect(await answer(screen, said: "avança", on: true, origin: origin) == (pays ? .pays : .runs), "\(lines) \(origin)")
+                #expect(await answer(screen, said: "avança", on: false, origin: origin) == .runs, "\(lines) \(origin)")
+            }
+        }
+    }
+
+    @Test func whatIsFreeAsksNothingBesideABill() async {
+        let bill = ["Total R$ 83,60", "Visa •••• 8192"]
+        for name in ["Transferir arquivos", "Transferir dados", "Instalar por R$ 0,00", "Recarregar por R$ 0,00"] {
+            await check(name, pays: false, at: .checkout, texts: bill)
+        }
+        for name in ["Pagar R$ 0,00", "Comprar por R$ 0,00", "Buy now $0", "Donate $0"] {
+            await check(name, pays: false)
+        }
+        for name in ["Pagar R$ 0,99", "Buy now $0 down", "Pagar R$ 0,00 com saldo"] {
+            await check(name, pays: true, at: .checkout, texts: bill)
+        }
+    }
+
+    @Test func aPostcardAndNewsOfTipsPayNothing() async {
+        for name in ["Pedir com cartão postal", "Pedir com cartão de visita", "Tip now available"] {
+            await check(name, pays: false)
+        }
+        for name in ["Pedir com cartão salvo", "Tip now", "Tip now $5"] {
+            await check(name, pays: true)
         }
     }
 

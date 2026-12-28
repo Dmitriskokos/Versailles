@@ -75,12 +75,28 @@ enum DialogPurpose {
 
     /// "Cupom aprovado" can stand beside a request to pay. A receipt can also have a heading ("Apple Pay") and a total.
     private static func hasPendingPayment(_ dialog: String) -> Bool {
-        dialog.split(whereSeparator: { $0.isNewline || ".!;".contains($0) }).contains { sentence in
+        // A dot between two figures is part of the price.
+        dialog.replacingOccurrences(of: #"\.(?!\d)|(?<!\d)\.|[!;]"#, with: "\n", options: .regularExpression).split(whereSeparator: \.isNewline).contains { sentence in
             let text = SafetyTextAnalysis.normalized(String(sentence)), words = RequestIntent.words(text)
-            guard let first = words.first, finished.isDisjoint(with: words), namesPayment(Set(words), in: text) else { return false }
-            return text.contains("?") || requesting.contains(first)
+            if let first = words.first, finished.isDisjoint(with: words), namesPayment(Set(words), in: text), text.contains("?") || requesting.contains(first) { return true }
+            return ordersAfterAStatus(text)
         }
     }
+
+    /// "Cupom aprovado — Pagar R$ 83,60?": the status and the question share the line.
+    private static func ordersAfterAStatus(_ sentence: String) -> Bool {
+        sentence.replacingOccurrences(of: #"[—–:]| - |,(?!\d)|(?<!\d),"#, with: "\n", options: .regularExpression).split(separator: "\n").dropFirst().contains { clause in
+            let text = String(clause), words = RequestIntent.words(text)
+            guard finished.isDisjoint(with: words), let verb = words.drop(while: asking.contains).first, ordering.contains(verb),
+                  namesPayment(Set(words), in: text) else { return false }
+            return sentence.contains("?") || RiskClassifier.namesAnAmount(text)
+        }
+    }
+    private static let asking: Set<String> = ["deseja", "quer", "gostaria", "de", "voce", "do", "you", "want", "would", "like", "to", "please", "por", "favor"]
+    /// The order itself, and not what a receipt calls it ("compra").
+    private static let ordering: Set<String> = [
+        "pagar", "pague", "confirmar", "confirme", "autorizar", "autorize", "debitar", "debite", "comprar", "compre", "pay", "buy", "confirm", "authorize",
+    ]
 
     private static let requesting = ActionVerbs.forms(["pagar", "comprar", "debitar", "confirmar", "autorizar"])
         .union(["pay", "buy", "confirm", "authorize"])
