@@ -2355,7 +2355,7 @@ struct AppShellPanelTests {
         let valid = try shortcutEvent(.keyDown, .option, 0x31)
         #expect(recorder.consume(valid))
         await recorder.settle()
-        #expect(recorder.editorWarning == appText("Esse atalho já está em uso por outro app", "Another app is already using that shortcut"))
+        #expect(recorder.editorWarning == appText("Esse atalho pode estar em uso por outro app", "Another app may be using that shortcut"))
     }
 
     @Test func shortcutKeycapsShowEachLivePressWithReducedMotion() throws {
