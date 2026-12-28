@@ -208,7 +208,9 @@ public enum SurfaceClassifier {
                 || hasPermissionOrSecurityEvidence(snapshot: snapshot, targetElement: targetElement)
         }
         if isAppleSystemBundle(owner), isDialogOrSheet(snapshot: snapshot, targetElement: targetElement) {
-            if isSecureField || snapshotHasSecureElement(snapshot) {
+            // A field or a button outside every dialog is the window's, not the request's. The field pressed is protected wherever it is.
+            let tree = Tree(snapshot)
+            if isSecureField || snapshot?.elements.contains(where: { isSecureTextField($0) && !tree.isOutsideEveryDialog($0) }) == true {
                 return true
             }
             if hasAuthorizationButton(snapshot: snapshot, targetElement: targetElement) {
@@ -321,8 +323,9 @@ public enum SurfaceClassifier {
         snapshot: AccessibilitySnapshot?,
         targetElement: ScreenElement?
     ) -> Bool {
+        let tree = Tree(snapshot)
         for element in candidateElements(snapshot: snapshot, targetElement: targetElement) {
-            guard isButtonLike(element) else { continue }
+            guard isButtonLike(element), !tree.isOutsideEveryDialog(element) else { continue }
             let label = normalized([element.title, element.label].compactMap { $0 }.joined(separator: " "))
             if matchesAnyTokenPhrase(label, ["permitir", "allow"]) {
                 return true
@@ -373,10 +376,18 @@ public enum SurfaceClassifier {
             return found
         }
 
-        /// The dialog and what it holds.
-        func contents(of dialog: ScreenElement) -> [ScreenElement] {
+        /// Only where the reading tells: an element it says nothing about may be in a dialog.
+        func isOutsideEveryDialog(_ element: ScreenElement) -> Bool {
+            guard let above = holders(of: element) else { return false }
+            return !SurfaceClassifier.isDialog(byID[element.id] ?? element) && !above.contains(where: SurfaceClassifier.isDialog)
+        }
+
+        /// The dialog and what it holds. `isOwnOnly` leaves out the dialogs inside it, and what they hold.
+        func contents(of dialog: ScreenElement, isOwnOnly: Bool) -> [ScreenElement] {
             [dialog] + elements.filter { element in
-                element.id != dialog.id && holders(of: element)?.contains { $0.id == dialog.id } == true
+                let chain = [element] + (holders(of: element) ?? [])
+                guard element.id != dialog.id, chain.contains(where: { $0.id == dialog.id }) else { return false }
+                return !isOwnOnly || chain.first(where: SurfaceClassifier.isDialog)?.id == dialog.id
             }
         }
     }
@@ -395,9 +406,11 @@ public enum SurfaceClassifier {
             guard isDialog(holder) else { continue }
             // A dialog that is the window read is named by the window's title; a page's title is not a sheet's.
             let title = holder.parent == nil ? snapshot?.windowTitle : nil
-            let inside = tree.contents(of: holder)
-            said.append(words(of: inside, title: title))
-            if !words(of: inside.filter { !isButtonLike($0) }, title: title).isEmpty { break }
+            let own = tree.contents(of: holder, isOwnOnly: true)
+            let hasMessage = !words(of: own.filter { !isButtonLike($0) }, title: title).isEmpty
+            // With nothing of its own to say, a dialog inside it may be its message.
+            said.append(words(of: hasMessage ? own : tree.contents(of: holder, isOwnOnly: false), title: title))
+            if hasMessage { break }
         }
         return said.joined(separator: " ")
     }

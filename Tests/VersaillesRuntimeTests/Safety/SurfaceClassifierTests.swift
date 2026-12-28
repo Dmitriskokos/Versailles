@@ -340,6 +340,35 @@ struct SurfaceClassifierTests {
         #expect(!isAsked(safari, "Autorização necessária", inPage, pressing: "b"))
     }
 
+    /// "Fechar o documento?", with nothing about leave in it.
+    private func closing(_ question: String, _ button: String, also: [ScreenElement]) -> [ScreenElement] {
+        [node("w", "AXWindow", in: nil, subrole: "AXStandardWindow"), node("s", "AXSheet", in: "w"),
+         node("q", "AXStaticText", in: "s", value: question), node("ok", "AXButton", in: "s", title: button)] + also
+    }
+
+    @Test("A button or a password field outside the sheet does not make its question a request for leave", arguments: systemApps,
+          [("Fechar o documento?", "OK", "Permitir"), ("Close the document?", "OK", "Allow")])
+    func whatIsOutsideTheSheet(owner: (String, String), words: (question: String, button: String, outside: String)) {
+        let ref = app(owner.0, name: owner.1)
+        for outside in [node("x", "AXButton", in: "w", title: words.outside), node("x", "AXSecureTextField", in: "w")] {
+            #expect(!isAsked(ref, "Documento", closing(words.question, words.button, also: [outside]), pressing: "ok"), "\(outside.rawRole)")
+        }
+        // Another alert in the sheet says what it is about, and the sheet's button does not answer it.
+        let other = [node("a", "AXGroup", in: "s", subrole: "AXApplicationAlert"),
+                     node("t", "AXStaticText", in: "a", value: "Acesso à pasta Documentos. Access to the Documents folder.")]
+        #expect(!isAsked(ref, "Documento", closing(words.question, words.button, also: other), pressing: "ok"))
+    }
+
+    @Test("A secure field in the sheet, or the one pressed, is still protected", arguments: systemApps)
+    func aSecureFieldStillCounts(owner: (String, String)) {
+        let ref = app(owner.0, name: owner.1)
+        let inside = closing("Fechar o documento?", "OK", also: [node("f", "AXSecureTextField", in: "s")])
+        #expect(isAsked(ref, "Documento", inside, pressing: "ok"))
+        let outside = closing("Fechar o documento?", "OK", also: [node("f", "AXSecureTextField", in: "w")])
+        let snapshot = AccessibilitySnapshot(app: ref, windowTitle: "Documento", elements: outside, capturedAt: Date(timeIntervalSince1970: 1))
+        #expect(SurfaceClassifier.isSystemSecurityDialog(owner: ref, snapshot: snapshot, targetElement: outside.last, isSecureField: true))
+    }
+
     @Test("Apple Passwords classifies as password manager surface")
     func applePasswordsSurface() {
         #expect(SurfaceClassifier.isPasswordManagerSurface(app: app("com.apple.Passwords", name: "Passwords")))
