@@ -119,4 +119,21 @@ struct RequestedActionsTests {
             check(.press(KeyCombo(.d, [.command, .shift])), "tira um print", on: target, expect: .confirm)
         }
     }
+
+    @Test func searchingForADocumentIsNotEnteringItsNumber() {
+        let field = ScreenElement(id: id, role: .textArea, rawRole: "AXTextArea", label: "Search", app: browser)
+        let target = TargetContext(app: browser, element: field, isWebPage: true)
+        for query in ["como renovar o passaporte", "how to renew a passport"] {
+            check(.typeText(text: query, into: .focused), "pesquisa " + query, on: target, expect: .allow)
+        }
+        // The Return that follows runs the search.
+        var typed = target
+        typed.element?.value = "como renovar o passaporte"
+        check(.press(KeyCombo(.return)), "pesquisa como renovar o passaporte", on: typed, expect: .allow)
+        check(.typeText(text: "passaporte AB123456", into: .focused), "pesquisa passaporte", on: target, expect: .block)
+        check(.typeText(text: "passport 42", into: .focused), "search passport", on: target, expect: .confirm)
+        let other = ScreenElement(id: id, role: .textField, rawRole: "AXTextField", label: "Nome", app: browser)
+        check(.typeText(text: "como renovar o passaporte", into: .focused), "escreve como renovar o passaporte",
+              on: TargetContext(app: browser, element: other, isWebPage: true), expect: .confirm)
+    }
 }
