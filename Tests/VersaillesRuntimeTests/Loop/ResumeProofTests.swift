@@ -43,21 +43,22 @@ struct ResumeProofTests {
         }
     }
 
-    @Test(arguments: [nil, .playing, .open] as [OpenPlayer?])
-    func aFailedPlayDoesNotAuthorizeAToggle(after: OpenPlayer?) async throws {
+    @Test(arguments: [nil, .playing, .open, .stopped] as [OpenPlayer?], ["continua", "continue"])
+    func aFailedPlayDoesNotAuthorizeAToggle(after: OpenPlayer?, text: String) async throws {
         let player = Player(after: after)
         let screen = VideoBrowser.all[0].page("Page", [])
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
         context.openPlayer = await player.openPlayer()
         let route = try await TurnRouterEngine().route(
-            transcript: LoopTestFixtures.transcript("continua"), snapshot: screen, screenImage: nil, context: context, speculated: nil)
+            transcript: LoopTestFixtures.transcript(text), snapshot: screen, screenImage: nil, context: context, speculated: nil)
         guard case let .steps(steps, _, _) = route, let step = steps.first, step.resumesAPlayer else {
             Issue.record("Expected a direct resume")
             return
         }
         let input = FakeInputDriver()
         let executor = ActionExecutor(input: input, applications: FakeApplicationController(runningApplications: [screen.app]),
-                                      accessibility: FakeAccessibilityReader(snapshots: [screen], frontmost: screen.app), players: player)
+                                      accessibility: FakeAccessibilityReader(snapshots: [screen], frontmost: screen.app), players: player,
+                                      mediaPlayback: FakeMediaPlayback(playing: true), system: .linux)
         let result = await executor.executeStep(step, approvedTarget: screen.elements.last)
         #expect(input.recordedPrimitives().isEmpty && !result.effectApplied && result.outcome != .success)
     }
@@ -86,5 +87,24 @@ struct ResumeProofTests {
         } else {
             #expect(input.recordedPrimitives().count == 1 && result.effectApplied && result.outcome == .success)
         }
+    }
+
+    @Test(arguments: ["continua", "continue"])
+    func aFailedResumeEndsTheTurn(text: String) async {
+        let router = FakeTurnRouter { _, _ in
+            var step = ActionStep(id: UUID(), action: ScreenIntentResolver.mediaKey, origin: .fastPath)
+            step.resumesAPlayer = true
+            return .local(steps: [step])
+        }
+        let harness = LoopTestHarness(router: router, executor: FakeStepExecutor(customHandler: { step in
+            ActionExecutionResult(step: step, outcome: .failed(reason: SpokenMessages.pauseUnknown()), duration: .zero, effectApplied: false)
+        }))
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked(text))
+        #expect(await harness.executor.executedSteps.count == 1)
+        #expect(await router.routedTranscripts.count == 1)
+        #expect(await router.continuationContexts.isEmpty)
+        #expect(await harness.overlay.answers.map(\.text) == [SpokenMessages.pauseUnknown()])
+        #expect(await harness.voice.spokenTexts == [SpokenMessages.pauseUnknown()])
+        await harness.coordinator.stop()
     }
 }

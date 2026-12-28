@@ -8815,6 +8815,15 @@ public actor SessionCoordinator {
             return await stopOutOfReach(reason, generation: generation)
         }
 
+        if step.resumesAPlayer, executionResult.outcome != .success, !executionResult.effectApplied {
+            let answer = PlannerAnswer(text: SpokenMessages.pauseUnknown(), readsScreen: false)
+            if let shown = await showAnswer(answer, isComplete: true, generation: generation) {
+                turnReply = .answered(shown)
+                await speakReply(shown, generation: generation)
+            }
+            return .stopTurnCleanly
+        }
+
         return await readAfter(
             step, on: resolvedElement, result: executionResult, watch: watch, observationBefore: observationBefore,
             generation: generation, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next)

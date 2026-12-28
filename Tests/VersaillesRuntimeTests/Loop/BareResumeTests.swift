@@ -109,8 +109,8 @@ struct BareResumeTests {
     }
 
     /// A stopped player that is told to play needs no key: the key might go to the video of a page.
-    @Test(arguments: [(PlayResult.started, 0), (.alreadyPlaying, 0), (.failed, 1)])
-    func thePlayerIsAskedBeforeTheKey(answers: PlayResult, keys: Int) async {
+    @Test(arguments: [PlayResult.started, .alreadyPlaying, .failed, .unavailable])
+    func thePlayerIsAskedWithoutAKey(answers: PlayResult) async {
         let input = FakeInputDriver()
         let executor = ActionExecutor(input: input, applications: FakeApplicationController(runningApplications: [Self.blank.app]), accessibility: FakeAccessibilityReader(snapshots: [Self.blank], frontmost: Self.blank.app),
                                       players: Players(answers: answers))
@@ -119,7 +119,7 @@ struct BareResumeTests {
         var page = Self.blank.elements[1]
         page.app = Self.blank.app
         let did = await executor.execute(step, approvedTarget: page)
-        #expect(did == .success && input.recordedPrimitives().count == keys, "\(input.recordedPrimitives())")
+        #expect((did == .success) == (answers == .started || answers == .alreadyPlaying) && input.recordedPrimitives().isEmpty, "\(input.recordedPrimitives())")
     }
 
     private struct Players: PlayerTelling {

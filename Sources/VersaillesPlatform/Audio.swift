@@ -98,7 +98,7 @@ public enum PlayResult: Sendable, Equatable {
     case alreadyPlaying
     /// No known player still reports a stopped state.
     case unavailable
-    /// The request to a stopped player failed. Check again before using a toggle.
+    /// The request to a stopped player failed. A global key could reach a different player.
     case failed
 }
 

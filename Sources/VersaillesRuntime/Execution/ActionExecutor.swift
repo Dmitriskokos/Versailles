@@ -694,8 +694,7 @@ public struct ActionExecutor: Sendable {
                     case .started: return await tracker.markEffectApplied()
                     // It went on by itself meanwhile: the key would stop it.
                     case .alreadyPlaying: return
-                    case .unavailable: throw VersaillesError.unsupported(SpokenMessages.nothingToResume())
-                    case .failed: break
+                    case .unavailable, .failed: throw VersaillesError.unsupported(SpokenMessages.pauseUnknown())
                     }
                 }
                 do {
