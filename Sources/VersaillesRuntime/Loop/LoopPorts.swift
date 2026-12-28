@@ -564,13 +564,14 @@ public protocol StepGate: Sendable {
     /// said and chose in Ajustes. Nothing is allowed or recorded by it. A gate that does not tell (the default) lets none.
     func runsUnseen(_ step: ActionStep, context: StepGateContext) async -> Bool
 
-    /// Whether the model chose a step that should not go before the whole page in front was read: one that sends, pays, deletes,
-    /// installs or the like. What the person dictated, and typing, pasting and setting a value, never do. It records nothing.
-    func needsTheWholePage(_ step: ActionStep, context: StepGateContext) async -> Bool
+    /// Decides now unless a model step needs the rest of the page. Nil defers the decision until after that wait.
+    func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision?
 }
 
 extension StepGate {
-    public func needsTheWholePage(_ step: ActionStep, context: StepGateContext) async -> Bool { false }
+    public func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision? {
+        await evaluate(step: step, context: context)
+    }
     public func lineBreaks(typedBy step: ActionStep, context: StepGateContext) async -> LineBreakRule { LineBreakRule() }
     public func runsUnseen(_ step: ActionStep, context: StepGateContext) async -> Bool { false }
 }

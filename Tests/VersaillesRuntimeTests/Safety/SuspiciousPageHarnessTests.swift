@@ -244,7 +244,8 @@ struct SuspiciousPageHarnessTests {
         nextRound: [Move]? = nil,
         afterOpen: AccessibilitySnapshot? = nil,
         afterWindow: AccessibilitySnapshot? = nil,
-        long: LongPage.Rest? = nil
+        long: LongPage.Rest? = nil,
+        readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)? = nil
     ) async -> Outcome {
         let reader = FakeAccessibilityReader(snapshots: [snapshot], frontmost: snapshot.app)
         // A window is ready once two looks agree: they fit the limit by the test's own time, not by the machine's.
@@ -261,7 +262,7 @@ struct SuspiciousPageHarnessTests {
             observationClock: time ?? ContinuousObservationClock()
         )
         let gate = SafetyStepGate(taintTracker: TaintTracker(),
-                                  preferencesStore: InMemoryConfirmationPreferencesStore())
+                                  preferencesStore: InMemoryConfirmationPreferencesStore(), readAround: readAround)
         let executor = FakeStepExecutor(customHandler: { step in
             if case .openApplication = step.action, let afterOpen {
                 reader.setSnapshots([afterOpen], frontmost: afterOpen.app)

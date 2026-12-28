@@ -87,6 +87,21 @@ struct PageReadInPartsTests {
         result.log.contains { $0.hasPrefix("whole page waited") } && result.pill.contains(SpokenMessages.readingThePage())
     }
 
+    @Test(arguments: ["OK", "Concluir"])
+    func oneLookAroundAnOrdinaryButton(title: String) async {
+        let whole = PostScreens.screen("Página", [PostScreens.button("b", title, at: 900, 300)])
+        var cut = whole
+        cut.truncated = true
+        let looks = PortableLock(initialState: 0)
+        let result = await Harness.run(title, request: "clica no botão", snapshot: cut, shape: [.pressElement("1/b")],
+                                       route: .planner, long: .init(parts: [Self.filler(2)], ends: .never), readAround: { _ in
+            looks.withLock { $0 += 1 }
+            return whole
+        })
+        #expect(result.executed.count == 1 && !Self.waited(result))
+        #expect(looks.withLock { $0 } == 1)
+    }
+
     @Test(arguments: [1, 2])
     func aDifferentTabNeedsANewObservationAndDecision(part: Int) async {
         let titles = PortableLock(initialState: [String?]())

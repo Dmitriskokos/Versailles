@@ -8280,18 +8280,25 @@ public actor SessionCoordinator {
         }
         let (known, itsQuestion) = knowingTheItem(step, pressing: resolvedElement ?? itemButton(under: step.action, hits: pointHits), asking: question)
         // What the model chose and could not be taken back gives the rest of the page a while to be read, and is then judged as usual.
+        let decision: StepGateDecision
         if !observationIsGlance, pageWaitedForStep != step.id, suspiciousPage.needsFullReading != nil,
-           dependencies.observer is any PageInstructionScanning, await dependencies.gate.needsTheWholePage(known, context: gateContext) {
-            pageWaitedForStep = step.id
-            guard await readRestOfPage(until: turnDeadline, generation: generation) else {
-                return await pageChangedDuringReading(generation: generation)
+           dependencies.observer is any PageInstructionScanning {
+            if let ready = await dependencies.gate.evaluateBeforePageWait(step: known, context: gateContext) {
+                decision = ready
+            } else {
+                pageWaitedForStep = step.id
+                guard await readRestOfPage(until: turnDeadline, generation: generation) else {
+                    return await pageChangedDuringReading(generation: generation)
+                }
+                guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
+                if suspiciousPage.markedFront != nil {
+                    return await refuseForSafety(step, reason: SuspiciousPagePolicy.refusal, generation: generation)
+                }
+                decision = await dependencies.gate.evaluate(step: known, context: gateContext)
             }
-            guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
-            if suspiciousPage.markedFront != nil {
-                return await refuseForSafety(step, reason: SuspiciousPagePolicy.refusal, generation: generation)
-            }
+        } else {
+            decision = await dependencies.gate.evaluate(step: known, context: gateContext)
         }
-        let decision = await dependencies.gate.evaluate(step: known, context: gateContext)
         await emitTiming(stage: .gateEvaluated, detail: Self.gateDetail(for: decision))
 
         guard !Task.isCancelled, activeTurnGeneration == generation else {

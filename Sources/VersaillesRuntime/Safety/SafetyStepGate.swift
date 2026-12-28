@@ -217,8 +217,8 @@ public struct SafetyStepGate: StepGate {
         return found.verdict == .allow && found.risk <= .low
     }
 
-    public func needsTheWholePage(_ step: ActionStep, context: StepGateContext) async -> Bool {
-        guard step.origin == .planner || step.origin == .untrusted else { return false }
+    public func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision? {
+        guard step.origin == .planner || step.origin == .untrusted else { return await evaluate(step: step, context: context) }
         let input = Self.input(from: context)
         let step = Self.checkingTheReply(step, on: input.snapshot)
         let preferences = preferencesStore.load()
@@ -226,8 +226,10 @@ public struct SafetyStepGate: StepGate {
         let found = judge(step, in: place, input: input, taint: await taintTracker.state(), preferences: preferences,
                           requestText: input.userRequestText)
         // Blocked anyway, there is nothing to wait for.
-        return found.verdict != .block && SuspiciousScreenTextPolicy.needsTheWholePage(
-            step, found: found, context: place, applicationNamedByPerson: input.applicationNameFromUserRequest)
+        if found.verdict != .block && SuspiciousScreenTextPolicy.needsTheWholePage(
+            step, found: found, context: place, applicationNamedByPerson: input.applicationNameFromUserRequest) { return nil }
+        // No wait and no new observation: this is the same press, including what was just read around it.
+        return await evaluate(step, input: input, preferences: preferences, place: place)
     }
 
     /// Maps the loop' raw-fact `StepGateContext` port into `SafetyStepGateInput`.
@@ -480,6 +482,12 @@ public struct SafetyStepGate: StepGate {
     /// Evaluates one step against the decided raw-fact input shape.
     public func evaluate(step: ActionStep, input: SafetyStepGateInput) async -> StepGateDecision {
         let step = Self.checkingTheReply(step, on: input.snapshot)
+        return await evaluate(step, input: input, preferences: preferencesStore.load(), place: nil)
+    }
+
+    private func evaluate(
+        _ step: ActionStep, input: SafetyStepGateInput, preferences: ConfirmationPreferences, place: SafetyContext?
+    ) async -> StepGateDecision {
         // 1. Ingestion and injection evidence is recorded before the taint read, so this very
         //    evaluation already sees a poisoned screen or a prompt built from screen text.
         //    Both recordings are monotonic and idempotent.
@@ -501,9 +509,8 @@ public struct SafetyStepGate: StepGate {
             taint = .contaminated(since: input.now, reasons: [.externalInstructions])
         }
 
-        let preferences = preferencesStore.load()
-        let place = await safetyContext(for: step, input: input, preferences: preferences)
-        return await decide(step, in: place, input: input, taint: taint, preferences: preferences)
+        let current = if let place { place } else { await safetyContext(for: step, input: input, preferences: preferences) }
+        return await decide(step, in: current, input: input, taint: taint, preferences: preferences)
     }
 
     /// What the policy has to know of the place where `step` acts. It records nothing.
