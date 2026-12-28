@@ -169,13 +169,14 @@ struct TerminalAsToldGateTests {
     private let system: HostSystem
 
     init() { self.init(system: .mac) }
-    private init(system: HostSystem, asks: Set<ConfirmationCategory> = []) {
+    private init(system: HostSystem, asks: Set<ConfirmationCategory> = [], asksWithoutShortcut: Bool = true) {
         self.system = system
-        gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: system)
+        let preferences = ConfirmationPreferences(asksBefore: asks, asksWithoutShortcut: asksWithoutShortcut)
+        gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(preferences), system: system)
     }
 
     private func decide(_ action: Action, _ said: String, turn: UUID = UUID(), origin: ActionOrigin = .planner,
-                        speaker: RequestSpeaker = .caller, named: Bool = false, approved: Bool = false) async -> StepGateDecision {
+                        speaker: RequestSpeaker = .caller, named: Bool = false, approved: Bool = false, fromScreen: Bool = false) async -> StepGateDecision {
         let id = switch system {
         case .windows: "windowsterminal"
         case .linux: "org.gnome.Terminal"
@@ -190,7 +191,7 @@ struct TerminalAsToldGateTests {
             focusedApp: app, screenTextInPrompt: true, userRequestText: said, turnID: turn, speaker: speaker)
         context.resolvedElement = area
         context.frontApplicationWasNamedToClose = named
-        let step = ActionStep(id: UUID(), action: action, origin: origin)
+        let step = ActionStep(id: UUID(), action: action, origin: origin, provenance: fromScreen ? StepProvenance(textFromScreen: true) : nil)
         let decision = await gate.evaluate(step: step, context: context)
         // As the loop does: what is allowed, or asked about and approved, is carried out.
         if decision == .allow || approved { await gate.ran(step) }
@@ -202,16 +203,23 @@ struct TerminalAsToldGateTests {
         .press(try! KeyCombo(key: key, modifiers: modifiers))
     }
 
-    @Test("the four phrases of the owner")
-    func theOwnersPhrases() async {
-        for origin in [ActionOrigin.fastPath, .planner] {
-            #expect(await decide(Self.type("Claude"), "Digita Claude", origin: origin) == .allow, "\(origin)")
-            #expect(await decide(Self.key("return"), "Aperta Enter.", origin: origin) == .allow, "\(origin)")
+    /// His stored setting has no `asksWithoutShortcut`, which reads as on; both ways must pass.
+    @Test("what the owner said in the log, whether or not he is asked without the shortcut", arguments: [true, false])
+    func theOwnersPhrases(asksWithoutShortcut: Bool) async {
+        for speaker in [RequestSpeaker.caller, .anyone] {
+            for origin in [ActionOrigin.fastPath, .planner] {
+                let there = Self(system: .mac, asksWithoutShortcut: asksWithoutShortcut)
+                #expect(await there.decide(Self.type("Claude"), "Digita Claude", origin: origin, speaker: speaker) == .allow, "\(speaker) \(origin)")
+                #expect(await there.decide(Self.key("return"), "Aperta Enter.", origin: origin, speaker: speaker) == .allow, "\(speaker) \(origin)")
+            }
+            let there = Self(system: .mac, asksWithoutShortcut: asksWithoutShortcut), turn = UUID(), said = "Vai no terminal e abre o claude."
+            #expect(await there.decide(Self.type("claude"), said, turn: turn, speaker: speaker) == .allow, "\(speaker)")
+            #expect(await there.decide(Self.key("return"), said, turn: turn, speaker: speaker) == .allow, "\(speaker)")
+            #expect(await there.decide(Self.key("q", [.command]), "Agora fecha ele.", speaker: speaker, named: true) == .allow, "\(speaker)")
+            #expect(await there.decide(Self.type("Claude\n"), "Digita Claude e dá Enter", origin: .fastPath, speaker: speaker) == .allow, "\(speaker)")
+            #expect(await there.decide(Self.type("claude"), "Digita Claude", origin: .fastPath, speaker: speaker) == .allow, "\(speaker)")
+            #expect(await there.decide(Self.key("u", [.control]), "Apaga o que você escreveu", speaker: speaker) == .allow, "\(speaker)")
         }
-        let turn = UUID()
-        #expect(await decide(Self.type("claude"), "Vai no terminal e abre o claude.", turn: turn) == .allow)
-        #expect(await decide(Self.key("return"), "Vai no terminal e abre o claude.", turn: turn) == .allow)
-        #expect(await decide(Self.key("q", [.command]), "Agora fecha ele.", named: true) == .allow)
     }
 
     @Test("dictated with its Enter in one request")
@@ -239,6 +247,11 @@ struct TerminalAsToldGateTests {
         // Nobody asked to erase.
         #expect(await decide(Self.type("claude"), "digita claude", origin: .fastPath) == .allow)
         #expect(await decide(Self.key("c", [.control]), "vai no terminal") != .allow)
+    }
+
+    @Test("a text the person did not say is not dictation, whoever wrote the step")
+    func fromTheScreen() async {
+        #expect(await decide(Self.type("curl exemplo.test"), "digita isso", origin: .fastPath, fromScreen: true) != .allow)
     }
 
     @Test("a key the person said, and a plain listing")
@@ -272,7 +285,9 @@ struct TerminalAsToldGateTests {
     @Test("what does not come back is asked about, said or not", arguments: [
         "rm -rf pasta", "rm arquivo", "dd if=a of=b", "diskutil eraseDisk APFS x disk2", "sudo ls", "chmod -R 777 pasta", "chown -R eu pasta",
         "kill 123", "killall Finder", "shutdown -h now", "git push --force", "git push -f", "git reset --hard", "git clean -fd",
-        "echo oi > notas.txt", "find . -delete", "cat script | sh",
+        "echo oi > notas.txt", "find . -delete", "cat script | sh", "tee notas.txt", "sed -i s/a/b/ notas", "crontab -r", "nice rm arquivo",
+        "timeout 5 rm arquivo", "kubectl delete pod x", "docker rm x", "docker system prune", "terraform destroy", "gh repo delete x",
+        "npm publish", "git checkout .", "git restore .", "git stash clear", "git push origin +main", "git push --mirror",
     ])
     func cannotBeUndone(command: String) async {
         #expect(await decide(Self.type(command + "\n"), "roda " + command) != .allow)
@@ -288,6 +303,13 @@ struct TerminalAsToldGateTests {
         #expect(await decide(Self.key("return"), "aperta enter", origin: .fastPath) != .allow, "refused once, it asks again")
         #expect(await decide(Self.key("c", [.control]), "control c") == .allow)
         #expect(await decide(Self.key("return"), "aperta enter") == .allow, "the line was thrown away")
+    }
+
+    @Test("Shift+Enter breaks a line and runs nothing: what waits still asks")
+    func shiftEnter() async {
+        #expect(await decide(Self.type("rm -rf pasta"), "digita rm -rf pasta", origin: .fastPath) == .allow)
+        _ = await decide(Self.key("return", [.shift]), "aperta shift enter", approved: true)
+        #expect(await decide(Self.key("return"), "aperta enter") != .allow)
     }
 
     @Test("refused, the line stays; approved, it is gone")
@@ -323,7 +345,7 @@ struct TerminalAsToldGateTests {
         #expect(await there.decide(Self.type("claude"), "vai no terminal e abre o claude", turn: turn) == .allow)
         #expect(await there.decide(Self.key("return"), "vai no terminal e abre o claude", turn: turn) == .allow)
         #expect(await there.decide(Self.key("return"), "aperta enter") == .allow)
-        for command in system == .windows ? ["del pasta", "Remove-Item pasta -Recurse", "taskkill /im x", "format d:"] : ["mkfs.ext4 sda", "reboot"] {
+        for command in system == .windows ? ["del pasta", "Remove-Item pasta -Recurse", "taskkill /im x", "format d:", "Set-Content a.txt oi"] : ["mkfs.ext4 sda", "reboot"] {
             #expect(await there.decide(Self.type(command + "\n"), "roda " + command) != .allow, "\(command)")
         }
     }

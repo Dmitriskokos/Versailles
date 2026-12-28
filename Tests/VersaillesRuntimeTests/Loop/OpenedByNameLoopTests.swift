@@ -187,7 +187,7 @@ struct NameSaidToCloseLoopTests {
 
     private func run(_ said: String, in front: AppRef, keys: [String] = ["q"], origin: ActionOrigin = .fastPath,
                      asks: Set<ConfirmationCategory> = [], installed: InstalledAppsCatalog = apps, later: ActionOrigin? = nil,
-                     does: [Action]? = nil) async throws
+                     does: [Action]? = nil, asksWithoutShortcut: Bool = true) async throws
         -> (questions: Int, pressed: Int) {
         let actions = try does ?? keys.map { .press(try KeyCombo(key: $0, modifiers: [.command])) }
         let steps = actions.enumerated().map { index, action in
@@ -208,7 +208,8 @@ struct NameSaidToCloseLoopTests {
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: router,
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: .mac),
+                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(
+                    ConfirmationPreferences(asksBefore: asks, asksWithoutShortcut: asksWithoutShortcut)), system: .mac),
                 executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus()),
             // As the app assembles it: the system tells which programs are running, and by ear only one of those is taken.
             applicationResolver: DefaultBrowserApplicationResolver(base: installed, defaultBrowser: { nil }, isRunning: { _ in true }),
@@ -222,7 +223,8 @@ struct NameSaidToCloseLoopTests {
         return (questions, pressed)
     }
 
-    @Test func aTerminalDoesAsToldForAWholeTurn() async throws {
+    @Test(arguments: [true, false])
+    func aTerminalDoesAsToldForAWholeTurn(asksWithoutShortcut: Bool) async throws {
         let enter = Action.press(try KeyCombo(key: "return"))
         for (said, origin, does) in [
             ("Vai no terminal e abre o claude.", ActionOrigin.planner, [Action.typeText(text: "claude", into: nil), enter]),
@@ -230,7 +232,7 @@ struct NameSaidToCloseLoopTests {
             ("Aperta Enter.", .planner, [enter]),
             ("Digita Claude e dá Enter", .fastPath, [.typeText(text: "Claude\n", into: nil)]),
         ] {
-            let run = try await run(said, in: Self.terminal, origin: origin, does: does)
+            let run = try await run(said, in: Self.terminal, origin: origin, does: does, asksWithoutShortcut: asksWithoutShortcut)
             #expect(run.questions == 0 && run.pressed == does.count, "\(said): \(run)")
         }
     }

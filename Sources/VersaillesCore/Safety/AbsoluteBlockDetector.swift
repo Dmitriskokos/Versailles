@@ -270,10 +270,18 @@ public enum AbsoluteBlockDetector {
 
     /// Programs that take something away for good, end what is running or change the system.
     private static let takingAway: Set<String> = [
+        "tee", "set-content", "out-file",
         "rm", "rmdir", "unlink", "srm", "dd", "shred", "truncate", "diskutil", "fdisk", "parted", "wipefs", "format", "diskpart", "su", "kill",
         "killall", "pkill", "shutdown", "reboot", "halt", "poweroff", "logoff", "systemctl", "launchctl", "del", "erase", "rd", "ri", "reg",
         "remove-item", "clear-content", "clc", "stop-process", "spps", "taskkill", "stop-computer", "restart-computer", "format-volume", "clear-disk",
     ]
+
+    /// What a subcommand of any program says it does ("kubectl delete", "docker system prune", "npm publish").
+    private static let takingAwayWords: Set<String> = [
+        "rm", "remove", "delete", "destroy", "prune", "drop", "purge", "wipe", "uninstall", "publish",
+    ]
+    /// Programs that run the command that follows them, and are not unwrapped above.
+    private static let runningAnother: Set<String> = ["nice", "time", "timeout", "caffeinate", "watch", "stdbuf", "setsid", "ionice"]
 
     /// Whether a command line may lose what does not come back, or change the system: asked about even with the terminal line off.
     static func cannotBeUndone(_ command: String, on system: HostSystem) -> Bool {
@@ -283,12 +291,18 @@ public enum AbsoluteBlockDetector {
                 || pipelineInvokesShell(line, named: shells.union(powerShells), on: system)
                 || SafetyTextAnalysis.shellTokens(line).contains(where: ["sudo", "doas", "runas"].contains) { return true }
             return invocations(in: line, on: system).contains { executable, arguments in
-                if executable.hasPrefix("mkfs") || takingAway.contains(executable) { return true }
+                if executable.hasPrefix("mkfs") || takingAway.contains(executable)
+                    || arguments.contains(where: { takingAwayWords.contains($0) || $0.hasPrefix("--delete") })
+                    || runningAnother.contains(executable) && arguments.contains(where: takingAway.contains) { return true }
                 return switch executable {
                 case "chmod", "chown", "chgrp": arguments.contains { $0 == "--recursive" || $0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("r") }
                 case "git": arguments.contains("clean") || arguments.contains("reset") && arguments.contains("--hard")
-                    || arguments.contains("push") && arguments.contains { $0 == "-f" || $0.hasPrefix("--force") }
-                case "find": arguments.contains("-delete") || arguments.contains("rm")
+                    || arguments.contains("restore") || arguments.contains("checkout") && (arguments.contains(".") || arguments.contains("--"))
+                    || arguments.contains("stash") && arguments.contains("clear")
+                    || arguments.contains("push") && arguments.contains { $0 == "-f" || $0 == "--mirror" || $0.hasPrefix("--force") || $0.hasPrefix("+") }
+                case "find": arguments.contains("-delete")
+                case "sed", "perl": arguments.contains { $0.hasPrefix("-i") || $0.hasPrefix("-pi") }
+                case "crontab": arguments.contains("-r")
                 default: false
                 }
             }

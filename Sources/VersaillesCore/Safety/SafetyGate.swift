@@ -419,9 +419,9 @@ public struct SafetyGate: Sendable {
             return !isEnter || target.shellLine.map(waits) != true
         case let .typeText(text, _):
             let runs = SafetyTextAnalysis.returnKeyCount(in: text) > 0
-            // The grammar types what was dictated; what a model writes has to be the person's words, or only read.
+            // Their words, or only a listing. The grammar types what was dictated; a model's command is held to more.
             let isDictated = step.origin != .planner
-            let isTheirs = isDictated || intent.said(everyWordOf: text)
+            let isTheirs = intent.said(everyWordOf: text, asCommand: !isDictated)
                 || text.split(whereSeparator: \.isNewline).allSatisfy {
                     SafetyTextAnalysis.isSimpleReadOnlyShellCommand(String($0), allowlist: policy.readOnlyShellAllowlist)
                 }

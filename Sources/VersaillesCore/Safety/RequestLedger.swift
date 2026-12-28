@@ -60,7 +60,8 @@ public actor RequestLedger {
             line.releasedTurn = allowed && (line.text.isEmpty || line.releasedTurn == judgedTurn) ? judgedTurn : nil
             line.text += text
             shellLines[app] = line
-        case let .press(combo) where combo.key == "return" || combo.modifiers == [.control] && ["c", "u"].contains(combo.key):
+        // Shift+Return and the like only break the line in many programs: what was typed may still be waiting.
+        case let .press(combo) where combo.key == "return" && combo.modifiers.isEmpty || combo.modifiers == [.control] && ["c", "u"].contains(combo.key):
             shellLines[app] = nil
         default:
             break

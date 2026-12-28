@@ -312,11 +312,12 @@ struct RequestIntent {
     ]
     private static let arrowWords: [String: Set<String>] = ["up": ["cima"], "down": ["baixo"], "left": ["esquerda"], "right": ["direita"]]
 
-    /// Every word of `command` is one the person said, nothing was denied, and no sign of the shell joins or redirects anything.
-    func said(everyWordOf command: String) -> Bool {
-        let heard = Set(Self.words(normalizedText)), words = Self.words(SafetyTextAnalysis.normalized(command))
-        return !command.contains(where: ";&|<>()`$".contains) && !words.isEmpty && words.allSatisfy(heard.contains)
-            && heard.isDisjoint(with: Self.negations)
+    /// Every word of `text` is one the person said. As a command of a model's, also: nothing was denied, and no sign of the shell
+    /// joins or redirects anything.
+    func said(everyWordOf text: String, asCommand: Bool) -> Bool {
+        let heard = Set(Self.words(normalizedText)), words = Self.words(SafetyTextAnalysis.normalized(text))
+        guard !words.isEmpty, words.allSatisfy(heard.contains) else { return false }
+        return !asCommand || !text.contains(where: ";&|<>()`$".contains) && heard.isDisjoint(with: Self.negations)
     }
 
     private static let modifierWords: [String: Modifier] = [
