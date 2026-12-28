@@ -148,6 +148,18 @@ struct PicturePageTests {
         #expect(await observer.mayStillSendPicture(of: update))
     }
 
+    /// The page is known and has nothing in it yet: a bar erased, one that cannot be read or one with no field does not show it is gone.
+    @Test(arguments: [
+        [element("address", .textField, "AXTextField", depth: 2, value: "")], [element("address", .textField, "AXTextField", depth: 2)],
+        [element("back", .button, "AXButton", depth: 2)],
+    ])
+    func aKnownPageWithNothingYetWaitsWhateverTheBarSays(inTheBar: [ScreenElement]) async throws {
+        let area = Self.element("page", .other, "AXWebArea", depth: 1, frame: Rect(x: 0, y: 100, width: 1_000, height: 700))
+        var opening = Self.screen([Self.window, Self.bars[0]] + inTheBar + [area])
+        opening.pageFingerprint = 7
+        try await Self.withheld(opening)
+    }
+
     /// A reading cut short may have stopped before the address.
     @Test func aCutReadingWithNoAddressStillWaits() async throws {
         var cut = Self.startPage

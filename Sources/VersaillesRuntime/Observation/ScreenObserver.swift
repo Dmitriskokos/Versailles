@@ -1855,7 +1855,9 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     /// of the page behind it.
     private static func mayShowAPageNotRead(_ snapshot: AccessibilitySnapshot) -> Bool {
         guard KnownApplications.isBrowser(snapshot.app.bundleID) else { return false }
-        if snapshot.isPageUnread || snapshot.showsNoPage && !hasNothingInItsAddressBar(snapshot) { return true }
+        // A page already known, with nothing in it yet, is on its way whatever its bar says: erased, unreadable or with no field.
+        let isKnownPage = snapshot.pageFingerprint != nil && snapshot.elements.contains { $0.rawRole == "AXWebArea" }
+        if snapshot.isPageUnread || snapshot.showsNoPage && (isKnownPage || !hasNothingInItsAddressBar(snapshot)) { return true }
         guard let root = snapshot.elements.first,
               ["AXSheet", "AXPopover"].contains(root.rawRole)
                 || root.rawRole == "AXWindow" && ["AXDialog", "AXSystemDialog"].contains(root.subrole)
