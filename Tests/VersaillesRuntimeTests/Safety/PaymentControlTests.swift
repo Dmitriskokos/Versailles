@@ -149,6 +149,15 @@ struct PaymentControlTests {
         }
     }
 
+    @Test func aPostcardAndNewsOfTipsPayNothing() async {
+        for name in ["Pedir com cartão postal", "Pedir com cartão de visita", "Tip now available"] {
+            await check(name, pays: false)
+        }
+        for name in ["Pedir com cartão salvo", "Tip now", "Tip now $5"] {
+            await check(name, pays: true)
+        }
+    }
+
     @Test func theSameForwardStepAsTheLocalGrammar() async {
         let question = StepScreen.text("question", "Pagar R$ 83,60?", at: 100, 120)
         let next = StepScreen.button("go", "Continuar", at: 100, 160)

@@ -237,7 +237,8 @@ public enum PurchaseClick {
         guard asked.isDisjoint(with: what) else { return false }
         let isAName = nouns.contains(verb) && (rest.first?.allSatisfy(\.isNumber) == true || RequestIntent.isNoun(verb, before: rest.first))
         if buying.contains(verb), !isAName, saysHowToPay(rest) { return true }
-        if verb == "tip", rest.first == "now" { return true }
+        // "Tip now $5", and not "Tip now available".
+        if verb == "tip", rest.first == "now", rest.dropFirst().first.map({ $0.allSatisfy(\.isNumber) || ["r", "usd", "com", "with", "using", "via"].contains($0) }) != false { return true }
         // What follows is also said of what costs nothing.
         guard place.speaksOfMoney else { return false }
         if place.isPriced, taking.contains(verb) { return true }
@@ -459,7 +460,12 @@ public enum PurchaseClick {
     /// "Comprar com Pix", "Buy with Apple Pay".
     private static func saysHowToPay(_ words: ArraySlice<String>) -> Bool {
         guard let how = words.firstIndex(where: ["com", "with", "via", "using", "usando"].contains) else { return false }
-        return words[(how + 1)...].contains { SubscriptionButton.waysToPay.contains($0) || ["pay", "saldo", "carteira", "balance", "wallet"].contains($0) }
+        // A postcard and a business card pay nothing.
+        return words[(how + 1)...].indices.contains { index in
+            let word = words[index], after = words[(index + 1)...].prefix(2)
+            guard !(["cartao", "cartoes"].contains(word) && (after.first == "postal" || after.elementsEqual(["de", "visita"]))) else { return false }
+            return SubscriptionButton.waysToPay.contains(word) || ["pay", "saldo", "carteira", "balance", "wallet"].contains(word)
+        }
     }
 
     /// Whether a button does both: "Enviar e pagar", "Pay to reply", "Enviar por R$ 5". "Como pagar" and "How to order" are pages to read.
