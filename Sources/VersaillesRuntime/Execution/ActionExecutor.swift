@@ -711,6 +711,7 @@ public struct ActionExecutor: Sendable {
                         mayHover: BarGoal(of: step, on: approvedTarget) == nil,
                         deleting: step.deletedItem,
                         isForItsWindow: step.isForItsWindow,
+                        resuming: step.resumesAPlayer,
                         style: style,
                         tracker: tracker,
                         pointer: pointer
@@ -1064,6 +1065,7 @@ public struct ActionExecutor: Sendable {
         mayHover: Bool = true,
         deleting deletedItem: AskedDeletion.Item? = nil,
         isForItsWindow: Bool = false,
+        resuming: Bool = false,
         style: ActionStyle,
         tracker: StepMetadataTracker,
         pointer: StepPointer
@@ -1293,9 +1295,10 @@ public struct ActionExecutor: Sendable {
 
         case let .performElementAction(elementID, name):
             if let deletedItem { try await requireSame(deletedItem) }
+            await tracker.use(.accessibility)
             let element = try await pinElement(elementID, approvedTarget: approvedTarget)
             try Task.checkCancellation()
-            await tracker.use(.accessibility)
+            if resuming, !VideoPlayback.stillPaused(element) { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
             if let titles = ItemDeletion.menuTitles(for: name) {
                 // The menu takes what is chosen now, which has to be the very item that was judged.
                 guard element.isSelected else { throw ApprovedElementError.changed(elementID, attribute: "selection") }

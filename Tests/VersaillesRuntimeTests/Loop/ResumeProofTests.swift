@@ -109,6 +109,36 @@ struct ResumeProofTests {
 
     private static let systems: [HostSystem] = [.mac, .windows, .linux]
 
+    @Test(arguments: systems, [false, true])
+    func recheckPressedState(system: HostSystem, english: Bool) async throws {
+        let browser = VideoBrowser(kind: .chrome, english: english)
+        let stand = VideoStand(.init(browser: browser, second: 60, plays: false, alwaysSaysPlay: true, saysItIsDown: true), time: PassingTime())
+        let screen = await stand.snapshot
+        var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
+        context.videoPlayback = await VideoPlayback.read(on: screen, audioPlaying: false, system: system, clock: PassingTime().source, read: { screen })
+        let engine = TurnRouterEngine(fastPath: FastPathEngine(system: system),
+                                      plannerPromptBuilder: PlannerPromptBuilder(configuration: .init(isWindows: system == .windows, isLinux: system == .linux)))
+        let transcript = LoopTestFixtures.transcript(english ? "continue" : "continua", locale: english ? "en-US" : "pt-BR")
+        let route = try await engine.route(transcript: transcript, snapshot: screen, screenImage: nil, context: context, speculated: nil)
+        guard case let .steps(steps, _, _) = route, var step = steps.first,
+              case let .performElementAction(id, name) = step.action, let target = screen.elements.first(where: { $0.id == id }) else {
+            Issue.record("Expected the play button")
+            return
+        }
+        for state in ["0", "1", nil] as [String?] {
+            let reader = LiveTreeAccessibilityReader(app: screen.app, nodes: [.init(key: "play", element: target)])
+            let approved = reader.capture().elements[0]
+            reader.withState { $0.nodes[0].element.value = state }
+            let input = FakeInputDriver()
+            let executor = ActionExecutor(input: input, applications: FakeApplicationController(runningApplications: [screen.app]),
+                                          accessibility: reader, mediaPlayback: FakeMediaPlayback(playing: state == "1"), system: system)
+            step.action = .performElementAction(approved.id, name: name)
+            let result = await executor.executeStep(step, approvedTarget: approved)
+            #expect(reader.effects.count == (state == "0" ? 1 : 0) && input.recordedPrimitives().isEmpty)
+            #expect(result.effectApplied == (state == "0"))
+        }
+    }
+
     @Test(arguments: ["continua", "continue"])
     func aFailedResumeEndsTheTurn(text: String) async {
         let router = FakeTurnRouter { _, _ in

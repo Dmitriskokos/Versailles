@@ -26,7 +26,7 @@ extension TurnRouterEngine {
                 var step = ActionStep(id: UUID(), action: action, origin: .fastPath,
                                       provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration))
                 step.movesThePlayer = ScreenIntentResolver.movesThePlayer(action, for: .media(.play), on: snapshot)
-                step.resumesAPlayer = action == ScreenIntentResolver.mediaKey
+                step.resumesAPlayer = true
                 return step
             }, metrics: initial, route: .local)
         }

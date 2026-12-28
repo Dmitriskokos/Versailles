@@ -92,4 +92,12 @@ enum VideoPlayback: Hashable, Sendable {
                     && element.value.flatMap(Double.init) == 0
             }
     }
+
+    /// The pinned control has already passed the reader's identity check. Its pressed value can change
+    /// without changing that identity, even when the accessible name is the same.
+    static func stillPaused(_ button: ScreenElement) -> Bool {
+        guard button.isEnabled, !ScreenIntentResolver.buttons(in: [button], named: ScreenControlVocabulary.play).isEmpty,
+              ScreenIntentResolver.buttons(in: [button], named: ScreenControlVocabulary.pause).isEmpty else { return false }
+        return button.role == .button || declared(by: button, as: button.id) == .stopped(button.id)
+    }
 }
