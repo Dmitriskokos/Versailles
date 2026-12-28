@@ -124,11 +124,21 @@ struct VideoOnThePageTests {
     }
 
     /// A jump of fifteen where ten were asked for, on a video that stands: the time that went by since is none that it played.
-    @Test("a stopped video that went too far is not called done", arguments: VideoBrowser.all)
-    func stoppedAndTooFar(browser: VideoBrowser) async {
+    @Test("a stopped video that went too far is not called done, whatever else sounds", arguments: VideoBrowser.all, [false, true])
+    func stoppedAndTooFar(browser: VideoBrowser, elsewhere: Bool) async {
         let page = VideoStand.Page(browser: browser, second: 60, plays: false, arrow: 15)
-        let did = await VideoSession.say("avança 10 segundos no vídeo", page, model: [Self.right, .wait(milliseconds: 8_000)])
-        #expect(did.done == ["key right", "bar"] && abs(did.second - 70) <= 2 && !did.plays && did.errors.isEmpty, "\(did)")
+        for text in ["avança 10 segundos no vídeo", "skip ahead 10 seconds in the video"] {
+            let did = await VideoSession.say(text, page, model: [Self.right, .wait(milliseconds: 8_000)], soundElsewhere: elsewhere)
+            #expect(did.done == ["key right", "bar"] && abs(did.second - 70) <= 2 && !did.plays && did.errors.isEmpty, "\(text) \(did)")
+        }
+    }
+
+    /// The near miss: its button says "play" for good and it goes on, so the time that went by is time that it played.
+    @Test("a video that plays under a button that offers to play is let be", arguments: VideoBrowser.all)
+    func playingUnderAnOfferToPlay(browser: VideoBrowser) async {
+        let page = VideoStand.Page(browser: browser, second: 60, arrow: 10, alwaysSaysPlay: true)
+        let did = await VideoSession.say("avança 10 segundos no vídeo", page, model: [Self.right, .wait(milliseconds: 8_000)], soundElsewhere: true)
+        #expect(did.done == ["key right"] && did.plays && did.errors.isEmpty, "\(did)")
     }
 
     /// No bar and no time to read: the model says it is done with nothing that shows it.
