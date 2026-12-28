@@ -156,6 +156,13 @@ private final class ManyPasswordFields: @unchecked Sendable {
 /// Not so in a service, which is what a connection from another computer runs the suites as.
 private let hasScreen = OpenInputDesktop(0, false, DWORD(DESKTOP_READOBJECTS)).map { CloseDesktop($0) } ?? false
 
+private final class Counted: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func add() { lock.withLock { count += 1 } }
+    var total: Int { lock.withLock { count } }
+}
+
 @Suite("WindowsScreenSource")
 struct WindowsScreenSourceTests {
     private func captureConfig(format: CaptureFormat, maxDimension: Int = 512, excludeOwnWindows: Bool = false) -> CaptureConfiguration {
@@ -574,6 +581,24 @@ struct WindowsScreenSourceTests {
         #expect(frame.image.pixelWidth > 0)
         #expect(automatic.lastWay == (graphicsWorked ? .graphics : .gdi))
         print("FOTO automatica \(automatic.lastWay.rawValue) \(String(format: "%.0f", ms)) ms")
+    }
+
+    /// Windows.Graphics.Capture has waited for its service without end. The picture is then taken the other way, and the
+    /// next one does not wait behind it.
+    @Test(.enabled(if: hasScreen), .timeLimit(.minutes(1))) func aCaptureThatNeverAnswersDoesNotHoldThePicture() async throws {
+        let never = DispatchSemaphore(value: 0), asked = Counted()
+        defer { never.signal() }
+        let source = WindowsScreenSource(outOfReach: { nil })
+        source.graphics = GraphicsWay(shoot: { _, _, _ in
+            asked.add()
+            never.wait()
+            return GraphicsShot(status: 1)
+        }, calls: AnsweredInTime())
+        for picture in 1...2 {
+            let frame = try await source.capture(captureConfig(format: .jpeg(quality: 0.55), maxDimension: 768))
+            #expect(frame.image.pixelWidth > 0 && source.lastWay == .gdi, "picture \(picture)")
+        }
+        #expect(asked.total == 1, "one that did not answer is not asked again")
     }
 
     /// Each connected display can be photographed. Two scales, when the machine has them.
