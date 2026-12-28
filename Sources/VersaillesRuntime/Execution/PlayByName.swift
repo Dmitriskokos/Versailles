@@ -102,10 +102,10 @@ struct PlayByName: Equatable {
         if let thing = folded[index..<end].firstIndex(where: { !endings.contains($0) }), thing > index,
            !["pra", "para", "por"].contains(folded[thing - 1]), words[index].first?.isLowercase == true,
            [determiners, indefiniteArticles, demonstratives, mediaNouns].contains(where: { $0.contains(folded[thing]) }) { index = thing }
-        while end > index, endings.contains(folded[end - 1]) { end -= 1 }
+        while !asOneName, end > index, endings.contains(folded[end - 1]) { end -= 1 }
         if end - 2 >= index, ["pra", "para"].contains(folded[end - 2]), folded[end - 1] == "tocar" {
             end -= 2
-            while end > index, endings.contains(folded[end - 1]) { end -= 1 }
+            while !asOneName, end > index, endings.contains(folded[end - 1]) { end -= 1 }
         }
         // "Toca de novo essa música", "play the song again": that it was played before is no name. "Outra Vez" and "Começar de Novo" are.
         if index < end, words[index].first?.isLowercase == true, let again = Self.again.first(where: { folded[index..<end].starts(with: $0) }),
@@ -122,7 +122,7 @@ struct PlayByName: Equatable {
         guard asOneName || PlaybackRequest.asks(place.flatMap { $0.kind == .screen ? nil : words[..<$0.start].joined(separator: " ") } ?? transcript.text,
                                    opened: placed ? [.openURL(site.home)] : []) else { return nil }
         var stop = place?.start ?? end
-        while stop > index, endings.contains(folded[stop - 1]) { stop -= 1 }
+        while !asOneName, stop > index, endings.contains(folded[stop - 1]) { stop -= 1 }
         let named = Self.name(words, folded, index..<stop)
         let isPlace = place.map { Self.isPlace($0.kind, of: named, upTo: stop) } == true
         let isPointed = named.isPointed || isPlace

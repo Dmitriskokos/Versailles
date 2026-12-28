@@ -4571,8 +4571,10 @@ public actor SessionCoordinator {
                             executedSteps: &executedSteps, generation: generation, screenTextInPrompt: screenTextInPrompt)
             return nil
         }
-        if let step = steps.first, step.rationale == OpenThenAct.rationale, let front = currentObservation?.snapshot,
-           let chain = OpenThenAct(transcript, front: front.app, windowTitle: front.windowTitle) {
+        if let step = steps.first, let order = step.remainingOrder, let intent = step.remainingPlayerIntent {
+            var rest = transcript
+            rest.text = order
+            let chain = OpenThenAct.FollowUp(rest: rest, intent: intent)
             await openThenAct(chain, opening: step, transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
             return nil
         }
@@ -5754,7 +5756,7 @@ public actor SessionCoordinator {
     /// Opens the video, waits for the player of its page and does there what was asked, by the player's own control. A video that does not start by
     /// itself is stopped already: nothing is pressed to pause it.
     private func openThenAct(
-        _ chain: OpenThenAct, opening: ActionStep, transcript: Transcript, turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
+        _ chain: OpenThenAct.FollowUp, opening: ActionStep, transcript: Transcript, turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
     ) async {
         let before = currentObservation?.snapshot, soundBefore = await dependencies.mediaPlayback?.isAudioPlaying()
         guard canContinueGeneration(generation) else { return }
@@ -6452,6 +6454,7 @@ public actor SessionCoordinator {
 
                     case let .action(step) where wasDoneWhileSpeaking(step):
                         foundDoneWhileSpeaking = true
+                        ends.remainingOrder = step.remainingOrder ?? ends.remainingOrder
                         ends.ranAhead(step.action)
                         continue
 
@@ -6462,6 +6465,7 @@ public actor SessionCoordinator {
                         break
 
                     case let .action(step):
+                        if let order = step.remainingOrder { ends.remainingOrder = order }
                         // After a step by name, a number is one of the screen from before, and a key goes to whatever has the focus now.
                         var isPause = false
                         if case .wait = step.action { isPause = true }

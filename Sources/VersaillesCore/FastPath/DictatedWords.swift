@@ -47,8 +47,9 @@ enum DictatedWords: Equatable {
 
     /// Where the quote that opens `text` ends; nil when none does.
     private static func closingQuote(of text: String) -> String.Index? {
-        let pairs: [Character: Character] = ["\"": "\"", "'": "'", "\u{201C}": "\u{201D}", "\u{2018}": "\u{2019}", "\u{AB}": "\u{BB}"]
-        return text.first.flatMap { pairs[$0] }.map { text.lastIndex(of: $0) ?? text.startIndex }
+        guard let first = text.first, let close = RequestSpans.pairs[first],
+              let end = text.lastIndex(of: close), end > text.startIndex else { return nil }
+        return end
     }
 
     /// Whether a comma, a stop or the like comes right before word `index`. A colon says that what follows is the text.

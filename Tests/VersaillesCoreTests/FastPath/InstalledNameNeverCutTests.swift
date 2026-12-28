@@ -118,4 +118,21 @@ struct InstalledNameNeverCutTests {
         let early = said(text, resting: .seconds(2), apps: ["Finder", "Safari"]).early
         #expect(orders(early).first == opening, "\(orders(early))")
     }
+
+    @Test(arguments: [
+        ("scroll down and don't", " minimize the window"), ("scroll down and don’t", " minimize the window"),
+        ("abre o arquivo Dr. Play", " Studio"), ("open the file Dr. Play", " Studio"),
+    ])
+    func thePauseDoesNotReleaseAnInnerVerb(_ first: String, _ rest: String) {
+        final class Clock: @unchecked Sendable { var instant = ContinuousClock.now }
+        let clock = Clock()
+        let reader = FastPathEngine(appResolver: Apps(installed: ["Finder"]), system: .mac)
+        var live = LiveSpeechCoordinator(fastPath: reader, now: { clock.instant })
+        _ = live.ingest(transcript(first, final: false))
+        clock.instant += .seconds(2)
+        let early = live.poll()
+        let final = live.ingest(transcript(first + rest))
+        #expect(orders(early).isEmpty)
+        #expect(orders(final) == [first + rest])
+    }
 }

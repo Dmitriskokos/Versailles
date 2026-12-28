@@ -24,17 +24,14 @@ extension FastPathEngine {
         guard decision.route == .local, !decision.stop else { return nil }
         let stripped = Addressing.stripWake(normalized: TextNormalizer.normalize(transcript.text), original: transcript.text, config: config)
         let said = LiveSpeechTokens(stripped.hasWakeWord ? stripped.originalRemainder ?? "" : transcript.text)
-        var joints = Self.joints(of: said)
-        // A button clicked by its whole name: the "e" of "Salvar e voltar" joins nothing, one said outside of the name still does.
-        for name in Self.clickedNames(decision, on: snapshot) {
-            for start in said.words.indices where said.words[start...].starts(with: name) {
-                joints.removeAll { $0.end > start && $0.next < start + name.count }
-            }
+        let names = Self.clickedNames(decision, on: snapshot)
+        let protected: RequestSpans
+        if let spans, spans.words == said.words, names.isEmpty {
+            protected = spans
+        } else {
+            protected = RequestSpans(words: said.words, original: said.text, apps: appResolver, titles: names)
         }
-        // Nor does the dot of "Dr. Play Studio".
-        if let appResolver {
-            joints.removeAll { appResolver.cutsAName(said.words, before: $0.end) || appResolver.cutsAName(said.words, before: $0.next) }
-        }
+        let joints = Self.joints(of: said, protected: protected)
         guard !joints.isEmpty, joints.count <= Self.mostJoints, said.tokens.count <= Self.mostWords, !isMadeOfTheirWords(decision, in: stripped.words, on: snapshot) else { return nil }
         let isCalled = transcript.isDeliberate || stripped.hasWakeWord
         var orders = 0, isOneLeft = false
@@ -117,7 +114,7 @@ extension FastPathEngine {
     }
 
     /// Where a clause ends and the next one begins: at a joining word, or after a comma or a stop, and never between quotes.
-    static func joints(of said: LiveSpeechTokens) -> [(end: Int, next: Int)] {
+    static func joints(of said: LiveSpeechTokens, protected: RequestSpans) -> [(end: Int, next: Int)] {
         let tokens = said.tokens
         var joints: [(end: Int, next: Int)] = [], index = 1
         while index < tokens.count {
@@ -127,15 +124,10 @@ extension FastPathEngine {
             var next = index
             // Not the "e" of "e-mail", nor of the same word heard as two.
             while next + 1 < tokens.count, joining.contains(tokens[next].word), tokens[next + 1].word != "mail" { next += 1 }
-            if isBroken || next > index, !isQuoted(between, in: said.text) { joints.append((index, next)) }
+            if isBroken || next > index, !protected.contains(index), !protected.contains(next) { joints.append((index, next)) }
             index = max(next, index) + 1
         }
         return joints
-    }
-
-    private static func isQuoted(_ between: Substring, in text: String) -> Bool {
-        let quotes = LiveSpeechTokens.quotes
-        return !between.contains(where: quotes.contains) && !text[..<between.startIndex].count(where: quotes.contains).isMultiple(of: 2)
     }
 
     /// An order that only the model can do: a verb and what it is about. "Olha só", "deixa eu ver" and "faz favor" only lead to one.

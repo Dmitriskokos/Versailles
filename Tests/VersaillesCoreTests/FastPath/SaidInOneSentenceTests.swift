@@ -154,4 +154,13 @@ struct SaidInOneSentenceTests {
             #expect(["enter", "beijo", "salvar"].contains(where: kept.contains), "\(written)")
         }
     }
+
+    @Test(arguments: [
+        ("type ‘Hello. Press tab’", "Hello. Press tab"), ("type 'Hello. Press escape'", "Hello. Press escape"),
+        ("digita 'oi. Aperta tab'", "oi. Aperta tab"), ("digita ‘bom dia. Aperta enter’", "bom dia. Aperta enter"),
+        ("type 'Hello. Press enter'", "Hello. Press enter"), ("type 'Don’t. Press tab'", "Don’t. Press tab"),
+    ])
+    func singleQuotesKeepTheKeyInTheText(_ text: String, _ literal: String) {
+        #expect(Self.read(text).actions == [.typeText(text: literal, into: nil)])
+    }
 }

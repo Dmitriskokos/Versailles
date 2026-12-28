@@ -20,17 +20,24 @@ struct OpenThenAct {
     static let startWait: Duration = .seconds(3)
 
     /// Nil unless the words are just these two parts. What a search would have to find is no video of this page.
-    init?(_ transcript: Transcript, front: AppRef?, windowTitle: String? = nil) {
+    init?(_ transcript: Transcript, front: AppRef?, windowTitle: String? = nil, titles: [[String]] = []) {
         func part(_ text: String) -> Transcript {
             var part = transcript
             part.text = text
             return part
         }
         var opening: (words: Transcript, play: PlayByName)?
-        guard let orders = NextOrder.after(transcript.text, firstPart: { text in
+        guard let orders = NextOrder.after(transcript.text, titles: titles, firstPart: { text in
             // "Toca … e pausa" asks for two things that undo each other: whoever reads it all decides.
-            guard AskedToWatch.plain(text) != nil, let play = PlayByName.read(part(text), front: front, windowTitle: windowTitle) else { return false }
-            opening = (part(text), play)
+            guard AskedToWatch.plain(text) != nil else { return false }
+            let first = part(text)
+            if !titles.isEmpty, let whole = PlayByName.read(first, front: front, windowTitle: windowTitle, asOneName: true),
+               titles.contains(TextNormalizer.words(TextNormalizer.normalize(whole.query))) {
+                opening = (first, whole)
+                return true
+            }
+            guard let play = PlayByName.read(first, front: front, windowTitle: windowTitle) else { return false }
+            opening = (first, play)
             return true
         }), let opening else { return nil }
         guard let intent = PlayerGoal.intent(of: orders, in: transcript) else { return nil }
@@ -43,7 +50,16 @@ struct OpenThenAct {
         (play, first, rest, self.intent) = (opening.play, opening.words, part(orders), intent)
     }
 
-    var pauses: Bool { intent == .media(.pause) }
+    struct FollowUp {
+        let rest: Transcript
+        let intent: ScreenIntent
+        var pauses: Bool { intent == .media(.pause) }
+
+        func hasItsControl(_ snapshot: AccessibilitySnapshot) -> Bool {
+            if case .actions = ScreenIntentResolver().resolve(intent, on: snapshot) { return true }
+            return false
+        }
+    }
 
     /// The video that was pressed, and the page it was pressed on. It may take seconds to open, and the person may go to another tab meanwhile,
     /// where something else plays: only a page with the name of the video, or one that opened in the very tab it was pressed in, is its own.
@@ -104,12 +120,6 @@ struct OpenThenAct {
         }
     }
 
-    /// Whether the player on `snapshot` has the control that does it. Its own: the window has a full screen too, which is not the video's.
-    func hasItsControl(_ snapshot: AccessibilitySnapshot) -> Bool {
-        if case .actions = ScreenIntentResolver().resolve(intent, on: snapshot) { return true }
-        return false
-    }
-
     static func alreadyStoppedMessage(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         SpokenMessages.isPortuguese(preferredLanguages) ? "Abri. O vídeo já está parado." : "Opened. The video is already stopped."
     }
@@ -124,20 +134,24 @@ extension TurnRouterEngine {
             return ActionStep(id: UUID(), action: action, rationale: rationale, origin: .planner,
                               provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: generation))
         }
-        // "Abre o vídeo Gato astronauta e pausa", with a video called just that in the list: it is all its name, and nothing is split off.
-        if PlayByName.read(transcript, front: snapshot.app, windowTitle: snapshot.windowTitle) == nil,
-           let whole = PlayByName.read(transcript, front: snapshot.app, windowTitle: snapshot.windowTitle, asOneName: true),
-           whole.query.contains(",") || !Set(TextNormalizer.words(TextNormalizer.normalize(whole.query))).isDisjoint(with: ["e", "and", "depois", "then"]),
-           whole.mayBeListed(on: snapshot), case let .one(video) = ShownByName(snapshot).find(whole),
-           PlayByName.terms(video.title) == PlayByName.terms(whole.query) {
+        let whole = PlayByName.read(transcript, front: snapshot.app, windowTitle: snapshot.windowTitle, asOneName: true)
+        let shown = ShownByName(snapshot)
+        guard !shown.items.isEmpty else { return nil }
+        let titles = shown.items.map { TextNormalizer.words(TextNormalizer.normalize($0.title)) }
+        if let whole, whole.mayBeListed(on: snapshot), titles.contains(TextNormalizer.words(TextNormalizer.normalize(whole.query))),
+           case let .one(video) = shown.find(whole), TextNormalizer.normalize(video.title) == TextNormalizer.normalize(whole.query) {
             return press(video, PlayByName.shownRationale)
         }
-        guard let chain = OpenThenAct(transcript, front: snapshot.app, windowTitle: snapshot.windowTitle), chain.play.mayBeListed(on: snapshot) else { return nil }
+        guard let chain = OpenThenAct(transcript, front: snapshot.app, windowTitle: snapshot.windowTitle, titles: titles),
+              chain.play.mayBeListed(on: snapshot) else { return nil }
         let opening = fastPath.evaluate(transcript: chain.first, sessionOpen: true, snapshot: snapshot, lastActionLine: nil)
         // The video in a post plays where it is: no page opens.
         guard !opening.stop, opening.intent == nil, chain.play.covers(opening.actions),
               VideosOnScreen.request(in: chain.first).flatMap({ VideosOnScreen(snapshot).find($0, pointer: pointer) }) == nil,
-              case let .one(video) = ShownByName(snapshot).find(chain.play) else { return nil }
-        return press(video, OpenThenAct.rationale)
+              case let .one(video) = shown.find(chain.play) else { return nil }
+        var step = press(video, OpenThenAct.rationale)
+        step.remainingOrder = chain.rest.text
+        step.remainingPlayerIntent = chain.intent
+        return step
     }
 }
