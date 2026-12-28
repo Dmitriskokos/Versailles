@@ -82,6 +82,13 @@ final class InvocationLiveSpeech {
     private var ignoredRequest: LiveSpeechRequest?
     /// Words said over sound that passed as a player's, and that the session set aside for want of one on the screen.
     var setAsideOverSound: String?
+    /// Whether this computer played the words of the last transcript, and of those each request was cut from (by the id of its own).
+    private var heardVerdict: ComputerVerdict?
+    /// The words of the partial it is of, when they said their times.
+    private var judgedPartial: String?
+    private var verdicts: [UUID: ComputerVerdict] = [:]
+    /// A command of this utterance was set aside as this computer's.
+    private var hasSetAsideTheComputers = false
     var transcripts = ShortcutTrace.transcripts
 
     init(coordinator: any InvocationTurnCoordinating, speechTime: SpeechTime, frontmostLimit: Duration,
@@ -114,6 +121,8 @@ final class InvocationLiveSpeech {
         ignoredRequest = nil
         setAsideOverSound = nil
         utteranceEnded = false
+        hasSetAsideTheComputers = false
+        judgedPartial = nil
     }
 
     /// Replaced only when the next words come: until then a request still running may hand its clauses back.
@@ -147,6 +156,9 @@ final class InvocationLiveSpeech {
         queueTask?.cancel()
         queueTask = nil
         queue.removeAll()
+        verdicts.removeAll()
+        heardVerdict = nil
+        judgedPartial = nil
         hadEarlyAction = false
         needsFinalTurn = false
         endpointPending = false
@@ -168,6 +180,7 @@ final class InvocationLiveSpeech {
         // Sizes and kinds only: never what the person said.
         if !transcript.isFinal { ShortcutTrace.log("live: partial chars=\(transcript.text.count) stable=false", level: .debug) }
         speech?.hasRequestRunning = hasRequestRunning
+        judge(transcript)
         let requests = speech?.ingest(transcript) ?? []
         if transcript.isFinal { logFinal(requests, finalCharacters: transcript.text.count) }
         enqueue(host.isConversing ? localClausesOnly(requests) : requests)
@@ -199,6 +212,15 @@ final class InvocationLiveSpeech {
             guard !Task.isCancelled, self.host?.actsOnPartials == true else { return }
             enqueuePolled()
         }
+    }
+
+    /// The sound is asked about as the words come, ahead of the command they may make.
+    private func judge(_ transcript: Transcript) {
+        // The same words again keep the answer under way, and a command waits that much less for it.
+        if !transcript.isFinal, transcript.text == judgedPartial { return }
+        judgedPartial = transcript.isFinal || transcript.wordTimes == nil ? nil : transcript.text
+        let coordinator = coordinator
+        heardVerdict = ComputerVerdict { await coordinator.isFromThisComputer(transcript) }
     }
 
     private func enqueuePolled() {
@@ -278,6 +300,7 @@ final class InvocationLiveSpeech {
     /// What a final asks for besides what its partials already ran.
     func requests(ofTheFinal transcript: Transcript, isRequest: Bool) -> [LiveSpeechRequest] {
         speech?.hasRequestRunning = hasRequestRunning
+        judge(transcript)
         let requests = speech?.ingest(transcript) ?? []
         // It changed or takes back a command that may still wait behind another request: nothing of what waits was done, and
         // the final is what counts.
@@ -340,6 +363,12 @@ final class InvocationLiveSpeech {
             }
         }
         guard !incoming.isEmpty else { return }
+        for request in incoming {
+            switch request.kind {
+            case let .immediate(transcript), let .clauseTurn(transcript), let .finalTurn(transcript): verdicts[transcript.id] = heardVerdict
+            case .deferred, .stop, .takeBack, .finalHandled, .corrected: break
+            }
+        }
         queue.append(contentsOf: incoming)
         guard queueTask == nil else { return }
         queueTask = Task { [weak self] in
@@ -361,7 +390,12 @@ final class InvocationLiveSpeech {
             switch request.kind {
             case .finalHandled:
                 finalHandled = true
-                host.nothingLeftToRun()
+                // All there was of it was this computer's: the end does not say it was done.
+                if hasSetAsideTheComputers, !hadEarlyAction {
+                    host.corrected(SpokenMessages.thatWasTheComputer())
+                } else {
+                    host.nothingLeftToRun()
+                }
             case let .immediate(transcript), let .clauseTurn(transcript), let .finalTurn(transcript):
                 if let ignored = ignoredRequest, request.dependsOnThePreviousClause,
                    let replacement = revokeIgnoredClause(ignored) {
@@ -373,6 +407,24 @@ final class InvocationLiveSpeech {
                     queue.append(contentsOf: replacement)
                     needsFinalTurn = true
                     continue
+                }
+                if let verdict = verdicts.removeValue(forKey: transcript.id) {
+                    // A fast command does not wait for it past a moment. A turn, which may go to the model and ask, waits for all of it.
+                    let isFast = if case .immediate = request.kind { true } else { false }
+                    let isTheComputers = await verdict.saysSo(within: isFast ? ComputerVerdict.fastLimit : nil)
+                    guard !Task.isCancelled else { return }
+                    if isTheComputers {
+                        ShortcutTrace.log("live: set aside, this computer played it kind=\(request.clause.rawValue)")
+                        hasSetAsideTheComputers = true
+                        if case .finalTurn = request.kind {
+                            finalHandled = true
+                            host.corrected(SpokenMessages.thatWasTheComputer())
+                        } else {
+                            host.show(SpokenMessages.thatWasTheComputer())
+                        }
+                        continue
+                    }
+                    if isFast { await coordinator.holdQuestions(of: transcript.id, for: verdict) }
                 }
                 if case .finalTurn = request.kind { finalHandled = true }
                 // A clause said while held runs now, as a turn of its own: a local one at once, any other one

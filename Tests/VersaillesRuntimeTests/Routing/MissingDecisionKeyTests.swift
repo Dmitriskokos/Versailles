@@ -30,6 +30,20 @@ struct MissingDecisionKeyTests {
             .contains("conecte um modelo de texto"))
     }
 
+    /// The pill of the Mac has two lines, and at most 119 characters in them: a long reason is said shorter, and what was done is never left out.
+    @Test(arguments: [["pt-BR"], ["en-US"]])
+    func whatWasDoneIsSaidWithEveryReasonOnTheMac(_ languages: [String]) {
+        let problems: [SpokenMessages.DecisionProblem] = [
+            .notConfigured, .unreadableKey(.savedByAnotherBuild(code: -25293)), .localMode, .timedOut, .rateLimited, .refusedKey,
+            .reconnectQuebraGalho, .serverDown, .failed,
+        ] + OpenCodeRefusal.allCases.map(SpokenMessages.DecisionProblem.openCode)
+        for problem in problems {
+            let said = SpokenMessages.restNeedsTextModel(firstStep: .openApplication(name: "Microsoft Remote Desktop"), remainder: nil,
+                                                         missingDecision: problem, preferredLanguages: languages, on: .mac)
+            #expect(said.contains("Microsoft Remote Desktop") && said.count <= 119, "\(said)")
+        }
+    }
+
     @Test func theRouterSaysWhyThereIsNoDecision() async throws {
         for (reason, message) in [(SpokenMessages.DecisionProblem.notConfigured, SpokenMessages.needsDecisionKey()),
                                   (.localMode, SpokenMessages.localModeOnly())] {

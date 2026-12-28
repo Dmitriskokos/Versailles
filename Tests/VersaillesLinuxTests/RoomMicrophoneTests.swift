@@ -35,10 +35,10 @@ import VersaillesPlatform
         }
 
         func opens() { calls.on_open(context) }
-        func hears(_ sample: Int16, at moment: UInt64 = 0, over loudspeaker: Int32 = 0) {
-            calls.on_block([Int16](repeating: sample, count: PlayedSound.block), nil, nil, 1, loudspeaker, moment, context)
+        func hears(_ sample: Int16, at moment: UInt64 = 0, over loudspeaker: Int32 = 0, outputs: Int32 = 0) {
+            calls.on_block([Int16](repeating: sample, count: PlayedSound.block), nil, nil, 1, loudspeaker, outputs, moment, context)
         }
-        func hears(_ samples: [Int16], over played: [Float], at moment: UInt64) { calls.on_block(samples, played, played, 1, 1, moment, context) }
+        func hears(_ samples: [Int16], over played: [Float], at moment: UInt64) { calls.on_block(samples, played, played, 1, 1, 0, moment, context) }
         func moves() { calls.on_moved(40_000_000, context) }
         func end(_ why: Int) {
             guard let context else { return }
@@ -317,6 +317,78 @@ import VersaillesPlatform
         let other = try #require(listen(Ear.deaf, to: room))
         #expect(await room.whoSaid("sim", at: words, read: nil) == nil)
         room.stop(other)
+    }
+
+    /// Another output is seen to play only after the words were judged once.
+    @Test func anAnswerStopsCountingWithAnotherOutputPlaying() async throws {
+        let real = Real(), room = RoomMicrophone(real.device), one = try #require(listen(Ear.deaf, to: room))
+        let words = speech(into: real, until: real.now)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == .room)
+        real.hears(0, at: real.now + 16_000_000, outputs: VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == nil)
+        room.stop(one)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == nil, "nor once the sound is gone")
+    }
+
+    enum LetGo: CaseIterable { case judged, outOfTime, replaced }
+
+    /// Another output is seen to play after the words were judged, and the microphone that saw it goes.
+    @Test("an answer that stopped counting is not given once its microphone is let go", arguments: LetGo.allCases)
+    func anAnswerIsLookedAtBeforeItsMicrophoneGoes(how: LetGo) async throws {
+        let real = Real(), room = RoomMicrophone(real.device), one = try #require(listen(Ear.deaf, to: room))
+        // Ended long enough before the microphone closes, it is kept for a while after.
+        let words = speech(into: real, until: how == .judged ? real.now : real.now - 1_600_000_000)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == .room)
+        real.hears(0, at: real.now + 16_000_000, outputs: VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE)
+        room.stop(one)
+        switch how {
+        case .judged: break
+        case .outOfTime: real.later[0].1()
+        case .replaced: _ = try #require(listen(Ear.deaf, to: room))
+        }
+        #expect(await room.whoSaid("sim", at: words, read: nil) == nil)
+    }
+
+    /// Six seconds of nobody: the microphone has only what this computer plays, up to `end`, and the words read of it.
+    private func film(into real: Real, until end: UInt64) -> (times: [UInt64], read: ParakeetHearing) {
+        let block = PlayedSound.block, blocks = 380
+        // Louder and quieter, as speech is.
+        func playing(_ index: Int) -> Float { FakeMusicMac.music(index) * (0.1 + 0.9 * abs(sin(Float(index) / 3_000))) }
+        for index in 0..<blocks {
+            let samples = index * block..<(index + 1) * block
+            real.hears(samples.map { Int16(0.3 * playing($0 - 640) * 32_767) }, over: samples.map(playing),
+                       at: end - UInt64(blocks - 1 - index) * 16_000_000)
+        }
+        return ([322, 342, 362].map { end - UInt64(blocks - 1 - $0) * 16_000_000 }, { _ in
+            ParakeetReading(text: "abre agenda", wordMarks: [14_400, 14_400 + 20 * block, 14_400 + 40 * block])
+        })
+    }
+
+    @Test("the shortcut takes no kept answer for proof that the words were the computer's", arguments: [true, false])
+    func theShortcutHasItsOwnProof(isOpen: Bool) async throws {
+        let real = Real(), room = RoomMicrophone(real.device), one = try #require(listen(Ear.deaf, to: room))
+        let film = film(into: real, until: real.now)
+        #expect(await room.whoSaid("abre agenda", at: film.times, read: film.read, forTheShortcut: true) == .mixed)
+        #expect(await room.whoSaid("abre agenda", at: film.times, read: film.read) == .loudspeaker)
+        if !isOpen { room.stop(one) }
+        // Nothing reads what played this time.
+        #expect(await room.whoSaid("abre agenda", at: film.times, read: nil, forTheShortcut: true) == .mixed)
+        #expect(await room.whoSaid("abre agenda", at: film.times, read: nil) == .loudspeaker, "the ordinary one has the answer it had")
+        if isOpen { room.stop(one) }
+    }
+
+    /// The screen locks, or the name is turned off, while the words that played are being read.
+    @Test("a reading that began before the sound was forgotten answers nothing and keeps nothing", arguments: [true, false])
+    func forgottenWhileItRead(sparingWhoListens: Bool) async throws {
+        let real = Real(), room = RoomMicrophone(real.device), one = try #require(listen(Ear.deaf, to: room))
+        let film = film(into: real, until: real.now)
+        let answer = await room.whoSaid("abre agenda", at: film.times, read: { samples in
+            room.forgetSound(sparingWhoListens: sparingWhoListens)
+            return try await film.read(samples)
+        })
+        #expect(answer == nil)
+        room.stop(one)
+        #expect(await room.whoSaid("abre agenda", at: film.times, read: nil) == nil)
     }
 
     @Test func aRequestIsToldThatTheMicrophoneIsMutedAndTheNameWaits() throws {

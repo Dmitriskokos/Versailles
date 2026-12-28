@@ -249,7 +249,7 @@ public struct SessionAssembly: Sendable {
                                       textInserter: AXTextInserter(),
                                       pointerGuide: AzougueCursorGuide(), pointerTrail: pointerTrail,
                                       menuCommand: AXMenuCommand(),
-                                      logSink: StderrLogSink())
+                                      logSink: StderrLogSink(), mediaPlayback: mediaPlayback)
         // A recording says nothing of the microphone of this Mac.
         let isRecording = mayOpenStopMicrophone != nil
         let voiceHeard: @Sendable (Float) -> Void = { if !isRecording { MicrophoneVoiceMemory().learn($0) } }
@@ -272,7 +272,8 @@ public struct SessionAssembly: Sendable {
             diagnostics: { ShortcutTrace.log($0) }, frontWaiter: WorkspaceFrontApplicationWaiter(),
             newItemMenuProbe: AXNewItemMenuProbe(), stopListener: stopListener,
             mediaPlayback: mediaPlayback, soundSilencer: soundSilencer, sound: sound, recentRequest: recentRequest,
-            measureVoice: { await VoiceInTheRoom.measure($0, at: $1, from: $2) }, hostTime: { EngineAudioInput.hostTimeNanos() }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
+            measureVoice: { await VoiceInTheRoom.measure($0, at: $1, from: $2) },
+            peekVoice: { await VoiceInTheRoom.peek($0, at: $1, from: $2) }, hostTime: { EngineAudioInput.hostTimeNanos() }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
             openApplications: WorkspaceOpenApplications(), applications: applications,
             clipboardChanges: { NSPasteboard.general.changeCount }, confirmPresent: { [isLocked] in !isLocked() }, onTheirWay: onTheirWay),
             configuration: .init(silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk,

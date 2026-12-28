@@ -31,6 +31,8 @@ if (voice.get_y() !== general.get_y() || voice.get_x() >= general.get_x() || gen
     throw new Error('Both sections must sit side by side above the selected page');
 const written = words[0].get_pango_context();
 if (written.load_font(written.get_font_description()).describe().get_family() !== 'Adwaita Sans') throw new Error('The window has the face that comes with it');
+// The measures below are those of GNOME, whose font a computer may not use: in this process alone, and after the face was looked at.
+Gtk.Settings.get_default().gtk_font_name = 'Adwaita Sans 11';
 
 /** Draws one description again and says where each word is. */
 function draw(description, page, height = 554) {
@@ -53,6 +55,10 @@ const word = bounds('Ask before that');
 check(place(asked).get_x() > bounds('Send').get_x() && word.get_x() - place(asked).get_x() - place(asked).get_width() === 9, 'The word goes after its switch, 9 away, at the end of the row');
 check(asked.get_ancestor(Gtk.ListBoxRow).has_css_class('chosen'), 'What is asked before is marked');
 check(place(plain).get_x() < bounds('History').get_x() && !plain.get_ancestor(Gtk.ListBoxRow).has_css_class('chosen'), 'Other switches go before their words');
+draw(`window\tExample\npage\tasking\tAsking\nrow\tStop\tWhen the mouse moves\nswitch\tstop\t1\t\t\tright\n${close}`, 'asking');
+const [ending] = [...all(window.content, Gtk.Switch)];
+check(place(ending).get_x() > bounds('Stop').get_x() && !ending.get_ancestor(Gtk.ListBoxRow).has_css_class('chosen'), 'A switch that asks for the end of its row goes there, unmarked');
+draw(`window\tExample\npage\tasking\tAsking\ngroup\tAsk before\nrow\tSend\tA message\nswitch\tsend\t1\t\tAsk before that\nrow\tHistory\tOf the browser\nswitch\thistory\t1\n${close}`, 'asking');
 const button = [...all(window.content, Gtk.Button)].find(b => b.name === 'window.close'), end = place(button);
 check(Math.abs(end.get_x() + end.get_width() - 822) < 1 && end.get_height() === 32, 'The button that closes stays 42 from the edge');
 

@@ -103,6 +103,8 @@ public struct AppNameMatcher: Sendable {
         var viaLabel = false
     }
 
+    let nameLengths: [String: Set<Int>]
+    private let wholeNames: Set<String>
     private let indexedApps: [IndexedApp]
     private let aliases: [String: String]
 
@@ -122,6 +124,7 @@ public struct AppNameMatcher: Sendable {
             return (app, names, AppNameMatcher.normalize(app.bundleID))
         }
         let labels = AppNameMatcher.labels(for: base.map(\.app), homeDirectory: homeDirectory)
+        self.wholeNames = Set(base.flatMap(\.names))
         self.indexedApps = base.map { row in
             IndexedApp(
                 row.app,
@@ -133,6 +136,12 @@ public struct AppNameMatcher: Sendable {
         }
         self.aliases = aliases.reduce(into: [:]) { result, row in
             result[AppNameMatcher.normalize(row.key)] = row.value
+        }
+        self.nameLengths = wholeNames.union(self.aliases.keys).reduce(into: [:]) { lengths, name in
+            let words = name.split(separator: " ")
+            if let first = words.first {
+                lengths[String(first), default: []].insert(words.count)
+            }
         }
     }
 
@@ -253,7 +262,7 @@ public struct AppNameMatcher: Sendable {
     public func matchWhole(_ input: String) -> InstalledApp? {
         let query = Self.normalize(input)
         guard !query.isEmpty,
-              aliases[query] != nil || indexedApps.contains(where: { $0.names.contains { $0.text == query } }) else { return nil }
+              aliases[query] != nil || wholeNames.contains(query) else { return nil }
         // The alias and whole-name tiers of `lookup` come before the tolerant ones and settle it.
         return match(input)
     }

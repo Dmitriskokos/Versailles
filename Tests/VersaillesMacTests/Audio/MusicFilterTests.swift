@@ -97,7 +97,7 @@ struct MusicFilterTests {
         for _ in 0..<30 { hear(lane, filter) }
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos), reads = Locked(0)
         let times = [1_200, 900, 600, 300].map { end - $0 * 1_000_000 }
-        let player = PlayedSpeech { samples in
+        let player = PlayedSpeech.ofTheTest { samples in
             reads.update { $0 += 1 }
             guard let played else { return nil }
             let count = played.split(separator: " ").count
@@ -109,8 +109,31 @@ struct MusicFilterTests {
         // With nothing in the first reading there is a second one.
         #expect(reads.value == (proof == "by=sound" && measured != nil ? 0 : played == "" ? 2 : 1), "nothing is read when the sound is enough")
         let line = try #require(mac.log.value.last { $0.hasPrefix("voice origin=") })
-        #expect(line.contains(origin) && line.hasSuffix(proof))
+        #expect(line.contains(origin) && line.contains(proof))
         #expect(!line.lowercased().contains("notas"))
+        lane.close()
+    }
+
+    /// Whoever holds the key is nearly always who speaks: there only strong proof says that the words were the loudspeaker's.
+    @Test("with the shortcut held only strong proof says the words were the loudspeaker's", arguments: [
+        ("abre as Notas", 3 as Float, 0.9 as Float, "abre as Notas", MeasuredVoice.loudspeaker),
+        ("abre as Notas", 3, 0.7, "abre as Notas", .mixed), ("abre as Notas", 10, 0.9, "abre as Notas", .mixed),
+        ("abre as Notas agora", 3, 0.9, "abre as Notas", .mixed), ("Notas", 3, 0.9, "Notas", .mixed),
+    ])
+    func theShortcutAsksMoreProof(words: String, loudness: Float, rhythm: Float, played: String, withTheKey: MeasuredVoice) async throws {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value = .init(loudness: loudness, restSwing: 90, referenceSwing: 90, commonSwing: rhythm * 90)
+        for _ in 0..<30 { hear(lane, filter) }
+        let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos), count = words.split(separator: " ").count
+        let times = (0...count).reversed().map { end - UInt64(300 + 300 * $0) * 1_000_000 }
+        let player = PlayedSpeech.ofTheTest { samples in
+            // Where the heard words are, as in `whoSaidIt`.
+            let said = played.split(separator: " ").count, lead = Double(samples.count) / 16_000 - 0.3 - 0.3 * Double(count)
+            return .init(text: played, times: (0...said).map { lead + 0.3 * Double($0) })
+        }
+        #expect(await filter.peek(words, at: times, from: .request, comparingWith: player) == withTheKey)
+        #expect(await filter.whoSaid(words, at: times, from: .request, comparingWith: player) == .loudspeaker)
         lane.close()
     }
 
@@ -124,7 +147,7 @@ struct MusicFilterTests {
         for _ in 0..<70 { hear(lane, filter) }
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
         let times = [1_200, 900, 600, 300].map { end - $0 * 1_000_000 }
-        let player = PlayedSpeech { _ in .init(text: "", times: []) }
+        let player = PlayedSpeech.ofTheTest { _ in .init(text: "", times: []) }
         #expect(await filter.whoSaid("abre as Notas", at: times, from: .request, comparingWith: player) == .room)
         mac.playsElsewhere.value = true
         #expect(filter.voiceOrigin(ofWordsAt: times, from: .request) == .unknown)
@@ -149,7 +172,7 @@ struct MusicFilterTests {
         for _ in 0..<70 { hear(lane, filter, gain: takesItOut ? 0.5 : 0) }
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
         let times = [1_200, 900, 600, 300].map { end - $0 * 1_000_000 }
-        let player = PlayedSpeech { samples in
+        let player = PlayedSpeech.ofTheTest { samples in
             // The audio ends with the microphone, 1.2 s after the first word.
             let first = Double(samples.count) / 16_000 - 1.2 - ago
             return first < 0 ? .init(text: "", times: []) : .init(text: "abre as Notas", times: (0...3).map { first + 0.3 * Double($0) })
@@ -178,11 +201,13 @@ struct MusicFilterTests {
         for _ in 0..<100 { hear(lane, filter, gain: 0) }
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
         let times = [1_200, 900, 600, 300].map { end - $0 * 1_000_000 }
-        let player = PlayedSpeech { samples in
+        let player = PlayedSpeech.ofTheTest { samples in
             // The audio ends with the microphone, 1.2 s after the first word, and the video said it 2 s before it was heard.
             let first = Double(samples.count) / 16_000 - 1.2 - 2
             return first < 0 ? .init(text: "", times: []) : .init(text: "abre as Notas", times: (0...3).map { first + 0.3 * Double($0) })
         }
+        // How late it was had to be looked for: with the key held that is not proof enough.
+        #expect(await filter.peek("abre as Notas", at: times, from: .request, comparingWith: player) == .mixed)
         #expect(await filter.whoSaid("abre as Notas", at: times, from: .request, comparingWith: player) == .loudspeaker)
         lane.close()
     }
@@ -227,7 +252,7 @@ struct MusicFilterTests {
         }
         // Finds where the samples are in what was played, and writes the words of that moment.
         let now = mac.time.value
-        var player = PlayedSpeech { samples in
+        var player = PlayedSpeech.ofTheTest { samples in
             let first = Int(((now - 12) * 16_000).rounded())
             guard let at = (first..<Int(now * 16_000)).first(where: { index in
                 (0..<4).allSatisfy { abs(FakeMusicMac.music(index + $0) - samples[$0]) < 1e-5 }
@@ -266,7 +291,7 @@ struct MusicFilterTests {
         }
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
         let times = [1_200, 900, 600, 300].map { end - $0 * 1_000_000 }
-        let player = PlayedSpeech { _ in .init(text: "o preço subiu", times: [0.1, 0.4, 0.7, 1]) }
+        let player = PlayedSpeech.ofTheTest { _ in .init(text: "o preço subiu", times: [0.1, 0.4, 0.7, 1]) }
         #expect(await filter.whoSaid("abre as Notas", at: times, from: .request, comparingWith: player) == (stopsWithIt ? .partly : hearsEveryOutput == false ? nil : .room))
         lane.close()
     }
@@ -283,7 +308,7 @@ struct MusicFilterTests {
         for _ in 0..<20 { hear(lane, filter, gain: 0) }
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
         let times = [900, 600, 300].map { end - $0 * 1_000_000 }
-        let player = PlayedSpeech { _ in .init(text: "", times: []) }
+        let player = PlayedSpeech.ofTheTest { _ in .init(text: "", times: []) }
         #expect(await filter.whoSaid("abre Notas", at: times, from: .request, comparingWith: player) == (wasSilent ? .partly : nil))
         lane.close()
     }
@@ -298,7 +323,7 @@ struct MusicFilterTests {
         for _ in 0..<30 { hear(lane, filter) }
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
         let times = (0...words.split(separator: " ").count).reversed().map { end - UInt64(300 + 300 * $0) * 1_000_000 }
-        let player = PlayedSpeech(read: { _ in .init(text: "", times: []) }, wordsForProof: needed)
+        let player = PlayedSpeech.ofTheTest(wordsForProof: needed) { _ in .init(text: "", times: []) }
         #expect(await filter.whoSaid(words, at: times, from: .request, comparingWith: player) == measured)
         lane.close()
     }
@@ -317,8 +342,7 @@ struct MusicFilterTests {
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
         let times = (0...words.split(separator: " ").count).reversed().map { end - UInt64(300 + 300 * $0) * 1_000_000 }
         let count = played.split(separator: " ").count
-        let player = PlayedSpeech(read: { _ in .init(text: played, times: played.isEmpty ? [] : (0...count).map { 0.9 + 0.2 * Double($0) }) },
-                                  wordsForProof: needed)
+        let player = PlayedSpeech.ofTheTest(wordsForProof: needed) { _ in .init(text: played, times: played.isEmpty ? [] : (0...count).map { 0.9 + 0.2 * Double($0) }) }
         #expect(await filter.whoSaid(words, at: times, from: .request, comparingWith: player) == measured)
         lane.close()
     }
@@ -334,7 +358,7 @@ struct MusicFilterTests {
         for _ in 0..<30 { hear(lane, filter) }
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
         let times = (0...words.split(separator: " ").count).reversed().map { end - UInt64(300 + 300 * $0) * 1_000_000 }
-        let player = PlayedSpeech(read: { _ in .init(text: "", times: []) }, wordsForProof: needed)
+        let player = PlayedSpeech.ofTheTest(wordsForProof: needed) { _ in .init(text: "", times: []) }
         #expect(await filter.whoSaid(words, at: times, from: .request, comparingWith: player) == measured)
         lane.close()
     }
@@ -354,7 +378,7 @@ struct MusicFilterTests {
             evidence.sent(1, endingAt: 1e12 + Double(index + 1) * 16e6)
         }
         // The video said it 1.5 s before it was heard, and something else as it was.
-        let player = PlayedSpeech { samples in
+        let player = PlayedSpeech.ofTheTest { samples in
             let isWhatWasHeard = (0..<150 * block).contains { FakeMusicMac.music($0) == samples.first }
             return .init(text: isWhatWasHeard ? "abre as Notas" : "o preço subiu", times: [0.9, 1.2, 1.5, 1.8])
         }
@@ -371,7 +395,7 @@ struct MusicFilterTests {
         for _ in 0..<40 { hear(lane, filter) }
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos), pieces = Locked<[Int]>([])
         let times = [1_200, 900, 600, 300].map { end - $0 * 1_000_000 }
-        let player = PlayedSpeech { samples in
+        let player = PlayedSpeech.ofTheTest { samples in
             pieces.update { $0.append(samples.count) }
             guard pieces.value.count == 1 else { return .init(text: "abre as Notas", times: [0.3, 0.6, 0.9, 1.2]) }
             return .init(text: first, times: first.isEmpty ? [] : [0, 0.1, 0.2])
@@ -400,7 +424,7 @@ struct MusicFilterTests {
         let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
         let words = said.by == "a person in few words" ? "abre as Notas" : "abre Notas Safari Mail Fotos", count = words.split(separator: " ").count
         let times = (0...count).map { end - UInt64(900 - 750 * $0 / count) * 1_000_000 }
-        let player = PlayedSpeech { _ in .init(text: said.played, times: said.played.isEmpty ? [] : [0.1, 0.4, 0.7, 1]) }
+        let player = PlayedSpeech.ofTheTest { _ in .init(text: said.played, times: said.played.isEmpty ? [] : [0.1, 0.4, 0.7, 1]) }
         #expect(await filter.whoSaid(words, at: times, from: .request, comparingWith: player) == said.measured)
         lane.close()
     }
@@ -500,7 +524,7 @@ struct MusicFilterTests {
         mac.canceller.voice.value = .init(loudness: loudness, restSwing: 90, referenceSwing: 90, commonSwing: 0)
         for _ in 0..<40 { hear(lane, filter, gain: measured == .silence ? 0 : 0.5) }
         let answer = times([1_300, 1_000, 650, 300].suffix(words.split(separator: " ").count + 1))
-        let player = PlayedSpeech { _ in .init(text: "abre a porta", times: [0.9, 1.25, 1.6, 1.95]) }
+        let player = PlayedSpeech.ofTheTest { _ in .init(text: "abre a porta", times: [0.9, 1.25, 1.6, 1.95]) }
         #expect(await filter.whoSaid(words, at: answer, from: .request, comparingWith: player) == measured)
         lane.close()
         filter.settle()
@@ -650,7 +674,7 @@ struct MusicFilterTests {
         let request = filter.lane(for: .request, emit: heard.emit)
         for _ in 0..<20 { hear(request, filter) }
         let read = Locked<[Int]>([])
-        let player = PlayedSpeech { samples in
+        let player = PlayedSpeech.ofTheTest { samples in
             read.update { $0.append(samples.count) }
             return .init(text: "", times: [])
         }

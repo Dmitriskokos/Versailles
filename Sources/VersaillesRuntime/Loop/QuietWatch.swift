@@ -100,16 +100,20 @@ actor QuietWatch {
         await look.value
     }
 
+    /// A reading that did not come is one nobody made, and said again it is known. `unknown`, which the shortcut held is enough for, is only
+    /// of a system that never tells.
+    private func sign(_ heard: Bool?) -> AnswerGate.Sign { heard == nil && playback.saysWhatPlays ? .unseen : .init(heard) }
+
     private func lookNow() async {
         // First, and with no sound too: a call may be silent just now, or come out where nobody hears it here.
         var asked = now()
-        var call = AnswerGate.Sign(await playback.isInACall())
+        var call = sign(await playback.isInACall())
         // The call kept the sound as it was. With nobody on it any more, what is left may be taken away.
         if call == .no, silence == .inACall || silence == .impossible && calls.last != .no { silence = nil }
         let calledAt = (asked, now())
         defer { calls.note(call, asked: calledAt.0, answered: calledAt.1) }
         asked = now()
-        let sound = AnswerGate.Sign(await playback.isAnySoundPlaying())
+        let sound = sign(await playback.isAnySoundPlaying())
         sounds.note(sound, asked: asked, answered: now())
         guard sound != .no else { return }
         // Something is heard again: this is no silence. It may come out of an output that was not in use then.
@@ -133,7 +137,7 @@ actor QuietWatch {
         guard came == .silent else { return }
         // One output is silent now. Another may play on.
         asked = now()
-        sounds.note(AnswerGate.Sign(await playback.isAnySoundPlaying()), asked: asked, answered: now())
+        sounds.note(sign(await playback.isAnySoundPlaying()), asked: asked, answered: now())
     }
 }
 

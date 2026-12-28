@@ -12,12 +12,34 @@ enum CompoundRequest {
     /// Words that join the steps of a compound request.
     static let connectors: Set<String> = ["e", "and", "depois", "entao", "then", "ai"]
 
+    /// Verbs that open an application or go back to one.
+    static let openingVerbs: Set<String> = ["abre", "abra", "abrir", "open", "volta", "volte", "vai", "va", "muda", "troca", "switch", "go"]
+
+    /// What stops or takes back is no further order: "abre o Notas, deixa pra lá".
+    static let takingBack: Set<String> = [
+        "deixa", "deixe", "esquece", "esqueca", "para", "pare", "chega", "desiste", "desista", "cancela", "cancele", "stop", "cancel", "leave", "forget",
+    ]
+
+    /// Whether the words from `index` on are another order: what an order opens with, and something said of it.
+    /// A word alone counts only when it follows other steps ("salva", "send"): "abre o Notas, vai" is one order.
+    static func opensAnOrder(_ words: [String], at index: Int) -> Bool {
+        let start = skippingConnectors(from: index, in: words)
+        guard start < words.count else { return false }
+        let first = words[start]
+        guard !takingBack.contains(first) else { return false }
+        if start + 1 == words.count { return DirectWriteRequest.followUpWords.contains(first) }
+        // "Por favor", "faz favor".
+        guard words[start + 1] != "favor" else { return false }
+        return CalledByName.imperatives.contains(first) || DirectWriteRequest.writeVerbs.contains(first)
+    }
+
     /// The local first steps and the rest of a compound request that starts with an app opening, or with a site's
     /// address (only the opening is local then).
     ///
-    /// The split is tried only at a step boundary: before a joining word ("e", "depois", "and", "then") or
-    /// after a token that ends with a comma or a semicolon. The first prefix that the grammar closes as one
-    /// application opening wins; a prefix that only sounds like an app (a question to the person) never does.
+    /// The split is tried only at a step boundary: before a joining word ("e", "depois", "and", "then"), after a
+    /// token that ends with a comma or a semicolon, or after the end of a sentence that another order follows. The
+    /// first prefix that the grammar closes as one application opening wins; a prefix that only sounds like an app
+    /// (a question to the person) never does.
     ///
     /// After the opening, each following clause that only asks for a new item (`NewItemRequest`: a note, a
     /// document, a window, a tab…) joins the local steps, in order, so "abre o Notas, cria uma nota e escreve …"
@@ -33,20 +55,21 @@ enum CompoundRequest {
     static func leadingLocalSteps(
         words: [String],
         original: String?,
+        spans: RequestSpans? = nil,
         parse: (_ normalizedPrefix: String, _ originalPrefix: String?) -> CommandMatch
     ) -> (actions: [Action], itemKinds: [NewItemKind?], remainder: String?, directWriteTitle: String?)? {
         // "volta pro X e …" splits like "abre X e …": the parse of the first part must still be one opening.
-        let openingVerbs = ["abre", "abra", "abrir", "open", "volta", "volte", "vai", "va", "muda", "troca",
-                            "switch", "go"]
         guard let verb = words.first, openingVerbs.contains(verb), words.count >= 4 else {
             return nil
         }
         let alignment = OriginalAlignment(words: words, original: original)
-        // At most the verb, an article and a four-word app name before the first boundary.
-        let lastPrefixEnd = min(words.count - 1, 6)
+        let protected = spans ?? RequestSpans(words: words, original: original)
+        // Only speculative prefixes are bounded. A known name can be as long as the catalog says.
+        let lastPrefixEnd = min(words.count - 1, max(6, protected.application?.upperBound ?? 0))
         guard lastPrefixEnd >= 2 else { return nil }
         for end in 2...lastPrefixEnd {
-            guard isBoundary(at: end, words: words, alignment: alignment) else { continue }
+            // "Dr." alone may pass for "Dr. Play Studio", and the rest of the name would be left to the model.
+            guard isBoundary(at: end, words: words, alignment: alignment), !protected.contains(end) else { continue }
             let prefix = words[..<end].joined(separator: " ")
             guard case let .local(actions) = parse(prefix, alignment.originalText(wordRange: 0..<end)),
                   actions.count == 1 else { continue }
@@ -104,6 +127,7 @@ enum CompoundRequest {
     static func openingAndSystemKey(
         words: [String],
         original: String?,
+        protected: () -> RequestSpans,
         parse: (_ normalized: String, _ original: String?) -> CommandMatch
     ) -> (opening: Action, intent: ScreenIntent)? {
         guard words.count >= 3 else { return nil }
@@ -117,8 +141,8 @@ enum CompoundRequest {
             var after = index + 1
             while after < words.count, ["depois", "then", "tambem", "also"].contains(words[after]) { after += 1 }
             guard index > 0, after < words.count else { continue }
-            if let open = opening(0..<index), let intent = command(after..<words.count) { return (open, intent) }
-            if let intent = command(0..<index), let open = opening(after..<words.count) { return (open, intent) }
+            if let open = opening(0..<index), let intent = command(after..<words.count), !protected().contains(index) { return (open, intent) }
+            if let intent = command(0..<index), let open = opening(after..<words.count), !protected().contains(index) { return (open, intent) }
         }
         return nil
     }
@@ -128,6 +152,7 @@ enum CompoundRequest {
     static func openingAndSetting(
         words: [String],
         original: String?,
+        protected: () -> RequestSpans,
         setting: (_ words: [String], _ original: String) -> Action?,
         parse: (_ normalized: String, _ original: String?) -> CommandMatch
     ) -> [Action]? {
@@ -140,8 +165,8 @@ enum CompoundRequest {
         for end in 1..<(words.count - 1) where isBoundary(at: end, words: words, alignment: alignment) {
             let after = skippingConnectors(from: end, in: words)
             guard after < words.count else { break }
-            if let first = change(0..<end), let second = opening(after..<words.count) { return [first, second] }
-            if let first = opening(0..<end), let second = change(after..<words.count) { return [first, second] }
+            if let first = change(0..<end), let second = opening(after..<words.count), !protected().contains(end) { return [first, second] }
+            if let first = opening(0..<end), let second = change(after..<words.count), !protected().contains(end) { return [first, second] }
         }
         return nil
     }
@@ -151,7 +176,6 @@ enum CompoundRequest {
         _ range: Range<Int>, words: [String], alignment: OriginalAlignment,
         parse: (_ normalized: String, _ original: String?) -> CommandMatch
     ) -> Action? {
-        let openingVerbs = ["abre", "abra", "abrir", "open", "volta", "volte", "vai", "va", "muda", "troca", "switch", "go"]
         guard !range.isEmpty, openingVerbs.contains(words[range.lowerBound]),
               case let .local(actions) = parse(words[range].joined(separator: " "), alignment.originalText(wordRange: range)),
               actions.count == 1 else { return nil }
@@ -329,6 +353,7 @@ enum CompoundRequest {
             || alignment.sharesToken(atWord: index, withWord: index + 1)
         return (connectors.contains(words[index]) && !insideToken)
             || alignment.tokenEndsClause(atWord: index - 1)
+            || alignment.startsClause(atWord: index) && opensAnOrder(words, at: index)
     }
 
     /// The remainder and cleaned title after a new item with a title: the writing that follows, then the title
@@ -413,9 +438,11 @@ struct OriginalAlignment {
     init(words: [String], original: String?) {
         guard let original else { return }
         let tokens = original.split(whereSeparator: \.isWhitespace).map(String.init)
-        var tokenOfWord: [Int] = []
+        var tokenOfWord: [Int] = [], originalWords: [String] = []
         for (index, token) in tokens.enumerated() {
-            let count = TextNormalizer.words(TextNormalizer.normalize(token)).count
+            let normalized = TextNormalizer.words(TextNormalizer.normalize(token))
+            originalWords += normalized
+            let count = normalized.count
             tokenOfWord.append(contentsOf: Array(repeating: index, count: count))
         }
         // Lead-ins the engine dropped ("por favor", "pode") sit at the front of the original.
@@ -423,7 +450,6 @@ struct OriginalAlignment {
         let dropped = tokenOfWord.count - words.count
         let aligned = Array(tokenOfWord.dropFirst(dropped))
         // The normalized words must match the original's, word for word, apart from a rewritten verb.
-        let originalWords = tokens.flatMap { TextNormalizer.words(TextNormalizer.normalize($0)) }
         let tail = Array(originalWords.dropFirst(dropped))
         guard tail.count == words.count, zip(tail, words).dropFirst().allSatisfy({ $0 == $1 }) else { return }
         self.tokens = tokens
@@ -441,9 +467,17 @@ struct OriginalAlignment {
 
     /// The words that follow a comma, a semicolon or the end of a sentence.
     func clauseStarts() -> Set<Int> {
-        Set(tokenOfWord.indices.dropFirst().filter { index in
-            tokenOfWord[index] != tokenOfWord[index - 1] && tokens[tokenOfWord[index - 1]].last.map(",;.!?".contains) == true
-        })
+        Set(tokenOfWord.indices.filter(startsClause))
+    }
+
+    /// Whether word `index` is the first after a comma, a semicolon or the end of a sentence.
+    func startsClause(atWord index: Int) -> Bool {
+        index > 0 && tokenOfWord.indices.contains(index) && tokenOfWord[index] != tokenOfWord[index - 1]
+            && tokens[tokenOfWord[index - 1]].last.map(",;.!?".contains) == true
+    }
+
+    func protectedWords(_ words: [String]) -> RequestSpans {
+        RequestSpans(words: words, original: tokens.joined(separator: " "))
     }
 
     /// Whether words `index` and `other` come from the same original token ("e-mail" gives "e" and "mail").

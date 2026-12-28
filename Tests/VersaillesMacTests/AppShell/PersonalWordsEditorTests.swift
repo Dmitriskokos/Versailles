@@ -155,7 +155,7 @@ struct PersonalWordsEditorTests {
         #expect(en.detail == "Names Versailles tends to mishear, like GitHub or a surname. They stay on this Mac.")
         #expect(pt.chip("GitHub") == "GitHub, remover")
         #expect(en.chip("GitHub") == "GitHub, remove")
-        #expect(pt.message(.init(problem: .tooLong, count: 1)) == "Comprida demais: use até 60 letras.")
+        #expect(pt.message(.init(problem: .tooLong, count: 1)) == "Comprida demais: use até 60 caracteres.")
         #expect(pt.message(.init(problem: .full, count: 1)) == "Uma não entrou. São até 100 palavras. Tire uma para escrever outra.")
         #expect(en.message(.init(problem: .noLetter, count: 3)) == "3 were left out. It needs a letter or a number.")
         #expect(pt.announcement(.init()) == nil)

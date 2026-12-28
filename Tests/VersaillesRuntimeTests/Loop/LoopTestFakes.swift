@@ -475,6 +475,12 @@ actor FakeStepExecutor: StepExecutor {
 
     private(set) var scrollPoints: [Point?] = []
 
+    /// The steps whose points were looked at while the gate checked them, before anything ran.
+    private(set) var notedBeforeRunning: [UUID] = []
+    func noteWindows(under step: ActionStep) async {
+        if !executedSteps.contains(where: { $0.id == step.id }) { notedBeforeRunning.append(step.id) }
+    }
+
     func executeStep(
         _ step: ActionStep, approvedTarget: ScreenElement?, approvedDropTarget: ScreenElement?, approvedApplication: AppRef?,
         openURLWith: AppRef?, scrollPoint: Point?
@@ -668,6 +674,25 @@ actor LoopFakeOverlay: Overlay {
         pointerIntents.append(point)
     }
 
+    /// Waited for between a question being asked and its being on the screen.
+    private final class BeforeDrawing: @unchecked Sendable {
+        private let lock = NSLock()
+        private var hook: (@Sendable () async -> Void)?
+        var wait: (@Sendable () async -> Void)? {
+            get { lock.withLock { hook } }
+            set { lock.withLock { hook = newValue } }
+        }
+    }
+    private let beforeDrawing = BeforeDrawing()
+    nonisolated func onDraw(_ hook: @escaping @Sendable () async -> Void) { beforeDrawing.wait = hook }
+
+    /// Not on this actor: with nothing to wait for, a question is on the screen as soon as it is drawn, as with no such method.
+    nonisolated func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
+        if let wait = beforeDrawing.wait { await wait() }
+        onScreen()
+        return await requestConfirmation(request)
+    }
+
     func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
         confirmationRequests.append(request)
         switch confirmationBehavior {
@@ -827,13 +852,15 @@ struct LoopTestHarness {
         ),
         diagnostics: (@Sendable (String) -> Void)? = nil,
         mediaPlayback: (any MediaPlaybackProbing)? = nil,
+        applications: (any ApplicationController)? = nil,
         newItemMenuProbe: (any NewItemMenuProbing)? = nil,
         recentRequest: RecentRequest = RecentRequest(),
         gateContextEnrichmentProvider: (any StepGateContextEnrichmentProvider)? = nil,
         clipboardChanges: (@Sendable () -> Int)? = nil,
         frontWaiter: (any FrontApplicationWaiting)? = nil,
         system: HostSystem = .mac,
-        journal: ActionJournal = ActionJournal()
+        journal: ActionJournal = ActionJournal(),
+        stopsOnUserInput: @escaping @Sendable () -> Bool = { true }
     ) {
         let (activityStream, activityContinuation) = AsyncStream.makeStream(
             of: UserInputEvent.self,
@@ -850,26 +877,29 @@ struct LoopTestHarness {
         self.journal = journal
         self.eventBus = eventBus
         self.activityContinuation = activityContinuation
+        var dependencies = SessionCoordinator.Dependencies(
+            router: router,
+            gate: gate,
+            executor: executor,
+            observer: observer,
+            voice: voice,
+            overlay: overlay,
+            journal: journal,
+            eventBus: eventBus,
+            userActivity: activityStream,
+            gateContextEnrichmentProvider: gateContextEnrichmentProvider,
+            diagnostics: diagnostics,
+            frontWaiter: frontWaiter,
+            newItemMenuProbe: newItemMenuProbe,
+            mediaPlayback: mediaPlayback,
+            recentRequest: recentRequest,
+            hostTime: { time.host },
+            applications: applications,
+            clipboardChanges: clipboardChanges
+        )
+        dependencies.stopsOnUserInput = stopsOnUserInput
         self.coordinator = SessionCoordinator(
-            dependencies: SessionCoordinator.Dependencies(
-                router: router,
-                gate: gate,
-                executor: executor,
-                observer: observer,
-                voice: voice,
-                overlay: overlay,
-                journal: journal,
-                eventBus: eventBus,
-                userActivity: activityStream,
-                gateContextEnrichmentProvider: gateContextEnrichmentProvider,
-                diagnostics: diagnostics,
-                frontWaiter: frontWaiter,
-                newItemMenuProbe: newItemMenuProbe,
-                mediaPlayback: mediaPlayback,
-                recentRequest: recentRequest,
-                hostTime: { time.host },
-                clipboardChanges: clipboardChanges
-            ),
+            dependencies: dependencies,
             configuration: configuration,
             system: system,
             timeSource: time.source

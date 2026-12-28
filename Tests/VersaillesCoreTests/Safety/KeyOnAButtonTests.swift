@@ -186,7 +186,7 @@ struct KeyOnAButtonTests {
         field.sensitiveFlows = [.messaging]
         let alone = Self.judge(key, "aperta o enter", on: field, by: .person)
         #expect(alone.verdict == .allow)
-        field.returnButton = Self.element(.button, "Comprar")
+        field.returnButton = Self.element(.button, "Comprar agora")
         #expect(Self.judge(key, "aperta o enter", on: field, by: .person, before: [.payOrBuy]).reasons.contains(.purchase))
         #expect(Self.judge(key, "aperta o enter", on: field, by: .person, before: [.payOrBuy]).verdict == .confirm)
         #expect(Self.judge(try #require(Action(line: #"type "oi""#)), "escreve oi", on: field, by: .person, before: [.payOrBuy]).verdict == .allow, "nothing is pressed")

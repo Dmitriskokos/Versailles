@@ -17,7 +17,7 @@ struct SuspiciousPageGuard {
     /// The score that marked it.
     private(set) var score: Double = 0
     /// Documents whose whole-tree reading (`PageInstructionScanning`) was already taken into account.
-    private var fullyRead: Set<ScreenDocument> = []
+    private var fullyRead: [ScreenDocument] = []
     private var lastScanned: ScannedObservation?
 
     /// Reads one observation. Returns true when it marked the document in front.
@@ -27,10 +27,14 @@ struct SuspiciousPageGuard {
         // about the page under it: the mark stays.
         guard let observation, !observation.snapshot.elements.isEmpty else { return false }
         let document = ScreenDocument(snapshot: observation.snapshot)
-        if document != front {
-            front = document
-            if let marked, marked != document {
-                fullyRead.remove(marked)
+        front = document
+        if let marked {
+            if marked.mayBeSame(as: document) {
+                // The mark goes on by the title to another page: the one it leaves is read again when it comes back.
+                if !marked.isSame(as: document) { forgetRead(marked) }
+                self.marked = document
+            } else {
+                forgetRead(marked)
                 self.marked = nil
                 signals = []
                 score = 0
@@ -44,7 +48,7 @@ struct SuspiciousPageGuard {
 
     /// Whether the document in front still needs its whole-tree reading before a step acts on it.
     var needsFullReading: ScreenDocument? {
-        guard let front, marked != front, !fullyRead.contains(front) else { return nil }
+        guard let front, markedFront == nil, !fullyRead.contains(where: front.isSame) else { return nil }
         return front
     }
 
@@ -53,14 +57,17 @@ struct SuspiciousPageGuard {
     @discardableResult
     mutating func merge(fullReading: ScreenInstructionAssessment?, isWhole: Bool = true, for document: ScreenDocument,
                         policy: SafetyPolicy = .default) -> Bool {
-        if isWhole { fullyRead.insert(document) }
-        guard let fullReading, document == front else { return false }
-        return mark(document, with: fullReading, policy: policy)
+        guard let fullReading, let front, front.isSame(as: document) else { return false }
+        if isWhole {
+            forgetRead(front)
+            fullyRead.append(front)
+        }
+        return mark(front, with: fullReading, policy: policy)
     }
 
     /// The marked document, when it is the one in front.
     var markedFront: ScreenDocument? {
-        guard let marked, marked == front else { return nil }
+        guard let marked, let front, marked.mayBeSame(as: front) else { return nil }
         return marked
     }
 
@@ -69,9 +76,13 @@ struct SuspiciousPageGuard {
         markedFront == nil ? nil : score
     }
 
+    private mutating func forgetRead(_ document: ScreenDocument) {
+        fullyRead.removeAll(where: document.isSame)
+    }
+
     private mutating func mark(_ document: ScreenDocument, with assessment: ScreenInstructionAssessment,
                                policy: SafetyPolicy) -> Bool {
-        guard marked != document,
+        guard markedFront == nil,
               SuspiciousScreenTextPolicy.isSuspicious(assessment.probability, policy: policy) else { return false }
         marked = document
         signals = assessment.signals

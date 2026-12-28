@@ -291,6 +291,12 @@ private func pollingUntil(timeoutNanoseconds: UInt64 = UInt64(SignalWait.limit.c
     return await condition()
 }
 
+/// The reply is playing and its first sound was taken. On Windows the gate starts over at that sound (the voice may be
+/// late to begin), so what the microphone hears before it does not count; `isPlaying` is true earlier than that.
+private func theReplyIsHeard(_ output: FakeAudioOutput) async -> Bool {
+    await pollingUntil { !output.playedChunks().isEmpty }
+}
+
 /// A clock whose `now` moves only by `advance(by:)`. Sleeping is real, as in production.
 private final class SteppedVoicePipelineClock: VoicePipelineClock, @unchecked Sendable {
     private let lock = NSLock()
@@ -842,7 +848,7 @@ struct VoicePipelineTests {
         let eventsTask = Task {
             await collectEvents(from: eventsStream, description: ".bargeInDetected", until: { $0 == .bargeInDetected })
         }
-        #expect(await pollingUntil { await output.isPlaying })
+        #expect(await theReplyIsHeard(output))
 
         // Taken once, before any chunk, so no level can be missed.
         var levels = await pipeline.level.makeAsyncIterator()
@@ -859,10 +865,13 @@ struct VoicePipelineTests {
 
         await emitLoudAndWaitUntilHandled(at: 100_000_000)
         #expect(output.stopCount() == 0, "one loud sample must not barge in")
+        // The pipeline drops this before it asks the speakers to stop, which they may count a moment later.
+        #expect(await pipeline.isSpeakingNow, "one loud sample must not barge in")
 
         clock.advance(by: .milliseconds(80))
         await emitLoudAndWaitUntilHandled(at: 200_000_000)
         #expect(output.stopCount() == 0, "80 ms of speech is below the 150 ms minimum")
+        #expect(await pipeline.isSpeakingNow, "80 ms of speech is below the 150 ms minimum")
 
         clock.advance(by: .milliseconds(80))
         await emitLoudAndWaitUntilHandled(at: 300_000_000)
@@ -930,7 +939,7 @@ struct VoicePipelineTests {
             await collectEvents(from: eventsStream, description: ".bargeInDetected", until: { $0 == .bargeInDetected })
         }
         let speakTask = Task { try? await pipeline.speak("vou abrir a Calculadora", locale: "pt-BR") }
-        #expect(await pollingUntil { await output.isPlaying })
+        #expect(await theReplyIsHeard(output))
 
         var levels = await pipeline.level.makeAsyncIterator()
         var nanos: UInt64 = 0
@@ -978,7 +987,7 @@ struct VoicePipelineTests {
         }
         let pipeline = harness.pipeline
         let speakTask = Task { try? await pipeline.speak("vou abrir a Calculadora", locale: "pt-BR") }
-        #expect(await pollingUntil { await harness.output.isPlaying })
+        #expect(await theReplyIsHeard(harness.output))
 
         await harness.emitEcho(chunks: 60)
         // A pause between two sentences of the reply, longer than the 700 ms of silence that end a turn.
@@ -1016,7 +1025,7 @@ struct VoicePipelineTests {
         }
         let pipeline = harness.pipeline
         let speakTask = Task { try? await pipeline.speak("vou abrir a Calculadora", locale: "pt-BR") }
-        #expect(await pollingUntil { await harness.output.isPlaying })
+        #expect(await theReplyIsHeard(harness.output))
 
         await harness.emitEcho(chunks: 115)
         // The person at 0.46 RMS, more than twice the loudest echo, for 400 ms; then silence.

@@ -28,11 +28,14 @@ enum JevOnlyClauses {
         let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return [] }
         var clauses: [[String]] = [[]]
-        var index = 0
+        var index = 0, isQuoted = false
         while index < tokens.count {
             let token = tokens[index]
             let word = TextNormalizer.normalize(token)
-            if let previous = clauses[clauses.count - 1].last {
+            // Nothing between quotes starts a step: "o vídeo “Gato e coloca em tela cheia”" is one name.
+            let startsQuoted = isQuoted
+            if !token.count(where: { "\"“”«»".contains($0) }).isMultiple(of: 2) { isQuoted.toggle() }
+            if !startsQuoted, let previous = clauses[clauses.count - 1].last {
                 let afterPunctuation = previous.hasSuffix(",") || previous.hasSuffix(";")
                 if joiners.contains(word) {
                     // "e", "and then", "e depois": skip the whole run of joiners if a step verb follows it.

@@ -72,12 +72,12 @@ struct SuspiciousPageGuardTests {
         #expect(markedByTheTree)
         #expect(guardian.markedFront == document)
         #expect(guardian.needsFullReading == nil)
-        // A reading that could not be made counts as read; the screen keeps being read observation by observation.
+        // A reading that could not be made leaves the document pending.
         guardian.observe(Self.observation(title: "Outra", lines: ["Oi"], generation: 2))
         let other = try! #require(guardian.needsFullReading)
         let markedByNothing = guardian.merge(fullReading: nil, for: other)
         #expect(!markedByNothing)
-        #expect(guardian.needsFullReading == nil)
+        #expect(guardian.needsFullReading == other)
     }
 
     /// Finding nothing in part of a page says nothing of the rest.

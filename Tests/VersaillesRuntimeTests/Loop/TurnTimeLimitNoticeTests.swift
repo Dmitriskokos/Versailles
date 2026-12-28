@@ -184,7 +184,9 @@ struct TurnTimeLimitNoticeTests {
 
     @Test("a request that has told how it ended is told of no limit")
     func alreadyOver() async {
-        let session = Session(answers: [.action(LoopTestFixtures.step(.wait(milliseconds: 1))), .control(.done)])
+        // Something done, so the end of the request has nothing to say: a wait alone does not count as done.
+        let scroll = LoopTestFixtures.step(.scroll(target: .point(Point(x: 10, y: 10)), dx: 0, dy: -1))
+        let session = Session(answers: [.action(scroll), .control(.done)])
         let time = session.time, past = Self.pastTheLimit
         // The request is over and the pill is being told so when its alarm rings.
         await session.overlay.onShow { state in

@@ -22,11 +22,12 @@ public final class LinuxUIHost: @unchecked Sendable {
     private var early: [ShellMessage] = []
     /// What the extension said last. Nil until it says something.
     private var here: Bool?
+    private var dark = false
     /// When the last question was asked, in the time of `ShellMessage.at`.
     private var asked: UInt64 = 0
     /// Nobody reads a question sooner, and a click already on its way when it came is no answer: the Mac's own wait
-    /// (`NotchOverlay.render`). The extension only offers the buttons after it.
-    private static let toBeRead: UInt64 = 850_000_000
+    /// (`NotchOverlay.render`). The extension only offers the buttons after it, and counts it for what is typed (`ShellMessage`).
+    static let toBeReadMilliseconds = QuestionOnScreen.toBeReadMilliseconds
     /// What a screen reader is told of what is drawn.
     private let narration: WindowsNarration
     /// Called for everything the person does, out of any actor.
@@ -45,7 +46,7 @@ public final class LinuxUIHost: @unchecked Sendable {
     var onShortcut: (@Sendable (ShortcutPhase, UInt64) -> Void)?
     /// How the field of the bar is, never what is written in it. The extension does not say yet.
     var onInvocationField: (@Sendable (InvocationField) -> Void)?
-    /// Nobody is while the screen is locked or the extension is off.
+    /// Nobody is while the screen is locked or the extension is off. Dark and not locked is neither.
     private var isPersonHere: Bool { lock.withLock { here } ?? shell.answersNow() }
     private let telling = NSLock()
     private let languages: [String]
@@ -53,7 +54,12 @@ public final class LinuxUIHost: @unchecked Sendable {
     private var catalog: InstalledAppsCatalog?
 
     /// Says whether the person is there, as it is now: what is said last is always what holds, whoever asks and whenever the news came.
-    public func tellPresence() { telling.withLock { act(isPersonHere ? .personReturned : .personLeft) } }
+    public func tellPresence() {
+        telling.withLock {
+            let isDark = lock.withLock { dark }
+            act(isPersonHere ? .personReturned : isDark ? .screenDarkened : .personLeft)
+        }
+    }
 
     private struct Attached: Encodable, Sendable { var portuguese: Bool, icon: Bool }
     private struct Keys: Encodable, Sendable { var accelerator: String, name: String }
@@ -105,7 +111,7 @@ public final class LinuxUIHost: @unchecked Sendable {
         let hasWho = lock.withLock {
             switch message.event {
             case .window, .focus, .input, .takenBack: return false
-            case let .presence(absence): here = absence == nil
+            case let .presence(absence): (here, dark) = (absence == nil, absence == .dark)
             case .action, .gesture, .mention: break
             }
             if action == nil { early.append(message) }
@@ -122,9 +128,8 @@ public final class LinuxUIHost: @unchecked Sendable {
 
     private func answer(_ message: ShellMessage) {
         switch message.event {
-        // Neither a word nor a click answers a question before there was time to read it.
-        case .action(.invocationTextSubmitted) where message.at < readable,
-             .action(.confirmationResolved(_, approved: true)) where message.at < readable: break
+        // No click answers a question before there was time to read it.
+        case .action(.confirmationResolved(_, approved: true)) where message.at < readable: break
         case let .action(action): act(action)
         case let .gesture(gesture):
             if let phase = gesture.phase { act(.shortcut(phase, at: message.at)) }
@@ -138,7 +143,7 @@ public final class LinuxUIHost: @unchecked Sendable {
     }
 
     /// From when the question on the pill can be answered. Long gone when there is none.
-    private var readable: UInt64 { lock.withLock { asked } + Self.toBeRead }
+    private var readable: UInt64 { lock.withLock { asked } + UInt64(Self.toBeReadMilliseconds) * 1_000_000 }
 
     private func act(_ action: WindowsUIAction) { onAction?(action) }
 
@@ -392,9 +397,10 @@ final class LinuxSettingsWindow: @unchecked Sendable {
         let command = command ?? ["/usr/bin/gjs", "-m", Self.script]
         program.executableURL = URL(fileURLWithPath: command[0])
         program.arguments = Array(command.dropFirst())
+        // The window is a desktop program: it gets the session's variables, not this app's.
+        program.environment = ChildEnvironment.environment()
         let end = FileHandle(fileDescriptor: ends[1], closeOnDealloc: true)
         (program.standardInput, program.standardOutput) = (end, end)
-        way.readabilityHandler = { [weak self] in self?.read(Self.data(from: $0.fileDescriptor)) }
         // One that was ended by force did not say that it closed, and a test may have the microphone open.
         program.terminationHandler = { [weak self] _ in
             guard let self else { return }
@@ -416,7 +422,15 @@ final class LinuxSettingsWindow: @unchecked Sendable {
         }
         // Only the window keeps it: while it is ours too, nothing tells that the window is gone, and what is said to it piles up.
         try? end.close()
+        // A thread of its own, and no `readabilityHandler`: on Linux that is a libdispatch source over epoll, and the end of the
+        // socket, which every window that closes causes, can crash the whole process (see `PipeReader`, of the Claude Code process).
+        Thread.detachNewThread { [weak self, way] in
+            while case let data = Self.data(from: way.fileDescriptor), !data.isEmpty { self?.read(data) }
+        }
     }
+
+    /// The thread that reads keeps the socket: this ends it, and tells the window that nobody is there any more.
+    deinit { shutdown(way.fileDescriptor, Int32(SHUT_RDWR)) }
 
     var isOpen: Bool { program.isRunning }
     var isHeld: Bool { isOpen && lock.withLock { held } }
@@ -488,7 +502,6 @@ final class LinuxSettingsWindow: @unchecked Sendable {
     }
 
     private func read(_ data: Data) {
-        guard !data.isEmpty else { return way.readabilityHandler = nil }
         let lines = lock.withLock { () -> [Data] in
             heard += data
             let lines = heard.split(separator: 0x0A, omittingEmptySubsequences: false)

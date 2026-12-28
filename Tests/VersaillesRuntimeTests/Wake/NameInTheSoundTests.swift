@@ -168,6 +168,25 @@ struct NameInTheSoundTests {
         #expect((late == nil) == (request == nil))
     }
 
+    // MARK: Words of their own that sound like the name
+
+    @Test("a word of its own that sounds like the name calls nobody, with a request or alone", arguments: [
+        "Versão, abre o Safari", "Versões antigas, fecha o Safari", "Versátil, abre o Safari", "Versáteis, mute", "Ver são, abre o Safari",
+        "Version two, close this tab", "Versions, mute", "Versatile, close this tab",
+        // As a recognizer also writes them: the name never ends so.
+        "Persão, abre o Safari", "Feição, mute", "Razões, que horas são",
+        "Versão", "Versátil", "Ver são", "Persão", "Version", "Versatile",
+    ])
+    func anotherWord(text: String) {
+        #expect(NameInTheSound.request(in: text, score: 1, actsAtOnce: Self.done) == nil)
+        #expect(!NameInTheSound.mayBeTheNameAlone(text))
+    }
+
+    @Test("não and então often open what is asked after a name nobody wrote", arguments: ["Não fecha a loja", "Então abre o Safari"])
+    func notAndSo(text: String) {
+        #expect(NameInTheSound.request(in: text, score: 1, wordTimes: [500_000_000, 1], voiceBegan: 0, actsAtOnce: { _ in true }) == text)
+    }
+
     @Test("a sentence of more than twelve words is not cut")
     func aLongOne() {
         #expect(NameInTheSound.request(in: "Nessa abre um dois três quatro cinco seis sete oito nove dez", score: 1, actsAtOnce: { _ in true }) != nil)
@@ -261,6 +280,7 @@ struct NameInTheSoundTests {
         ("Essa manda um oi pra Ana", 0.9, []), ("For sales, mute", 0.99, ["mute"]),
         ("Versailles fica na França", 0.99, []), ("Nessa fica na França", 0.99, []), ("O palácio de Versailles abre o Safari", 0.99, []),
         ("Nessa", 0.93, [nil]), ("Nessa", 0.92, []), ("Ver sai", 0.96, [nil]), ("Nessa ficou cara", 0.99, []),
+        ("Versão, abre o Safari", 0.99, []), ("Versátil", 0.99, []), ("Persão, abre o Safari", 0.99, []),
         // For somebody else.
         ("Rafael, abre o Safari", 0.99, []), ("Rafael", 0.99, []), ("Oi Rafael", 0.99, []), ("Mãe", 0.99, []), ("João Pedro", 0.99, []), ("Ei Siri", 0.99, []), ("Ei Siri, mute", 0.99, []),
         ("Oi Nessa, abre o Safari", 0.99, ["abre o Safari"]),
@@ -287,7 +307,7 @@ struct NameInTheSoundTests {
     @Test("the last reading writes nothing: with the name in the sound, the words of the one before it are the name", arguments: [
         ("Verse else.", 0.96, true), ("Versailles.", 0.96, true), ("Verse else.", 0.92, false), ("Verse else.", 0.5, false), ("", 0.96, false),
         // Somebody else, or more than the name: what is asked is only what the last reading writes.
-        ("Rafael", 0.99, false), ("Nessa ficou cara", 0.99, false), ("Nessa abre o Safari", 0.99, false), ("sales, mute", 0.99, false),
+        ("Rafael", 0.99, false), ("Nessa ficou cara", 0.99, false), ("Persão.", 0.99, false), ("Version.", 0.99, false), ("Nessa abre o Safari", 0.99, false), ("sales, mute", 0.99, false),
     ] as [(String, Float, Bool)])
     func theLastReadingIsEmpty(before: String, score: Float, isCalled: Bool) {
         var machine = WakeListeningMachine(settings: Self.settings, clock: clock, actsAtOnce: Self.done)

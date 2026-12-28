@@ -107,8 +107,9 @@ public struct UpdateText: Sendable {
         case .checking: say("Procurando…", "Checking…")
         case let .downloading(version): say("Baixando a versão \(version)…", "Downloading version \(version)…")
         case let .waiting(version):
-            say("Há a versão \(version). Ela será baixada numa rede sem limite de dados e com bateria.",
-                "Version \(version) is out. It will download on an unmetered network with enough battery.")
+            // With the automatic updates off nothing brings it later: only what the download needs is said.
+            say("Há a versão \(version). Baixar pede rede sem limite de dados e bateria.",
+                "Version \(version) is out. Downloading needs an unmetered network and enough battery.")
         case let .installing(version):
             say("Instalando a versão \(version). O sistema pede a sua senha.", "Installing version \(version). The system asks for your password.")
         case let .installed(version):

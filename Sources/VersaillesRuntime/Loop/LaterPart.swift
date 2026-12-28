@@ -18,9 +18,27 @@ struct LaterPart: Equatable, Sendable {
 
     /// The first part that is left, and nil when none is, or when no step led to another page, application or window, or was to play something.
     /// `isAPlace`: whether a name is of an application or a site.
-    static func left(of request: String, after worked: [RepeatedStepGuard.Worked], on now: AccessibilitySnapshot?, isTold: Bool,
+    static func left(of request: String, remainingOrder: String? = nil, after worked: [RepeatedStepGuard.Worked], on now: AccessibilitySnapshot?, isTold: Bool,
                      isAPlace: (String) -> Bool = { _ in false }) -> LaterPart? {
-        let parts = parts(of: request, isAPlace: isAPlace), steps = steps(worked), playing = parts.firstIndex { $0.kind == .plays }
+        let parts: [Part]
+        if let remainingOrder, let opening = worked.first {
+            // The local reader already settled the opening. A verb in its name cannot become a playback request.
+            let name: String
+            switch opening.action {
+            case let .openApplication(app): name = app
+            case let .openURL(url): name = url.absoluteString
+            default: name = ""
+            }
+            // Two places may share a verb: "open Notes and the Calculator".
+            let verb = words(request).first ?? "open"
+            let more = words(remainingOrder)
+            let sharesVerb = more.count > 1 && articles.contains(more[0]) && openingVerbs.contains(verb)
+            let rest = sharesVerb ? verb + " " + remainingOrder : remainingOrder
+            parts = [Part(text: name, words: [verb] + words(name), kind: .opens)] + Self.parts(of: rest, isAPlace: isAPlace)
+        } else {
+            parts = Self.parts(of: request, isAPlace: isAPlace)
+        }
+        let steps = steps(worked), playing = parts.firstIndex { $0.kind == .plays }
         guard parts.count > 1, steps.contains(where: \.leads) || playing != nil && !steps.isEmpty else { return nil }
         let owners = steps.map { step in Set(parts.indices.filter { parts[$0].isNamed(by: step) }) }
         var used = Set<Int>(), from = 0, lastDone = 0, lastAddress: Step?, wrote = false
@@ -58,6 +76,50 @@ struct LaterPart: Equatable, Sendable {
         guard lastDone + 1 < parts.count else { return nil }
         return LaterPart(text: parts[lastDone + 1].text, index: lastDone + 1, opens: parts[lastDone + 1].kind == .opens, isAfterPlaying: playing.map { $0 <= lastDone } == true)
     }
+
+    /// Whether the first order asks to open or search for a video, which is then to be got to before its player is used: a search, or to open
+    /// or find what is called a video. Never a tab, an application or a control, and never an order of the player ("volta pro vídeo").
+    static func opensOrFinds(_ first: String) -> Bool { orderForAVideo(in: first) != nil }
+
+    /// What the video to open is called, as far as the words say: nil for a search, which is to find it whatever is in front, and with no name.
+    static func videoNamed(_ first: String) -> String? {
+        guard let order = orderForAVideo(in: first), !order.isSearch else { return nil }
+        let name = order.object.filter { !beforeTheThing.contains($0) && !videoNouns.contains($0) }
+        return name.isEmpty ? nil : name.joined(separator: " ")
+    }
+
+    private static func orderForAVideo(in first: String) -> (isSearch: Bool, object: [String])? {
+        // Each order of the part on its own: "entra no YouTube, procura gatos".
+        for clause in first.split(whereSeparator: { ",;.".contains($0) }) {
+            let words = words(String(clause))
+            for index in words.indices where index == 0 || joints.contains(words[index - 1]) {
+                var order = words[index...].drop { leads.contains($0) || ["me", "can", "could", "pode"].contains($0) }
+                guard let verb = order.popFirst() else { continue }
+                if verb == "look" { guard order.popFirst() == "for" else { continue } }
+                // "A aba do vídeo" and "the video tab" are the tab.
+                guard let head = order.first(where: { !beforeTheThing.contains($0) }), !notVideos.contains(head),
+                      !zip(order, order.dropFirst()).contains(where: { videoNouns.contains($0) && notVideos.contains($1) })
+                else { continue }
+                if searches.contains(verb) { return (true, Array(order)) }
+                if verb == "look" || opensOrFindsOne.contains(verb), !videoNouns.isDisjoint(with: order) { return (verb == "look", Array(order)) }
+            }
+        }
+        return nil
+    }
+
+    private static let searches: Set<String> = [
+        "pesquisa", "pesquise", "pesquisar", "busca", "busque", "buscar", "procura", "procure", "procurar", "search",
+    ]
+    private static let opensOrFindsOne: Set<String> = [
+        "abre", "abra", "abrir", "open", "launch", "acha", "ache", "achar", "encontra", "encontre", "encontrar", "localiza", "localize", "locate", "find",
+    ]
+    static let videoNouns: Set<String> = ["video", "videos", "clipe", "clip", "filme", "movie", "episodio", "episode", "trailer"]
+    private static let beforeTheThing: Set<String> = ["o", "a", "os", "as", "um", "uma", "the", "an", "me", "for", "por", "no", "na", "em", "in", "on"]
+    /// What is brought or pressed, and is no video.
+    private static let notVideos: Set<String> = [
+        "aba", "abas", "guia", "guias", "tab", "tabs", "app", "apps", "aplicativo", "programa", "janela", "window", "botao", "button", "icone", "icon", "menu",
+        "opcao", "option", "pasta", "folder", "arquivo", "file", "legenda", "legendas", "captions", "subtitles", "ajustes", "configuracoes", "settings",
+    ]
 
     /// The step that was to start what plays: the press that opened its page, or the address of it. One that only opened a search is not.
     private static func start(of steps: [Step], from: Int, where isFree: (Int) -> Bool) -> Int? {
@@ -293,7 +355,7 @@ struct LaterPart: Equatable, Sendable {
     /// "Abre o Safari e o Notas" is two parts when the first is an application or a site, and each of the others is one too or has its own article.
     /// "Abre faturas e pagamentos" is one, and so is a name with "e" in it.
     private static func places(_ part: Part, isAPlace: (String) -> Bool) -> [Part] {
-        guard part.kind == .opens, ["abre", "abra", "abrir", "open", "launch"].contains(part.words[0]) else { return [part] }
+        guard part.kind == .opens, openingVerbs.contains(part.words[0]) else { return [part] }
         let said = part.text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard let verb = said.firstIndex(where: { words($0) == [part.words[0]] }) else { return [part] }
         var things: [[String]] = [[]]
@@ -327,6 +389,7 @@ struct LaterPart: Equatable, Sendable {
         let said = request.split(whereSeparator: \.isWhitespace).map(String.init)
         // An address is no word.
         let plain = said.map { word in words(word).count == 1 ? words(word)[0] : "" }
+        let protected = RequestSpans(words: plain, original: request)
         var found: [(start: Int, end: Int, isOptional: Bool)] = [], isConditional = false
         for index in said.indices where index > found.last?.start ?? -1 {
             let isAfterAMark = index > 0 && said[index - 1].last.map { ",;:.!?…".contains($0) } == true
@@ -338,6 +401,7 @@ struct LaterPart: Equatable, Sendable {
                 guard index == 0 || isAfterAMark || joints.contains(plain[index]) else { continue }
                 while start < said.count - 1, leads.contains(plain[start]) { start += 1 }
             }
+            guard !protected.contains(index), !protected.contains(start) else { continue }
             if conditions.contains(plain[start]) {
                 if found.last?.end == said.count { found[found.count - 1].end = index }
                 isConditional = true
@@ -407,6 +471,7 @@ struct LaterPart: Equatable, Sendable {
     private static let conditions: Set<String> = ["se", "if", "caso", "unless"]
     /// Of a time still to come: nothing to do now.
     private static let onceItEnds: Set<String> = ["quando", "when", "ate", "until", "depois", "after"]
+    private static let openingVerbs: Set<String> = ["abre", "abra", "abrir", "open", "launch"]
     private static let articles: Set<String> = ["o", "a", "os", "as", "the"]
     fileprivate static let ofTheVolume: Set<String> = ["volume", "som", "sound", "mudo", "mute", "unmute"]
     private static let purpose: Set<String> = ["para", "pra", "to"]

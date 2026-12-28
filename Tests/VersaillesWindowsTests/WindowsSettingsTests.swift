@@ -88,7 +88,7 @@ extension SettingsLine {
     var id: String? {
         switch self {
         case let .toggle(id, _, _, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _, _, _), let .adder(id, _), let .chip(id, _, _, _), let .secret(id, _, _),
-             let .button(id, _, _, _), let .icon(id, _, _, _), let .recorder(id, _, _, _, _), let .tabs(id, _, _), let .handle(id, _, _), let .paragraph(id, _, _, _), let .search(id, _, _, _, _, _, _): id
+             let .button(id, _, _, _), let .icon(id, _, _, _), let .recorder(id, _, _, _, _), let .tabs(id, _, _), let .handle(id, _, _), let .paragraph(id, _, _, _), let .search(id, _, _, _, _, _, _, _): id
         default: nil
         }
     }
@@ -144,6 +144,7 @@ extension SettingsLine {
             "theme": { PillThemeSettings.load(from: $0.defaults).theme.rawValue },
             "privacy.history": { PrivacySettings.isUsingBrowserHistory(in: $0.defaults) ? "1" : "0" },
             "privacy.log": { $0.defaults.bool(forKey: FailureLogStore.defaultsKey) ? "1" : "0" },
+            "confirm.stopOnInput": { StopOnUserInput.isOn(in: $0.defaults) ? "1" : "0" },
         ]
         for category in ConfirmationCategory.visible {
             if category == .sendOrPublish {
@@ -597,7 +598,7 @@ extension SettingsLine {
         let tooLong = String(repeating: "a", count: PersonalWords.maximumLength + 1)
         await bench.take("words\t\(tooLong)")
         #expect(await bench.settings.lines.contains(.text("words", value: tooLong, width: 200, hint: "Outra palavra")))
-        #expect(await bench.settings.lines.contains(.status(.bad, "Comprida demais: use até 60 letras.")))
+        #expect(await bench.settings.lines.contains(.status(.bad, "Comprida demais: use até 60 caracteres.")))
 
         // Removing a word updates the list and rebuilds the session.
         await bench.take("words.remove:Fulana\t")
@@ -738,7 +739,7 @@ extension SettingsLine {
         let (bench, _) = try Self.bench(saved: "6,\(Here.keyF9)", taken: ["6,\(Here.keyF9)"])
         defer { bench.end() }
         await bench.settings.start()
-        #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], "Outro programa já usa Ctrl+Shift+F9. Tente outra combinação.", true))
+        #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], "Talvez outro programa já use Ctrl+Shift+F9. Tente outra combinação.", true))
         #expect(bench.defaults.string(forKey: WindowsShortcut.defaultsKey) == "6,\(Here.keyF9)", "for when that program is gone")
         await bench.take("shortcut.restore\t")
         #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], nil, false))
@@ -759,8 +760,8 @@ extension SettingsLine {
 
     @Test(arguments: [
         ("2,\(Here.keyC)", Here.says("Essa combinação é do Windows ou dos programas. Use duas entre Ctrl, Alt e Shift com outra tecla, ou só uma de F1 a F11.")),
-        ("6,\(Here.keyF9)", "Outro programa já usa Ctrl+Shift+F9. Tente outra combinação."),
-        ("6,0", "Outro programa já usa essa combinação com Ctrl+Shift. Tente outra."),
+        ("6,\(Here.keyF9)", "Talvez outro programa já use Ctrl+Shift+F9. Tente outra combinação."),
+        ("6,0", "Talvez outro programa já use essa combinação com Ctrl+Shift. Tente outra."),
     ]) func aRefusedOneChangesNothingAndTheReasonIsThereUntilTheNextAnswer(_ pressed: String, _ why: String) async throws {
         let (bench, _) = try Self.bench(taken: ["6,\(Here.keyF9)"])
         defer { bench.end() }
@@ -804,9 +805,9 @@ extension SettingsLine {
         defer { bench.end() }
         await bench.settings.start()
         #expect(await Self.page(bench) == (nil, nil, false))
-        #expect(await bench.settings.lines.contains(.row("Nenhum", "Outros programas já usam os de fábrica. Grave um seu.")))
+        #expect(await bench.settings.lines.contains(.row("Nenhum", "Os de fábrica podem estar em uso. Grave um seu.")))
         await bench.take("shortcut.record\t6,\(Here.keyF9)", "shortcut.restore\t")
-        #expect(await Self.page(bench) == (["Ctrl", "Shift", "F9"], "Outro programa já usa Ctrl+Alt+Espaço. Tente outra combinação.", true), "the recorded one stays")
+        #expect(await Self.page(bench) == (["Ctrl", "Shift", "F9"], "Talvez outro programa já use Ctrl+Alt+Espaço. Tente outra combinação.", true), "the recorded one stays")
     }
 }
 
@@ -994,12 +995,15 @@ extension SettingsLine {
         await bench.settings.provider.activeTask?.value
 
         let openLines = await Self.providerLines(bench)
-        let search = openLines.first { if case .search("provider.edit.modelSearch", _, _, _, _, _, _) = $0 { true } else { false } }
-        guard case let .search(_, value, hint, ofWord, noneWord, _, choices) = search else {
+        let search = openLines.first { if case .search("provider.edit.modelSearch", _, _, _, _, _, _, _) = $0 { true } else { false } }
+        guard case let .search(_, value, hint, ofWord, noneWord, _, clear, choices) = search else {
             Issue.record("expected .search control after listing models")
             return
         }
-        #expect(value == "claude-haiku-5-5" && hint == "Buscar modelos" && ofWord == "de" && noneWord == "Nenhum modelo encontrado.")
+        #expect(value == "claude-haiku-5-5" && hint == "Buscar modelos" && ofWord == "de" && noneWord == "Nenhum modelo encontrado." && clear == "Limpar busca")
+        #if os(Windows) // It comes right after the button that asked for it, which is where it opens.
+        #expect(openLines.firstIndex { $0.id == "provider.edit.modelSearch" } == openLines.firstIndex { $0.id == "provider.edit.models" }.map { $0 + 1 })
+        #endif
         #expect(choices.map(\.value) == ["claude-haiku-5-5", "claude-opus-5", "claude-sonnet-5"])
 
         // Selecting a model fills the model field and closes the search.
@@ -1209,7 +1213,11 @@ extension SettingsLine {
 
         var lines = await Self.providerLines(bench)
         #expect(lines.contains(.button("provider.new.testKey", "Testar chave", enabled: false)))
+        #if os(Windows)
+        #expect(lines.contains(.row("Pago com", "O Versailles descobre ao testar ou salvar a chave.", on: .inline)))
+        #else // Linux draws these pages itself, and keeps them as they were.
         #expect(lines.contains(.row("Plano do OpenCode", "O Versailles descobre ao testar ou salvar a chave.", on: .joined)))
+        #endif
         #expect(lines.contains { if case .secret("provider.new.key", _, "Chave de API") = $0 { true } else { false } } && lines.contains(.status(.small, "A chave só vai para opencode.ai.")))
 
         await bench.take("provider.new.key\topencode-chave-exemplo-1234", "provider.new.testKey\t")
@@ -1256,8 +1264,13 @@ extension SettingsLine {
         var lines = await Self.providerLines(bench)
         let notSignedIn = try #require(ClaudeCodeSubscriptionModel.message(for: .notSignedIn, preferredLanguages: ["pt-BR"]))
         #expect(lines.contains(.status(.bad, notSignedIn)))
+        #if os(Windows)
+        #expect(lines.contains(.tabs("provider.edit.claudeModel", value: entry.model,
+                                     ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) })))
+        #else // Linux draws these pages itself, and keeps them as they were.
         #expect(lines.contains(.list("provider.edit.claudeModel", value: entry.model, width: 200,
                                      ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) })))
+        #endif
         #expect(lines.contains(.button("provider.edit.claudeNotice", "Ver aviso de novo", .link)))
         #expect(lines.contains(.row("", "O teste usa o limite do seu plano.", on: .joined)))
 
@@ -1296,7 +1309,11 @@ extension SettingsLine {
         let notInstalled = try #require(ClaudeCodeSubscriptionModel.message(for: .notInstalled, preferredLanguages: ["pt-BR"]))
         #expect(lines.contains(.status(.bad, notInstalled)))
         #expect(lines.contains(.button("provider.new.claudeNotice", "Ver aviso", .link)))
+        #if os(Windows)
+        #expect(lines.contains { if case let .tabs(id, _, choices) = $0 { id == "provider.new.claudeModel" && choices.map(\.title) == ["Haiku 5.5", "Sonnet 5.5", "Opus 5.5"] } else { false } })
+        #else // Linux draws these pages itself, and keeps them as they were.
         #expect(lines.contains { if case let .list(id, _, _, choices) = $0 { id == "provider.new.claudeModel" && choices.map(\.title) == ["Haiku 5.5", "Sonnet 5.5", "Opus 5.5"] } else { false } })
+        #endif
 
         await bench.take("provider.new.claudeNotice\t")
         #expect(asked.take() == ["notice"])
@@ -1392,8 +1409,8 @@ extension SettingsLine {
         await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
 
         let warning = language == "pt-BR"
-            ? Here.says("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.")
-            : Here.says("Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
+            ? Here.says("O Windows não confirmou que guardou a chave. Salve de novo.")
+            : Here.says("Windows could not confirm that it stored the key. Save again.")
         let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
         #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
         #expect(try bench.store.load().providers == before)
@@ -1422,8 +1439,8 @@ extension SettingsLine {
         await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
 
         let warning = language == "pt-BR"
-            ? Here.says("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.")
-            : Here.says("Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
+            ? Here.says("O Windows não confirmou que guardou a chave. Salve de novo.")
+            : Here.says("Windows could not confirm that it stored the key. Save again.")
         let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
         #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
         #expect(try bench.store.load().providers == before)
@@ -1468,7 +1485,7 @@ extension SettingsLine {
         await bench.settings.show(welcome: false)
         await bench.take("provider.edit:anthropic\t", "provider.edit.model\tclaude-outro",
                          "provider.edit.key\tchave-inventada-1234", "provider.edit.save\t")
-        #expect(await Self.providerLines(bench).contains(.status(.bad, Here.says("O Windows não guardou a chave, e nada foi alterado."))))
+        #expect(await Self.providerLines(bench).contains(.status(.bad, Here.says("O Windows não confirmou que guardou a chave. Salve de novo."))))
         #expect(try bench.store.load().providers == before)
         #expect(!bench.asked.take().contains("session"))
     }
@@ -1597,6 +1614,22 @@ extension SettingsLine {
         #expect(await [2, 3].contains(secrets.reads / once))
         await assembly.sessionPartsChanged().value
         #expect(await [3, 4].contains(secrets.reads / once), "and a later one does it again")
+        await assembly.stop()
+    }
+
+    /// What changes in Settings, as the voice model, builds the session again: the one before leaves memory with its recognizer.
+    @Test(.timeLimit(.minutes(1))) func aSessionReplacedLeavesMemory() async throws {
+        final class Before: @unchecked Sendable { weak var session: SessionCoordinator? }
+        let bench = try Bench(saved: [.quebraGalho()]), before = Before()
+        defer { bench.end() }
+        let assembly = WindowsSessionAssembly(secrets: bench.secrets, configurationStore: bench.store, voicesFolder: folderWithNoVoices())
+        await assembly.start()
+        before.session = assembly.currentSession()
+        #expect(before.session != nil)
+        await assembly.sessionPartsChanged().value
+        // What followed it lets go as it ends.
+        while before.session != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(before.session == nil, "the one before is gone")
         await assembly.stop()
     }
 

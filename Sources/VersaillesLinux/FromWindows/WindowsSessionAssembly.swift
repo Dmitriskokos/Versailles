@@ -75,9 +75,11 @@ struct CatalogAndFolders: FastPathApplicationResolving {
 /// `InvokedRouter`: the outbound snapshot is pruned of our own UI and stripped
 /// of secure/hidden values before it can reach a provider, and a FastPath
 /// "set aside" still produces the spoken explanation instead of silence.
-struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, ScreenlessRouting {
+struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, ScreenlessRouting, LeftoverRouting {
     let engine: TurnRouterEngine
     let agent: AgentProcessIdentity
+
+    func hasLocalPath(_ transcript: Transcript) -> Bool { engine.hasLocalPath(transcript) }
 
     /// Keep the original observation available to the safety gate. Only the
     /// outbound tree is pruned, including descendants whose owner was not
@@ -200,7 +202,7 @@ struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, 
         case let .steps(steps, metrics, .local) where steps.isEmpty
             && (metrics.pressedMenuItem || engine.fastPath.evaluate(
                 transcript: transcript, sessionOpen: context.sessionOpen, snapshot: snapshot,
-                lastActionLine: context.history.last?.redactedLine).intent != nil):
+                lastActionLine: context.history.last?.lineToGoOnWith).intent != nil):
             return .local(steps: [], spokenReply: nil)
         case let .steps(steps, _, .local) where steps.isEmpty:
             return .local(steps: [], spokenReply: setAsideReply(transcript, context: context, snapshot: snapshot))
@@ -223,7 +225,7 @@ struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, 
     func setAsideReply(_ transcript: Transcript, context: RoutingContext,
                        snapshot: AccessibilitySnapshot?) -> String? {
         let fast = engine.fastPath.evaluate(transcript: transcript, sessionOpen: context.sessionOpen,
-                                            snapshot: snapshot, lastActionLine: context.history.last?.redactedLine)
+                                            snapshot: snapshot, lastActionLine: context.history.last?.lineToGoOnWith)
         let words = TextNormalizer.words(TextNormalizer.normalize(transcript.text)).count
         WindowsTrace.log("router: set aside reason=\(fast.reason?.rawValue ?? "none") words=\(words) "
             + "input=\(transcript.providerID == FastPathEngine.typedProviderID ? "typed" : "voice")")
@@ -329,7 +331,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     let transport: any HTTPTransport
     /// What the voice, and what tells whether the person is there, keep between sessions: a new thing to keep goes in them.
     let voiceSession = LinuxVoiceSession()
-    let presence = LinuxPresence()
+    /// What the system says of who is at the computer.
+    var presence = LinuxPresence.live
     /// The app leaves it empty.
     var test = TestHooks()
     /// Lowers the sound of the computer while the person speaks, and gives it back.
@@ -442,6 +445,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Builds a fresh coordinator (providers, router, voice) and starts it.
     /// No-op while a session is alive.
     public func start() async {
+        // Before any request: the name is heard without one, and it stops with the person gone.
+        await watchPresence()
         await ensureSession()
         await watchTheExtension()
     }
@@ -449,6 +454,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Stops the active session (terminal for that coordinator).
     /// The assembly can `start()` again.
     public func stop() async {
+        await MainActor.run { presence.stop() }
+        // Nobody hears the system from here on: what it last said must not outlive it.
+        voiceSession.comeBack(.system)
         let current = sessionLock.withLock { () -> SessionCoordinator? in
             let current = session
             session = nil
@@ -600,8 +608,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     }
 
     func sessionConfiguration() -> SessionCoordinatorConfiguration {
-        // Only moving the mouse does not stop it: a click, a key and Esc twice still do.
-        var configuration = SessionCoordinatorConfiguration(interruptOnMouseMove: false, defaultLocale: Self.speechLocale(), silentMode: silentMode)
+        var configuration = SessionCoordinatorConfiguration(defaultLocale: Self.speechLocale(), silentMode: silentMode)
         connectVoice(to: &configuration)
         return configuration
     }
@@ -635,7 +642,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Runs one finalized text turn to completion (typed into the invocation
     /// bar path uses `FastPathEngine.typedProviderID` so it is always
     /// addressed to the assistant).
-    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = []) async {
+    /// `question`: the one the extension says had been there to be read as this was sent, nil when none.
+    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = [], answering question: QuestionOnScreen? = nil) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         await ensureSession()
@@ -656,7 +664,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         session.isComing(transcript)
         await screenObserver.forgetReading()
         await requests.begins(opensMicrophone: false)
-        await session.runTurn(transcript: transcript)
+        await session.runTurn(transcript: transcript, answering: question)
         await requests.cameBack(goesOn: true)
         await tellWhatWasLeftUndone(of: transcript)
     }

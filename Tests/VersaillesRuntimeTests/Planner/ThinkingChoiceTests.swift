@@ -54,6 +54,23 @@ struct ThinkingChoiceTests {
         #expect(request.thinking == .off)
     }
 
+    /// Its keys are told apart by their numbers only: thinking stays on, in the first round and after it, with the picture.
+    @Test(arguments: ["com.apple.calculator", "org.gnome.Calculator", #"C:\Windows\System32\win32calc.exe"#])
+    func aCalculatorKeepsThinking(_ bundle: String) {
+        var screen = Fixtures.snapshot(elements: [Fixtures.element("e1", role: .button, label: "7")])
+        screen.app = AppRef(bundleID: bundle, name: "Calculadora", pid: 5)
+        let done = JournalEntry(redactedLine: "click @e1", outcome: .success, duration: .zero, undoStrategy: .none(reason: "test"))
+        for history in [[], [done]] {
+            let request = PlannerPromptBuilder().makeRequest(
+                transcript: Fixtures.transcript("faz 12 vezes 8 clicando nas teclas"), snapshot: screen, actionHistory: history,
+                canTurnThinkingOff: true
+            )
+            #expect(request.thinking == nil)
+            #expect(!system(request).contains("note line"))
+        }
+        #expect(PlannerPromptBuilder.needsPicture("clica em 7", snapshot: screen))
+    }
+
     @Test func theNoteTheListAndThePictureSayTheSame() {
         let text = system(request("abre a aba do meio"))
         // A target that only the picture shows is pointed at, not given up on.

@@ -55,7 +55,8 @@ enum SettingsLine: Equatable, Sendable {
     /// reader. What comes back is how many places the row moved: "-1" is one up.
     case handle(String, up: String, down: String)
     /// `word`: beside the switch, what it does when it is on. Its card is then marked as chosen.
-    case toggle(String, Bool, enabled: Bool = true, word: String = "", side: Side = .right)
+    /// Without a `side`, a switch with no word is at the end of its row on Windows and at its start on Linux.
+    case toggle(String, Bool, enabled: Bool = true, word: String = "", side: Side? = nil)
     case option(String, value: String, on: Bool, title: String, detail: String, badge: String = "", sample: Sample = .none, word: String = "")
     case list(String, value: String, width: Int, [Choice])
     /// Without words before it, in a card of many rows, it is as wide as the card. `name`: what a screen reader calls it, when its row does not say.
@@ -87,8 +88,9 @@ enum SettingsLine: Equatable, Sendable {
     /// Text to read, to select and to copy, not to change: what is about to be sent.
     case preview(String, lines: Int)
     /// A field that searches a list, and the list. The window finds by itself, and says beside the title how many there are: "3 `of` 40", or
-    /// `none`. What comes back is the choice, `id`, or that Esc gave it up, `id.close`.
-    case search(String, value: String, hint: String, of: String, none: String, rows: Int = 7, [Choice])
+    /// `none`. On Windows it opens over the page, by the button before it; `clear`: the name of what empties its field there. What comes back is the
+    /// choice, `id`, or that the person gave it up, `id.close`.
+    case search(String, value: String, hint: String, of: String, none: String, rows: Int = 7, clear: String = "", [Choice])
 
     case keys([String])
     /// Words outside the cards, under what came before them. `explains`: they say what the switch before them does, and a screen reader says them with it.
@@ -116,7 +118,7 @@ enum SettingsLine: Equatable, Sendable {
         case let .row(title, detail, mark, surface): [["row", title, detail] + Self.ifAny(mark.rawValue, surface.rawValue)]
         case let .handle(id, up, down): [["handle", id, up, down]]
         case let .toggle(id, on, enabled, word, side):
-            [["switch", id, on ? "1" : "0", enabled ? "" : "off", word] + Self.ifAny(side == .left ? side.rawValue : "")]
+            [["switch", id, on ? "1" : "0", enabled ? "" : "off", word] + Self.ifAny(side?.rawValue ?? "")]
         case let .option(id, value, on, title, detail, badge, sample, word):
             [["option", id, value, on ? "1" : "0", title, detail, badge, sample.rawValue, word]]
         case let .list(id, value, width, choices): [["list", id, value, String(width)]] + choices.map { ["item", $0.value, $0.title] }
@@ -133,8 +135,8 @@ enum SettingsLine: Equatable, Sendable {
         case .level: [["level"]]
         case let .paragraph(id, value, lines, hint): [["paragraph", id, Self.inOneLine(value), String(lines), hint]]
         case let .preview(text, lines): [["preview", Self.inOneLine(text), String(lines)]]
-        case let .search(id, value, hint, of, none, rows, choices):
-            [["search", id, value, hint, of, none, String(rows)]] + choices.map { ["item", $0.value, $0.title] }
+        case let .search(id, value, hint, of, none, rows, clear, choices):
+            [["search", id, value, hint, of, none, String(rows), clear]] + choices.map { ["item", $0.value, $0.title] }
         case let .keys(names): [["keys"] + names]
         case let .note(text, explains): [["note", text] + (explains ? ["switch"] : [])]
         case let .column(side): [["column", side.rawValue]]

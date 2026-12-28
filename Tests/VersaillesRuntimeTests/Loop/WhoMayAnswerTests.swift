@@ -19,10 +19,11 @@ struct WhoMayAnswerTests {
         let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang), listener: FakeStopListener
 
         let time: ManualTimeSource
+        let onTheirWay = WordsOnTheirWay()
 
         init(_ label: String, router: any TurnRouter = TurnRouterEngine()) {
             let time = ManualTimeSource()
-            (self.time, listener) = (time, FakeStopListener(now: time.source.now))
+            (self.time, listener) = (time, FakeStopListener(now: time.source.now, onTheirWay: onTheirWay))
             let app = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 41)
             let button = ScreenElement(id: ElementID(rawValue: "b"), role: .button, rawRole: "AXButton", title: label,
                                        frame: Rect(x: 0, y: 0, width: 90, height: 30), isEnabled: true, actions: ["AXPress"], app: app)
@@ -30,16 +31,16 @@ struct WhoMayAnswerTests {
             coordinator = SessionCoordinator(dependencies: .init(
                 router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(snapshot: snapshot), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
-                stopListener: listener, mediaPlayback: Silence(), hostTime: { time.host }), timeSource: time.source)
+                stopListener: listener, mediaPlayback: Silence(), hostTime: { time.host }, onTheirWay: onTheirWay), timeSource: time.source)
         }
 
         /// The question is on the screen, and the microphone that hears the answer is open.
         func question() async {
             #expect(await waitUntil { await !overlay.confirmationRequests.isEmpty })
-            #expect(await waitUntil {
-                time.advance(by: .milliseconds(50))
-                return await listener.isOpen
-            })
+            time.advance(by: SessionCoordinator.requestStopDelay)
+            #expect(await waitUntil { await listener.isOpen })
+            // Even the earliest possible start of the answer must follow the question.
+            time.advance(by: StopOnlyListener.wordStartError)
         }
 
         /// The words of the open conversation, as the panel hands them over.
@@ -72,8 +73,7 @@ struct WhoMayAnswerTests {
         let turn = bench.ask("clica em \(label)")
         await bench.question()
         await bench.listener.hearAnswer(words)
-        // The listener keeps the last thing heard: the first is taken by then. The pill answers the second.
-        try? await Task.sleep(for: .milliseconds(150))
+        #expect(await waitUntil { !bench.onTheirWay.hasWords(since: 0) })
         await bench.listener.hearAnswer("ok")
         #expect(await waitUntil { await !bench.overlay.hints.isEmpty })
         #expect(await bench.executor.executedSteps.isEmpty)
@@ -93,7 +93,11 @@ struct WhoMayAnswerTests {
         await bench.question()
         #expect(await bench.executor.executedSteps.isEmpty)
         await bench.listener.hearAnswer(words)
-        #expect(await waitUntil { await !bench.executor.executedSteps.isEmpty })
+        #expect(await waitUntil {
+            if await !bench.overlay.hints.isEmpty { return true }
+            return await !bench.executor.executedSteps.isEmpty
+        })
+        #expect(await !bench.executor.executedSteps.isEmpty)
         await bench.end(turn)
     }
 
@@ -105,10 +109,9 @@ struct WhoMayAnswerTests {
             return .planner(stream: makePlannedStream([.action(step), .control(.done)]))
         })
         let turn = bench.ask("manda oi pra Ana")
-        #expect(await waitUntil {
-            bench.time.advance(by: .milliseconds(50))
-            return await bench.listener.isOpen
-        })
+        #expect(await thinking.waitUntilEntered())
+        bench.time.advance(by: SessionCoordinator.requestStopDelay)
+        #expect(await waitUntil { await bench.listener.isOpen })
         await bench.listener.hearAnswer("pode mandar")
         await thinking.open()
         #expect(await waitUntil { await !bench.overlay.confirmationRequests.isEmpty })

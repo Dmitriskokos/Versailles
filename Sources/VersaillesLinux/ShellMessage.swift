@@ -8,7 +8,7 @@ struct ShellMessage: Equatable, Sendable {
     /// GNOME keeps the extension it loaded at the last login. One that speaks another version is not talked to until the next.
     static let version = 1
 
-    enum Input: String, Decodable, Sendable { case key, click, escape }
+    enum Input: String, Decodable, Sendable { case key, click, escape, move }
 
     enum Gesture: String, Decodable, Sendable {
         case pressed, repeated, released, cancelled
@@ -26,8 +26,8 @@ struct ShellMessage: Equatable, Sendable {
 
     enum WindowChange: String, Decodable, Sendable { case opened, changed, closed }
 
-    /// Why nobody is at the computer: the screen is locked, or the extension was turned off.
-    enum Absence: String, Decodable, Sendable { case locked, off }
+    /// Why the extension is off: the screen is locked, it only went dark, or the extension was turned off.
+    enum Absence: String, Decodable, Sendable { case locked, dark, off }
 
     enum Event: Equatable, Sendable {
         /// The keys of the shortcut, as they move. The ones after the press are about it.
@@ -73,7 +73,7 @@ private extension ShellMessage.Event {
 
 extension ShellMessage: Decodable {
     private enum Key: CodingKey { case version, id, at, until, about, kind, details }
-    private enum Detail: CodingKey { case phase, here, why, change, id, window, takesText, x, y, text, apps, turn, caret }
+    private enum Detail: CodingKey { case phase, here, why, change, id, window, takesText, x, y, text, apps, question, drawnFor, turn, caret }
     private struct Tagged: Decodable { var id: String, name: String }
 
     init(from decoder: Decoder) throws {
@@ -108,7 +108,12 @@ extension ShellMessage: Decodable {
             let tagged = try details.decodeIfPresent([Tagged].self, forKey: .apps) ?? []
             let written = AppMentionComposer(rawText: try details.decode(String.self, forKey: .text),
                                              mentions: tagged.map { MentionedApplication(bundleID: $0.id, displayName: $0.name) })
-            event = .action(.invocationTextSubmitted(written.serializedText, mentioning: written.mentions))
+            // The question on the screen as Enter was pressed, and for how long, as the extension counts it, and not by the two clocks. One
+            // from before it did says none, and what is typed then approves nothing.
+            let drawnFor = try details.decodeIfPresent(Int.self, forKey: .drawnFor) ?? 0
+            let question = try details.decodeIfPresent(String.self, forKey: .question).flatMap(UUID.init(uuidString:))
+            event = .action(.invocationTextSubmitted(written.serializedText, mentioning: written.mentions,
+                                                     answering: question.map { QuestionOnScreen(id: $0, drawnFor: drawnFor) }))
         case "mention":
             event = .mention(turn: try details.decode(Int.self, forKey: .turn), text: try details.decode(String.self, forKey: .text),
                              caret: try details.decode(Int.self, forKey: .caret))

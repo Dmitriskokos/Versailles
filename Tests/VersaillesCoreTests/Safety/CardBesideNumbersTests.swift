@@ -69,4 +69,17 @@ struct CardBesideNumbersTests {
         let line = StderrLogSink.formattedLine(level: .warning, category: "shortcut", message: "step failed reason=no 15 4111 1111 1111 1111\nhere")
         #expect(line == "[warning] [shortcut] step failed reason=no 15 \(Self.mark)\\nhere\n")
     }
+
+    /// A coordinate has many places after its point, and ten such in a hundred pass the check of a card.
+    @Test(arguments: ["click 812.3456789012340,554.25", "click 1234.5678901234569,554", "total 0.4111111111111111.", "x=554.4111111111111111"])
+    func theFractionOfANumberIsNoCard(text: String) {
+        #expect(PrivacyRedactor().redactText(text).text == text)
+        #expect(PrivacyRedactor.recorded(text) == text)
+    }
+
+    @Test(arguments: ["1.4111 1111 1111 1111", "4111.1111.1111.1111", "4111111111111111.0", "cartão 4111 1111 1111 1111.", "3782.822463.10005", "n. 7..4111111111111111"])
+    func aCardBesideAPointIsStillOne(text: String) {
+        #expect(!PrivacyRedactor().redactText(text).text.contains("1111 1111") && PrivacyRedactor().redactText(text).text.contains("<redacted:credit-card>"))
+        #expect(PrivacyRedactor.recorded(text).contains("<redacted:credit-card>"))
+    }
 }

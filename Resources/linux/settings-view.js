@@ -1403,8 +1403,8 @@ export class Settings {
                 continue;
             }
             word = fields[3] ?? '';
-            // What is asked before, and each provider, is turned on at the end of its row. All the others, at its start.
-            if (fields[4] !== 'left' && (word || isProvider)) trail.push(control);
+            // What is asked before, each provider and a switch that says so are turned on at the end of their row. All the others, at its start.
+            if (fields[4] === 'right' || fields[4] !== 'left' && (word || isProvider)) trail.push(control);
             else lead.push(control);
             if (!isProvider) toggle = control;
         }

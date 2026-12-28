@@ -8,12 +8,24 @@ import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesLinux
 
-/// Waits for it, ten seconds at most: a test that waits for ever keeps the others from running.
+/// Waits for it, not for ever: a test that waits for ever keeps the others from running.
 func eventually(_ what: Comment, isolation: isolated (any Actor)? = #isolation, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
-    let limit = ContinuousClock.now + .seconds(10)
+    // Only so that a test of a broken app ends. The whole suite starts at once: on a busy computer, waits that end well took 12 s.
+    let limit = ContinuousClock.now + .seconds(30)
     while await !isDone() {
         try #require(ContinuousClock.now < limit, what, sourceLocation: sourceLocation)
         try await Task.sleep(for: .milliseconds(2))
+    }
+}
+
+/// Waits for what the app does with no clock of its own: a busy computer makes anything slow, and a wait that ends well took 18 s there.
+/// Only for a test with a `.timeLimit`, which is what ends the wait for what never comes; what was waited for is told then.
+func comes(_ what: Comment, isolation: isolated (any Actor)? = #isolation, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
+    do {
+        while await !isDone() { try await Task.sleep(for: .milliseconds(2)) }
+    } catch {
+        Issue.record("still waiting: \(what.rawValue)", sourceLocation: sourceLocation)
+        throw error
     }
 }
 
@@ -181,11 +193,11 @@ actor CountingHands: StepExecutor {
         }
         /// The session says it before its microphone is open.
         func listens() async throws {
-            try await eventually("it listens") { await assembly.currentSession()?.state == .listening && microphone.isOpen }
+            try await comes("it listens") { await assembly.currentSession()?.state == .listening && microphone.isOpen }
         }
         /// To the second press: the microphone of the first one may still be closing, and what is said to that one is nobody's.
         func listensAgain() async throws {
-            try await eventually("the new press takes the microphone") { assembly.voiceSession.presses == 2 && !assembly.voiceSession.isOpening }
+            try await comes("the new press takes the microphone") { assembly.voiceSession.presses == 2 && !assembly.voiceSession.isOpening }
             try await listens()
         }
         var hasListened: Bool { overlay.recordedStates().contains { $0.state == .listening } }
@@ -196,15 +208,15 @@ actor CountingHands: StepExecutor {
             defer { gate.open() }
             if slow == .session {
                 assembly.sessionPartsChanged()
-                try await eventually("the session is built again") { gate.isReached }
+                try await comes("the session is built again") { gate.isReached }
             }
             if button { assembly.heard(.invocationVoiceToggle) } else { keys(.pressed, at: 0) }
-            if slow == .microphone { try await eventually("the microphone is asked for") { gate.isReached } }
+            if slow == .microphone { try await comes("the microphone is asked for") { gate.isReached } }
             try await meanwhile()
         }
-        func isClosed() async throws { try await eventually("the microphone closes") { !microphone.isOpen } }
-        func rests() async throws { try await eventually("nothing goes on") { await assembly.isResting() } }
-        func acts() async throws { try await eventually("something is done") { await !hands.actions.isEmpty } }
+        func isClosed() async throws { try await comes("the microphone closes") { !microphone.isOpen } }
+        func rests() async throws { try await comes("nothing goes on") { await assembly.isResting() } }
+        func acts() async throws { try await comes("something is done") { await !hands.actions.isEmpty } }
         func end() async {
             await assembly.stop()
             host.stop()
@@ -471,6 +483,24 @@ actor CountingHands: StepExecutor {
         try await eventually("the press has its turn") { pressed.withLock { $0 } == 1 }
         end.finish()
         try await eventually("the one left behind knows it") { wasLeft.withLock { $0 } }
+    }
+
+    /// What changes in Settings, as the voice model, builds the session again: the one before leaves memory with its recognizer.
+    @Test func aSessionReplacedLeavesMemory() async throws {
+        final class Before: @unchecked Sendable { weak var session: SessionCoordinator? }
+        let app = try await App(hears: "abra a calculadora"), before = Before()
+        before.session = app.assembly.currentSession()
+        #expect(before.session != nil)
+        // With a request behind it: what hears and follows the session has had its part.
+        app.keys(.pressed, at: 0)
+        try await app.listens()
+        app.say()
+        app.keys(.released, at: 2_000)
+        try await app.acts()
+        try await app.rests()
+        await app.assembly.sessionPartsChanged().value
+        try await eventually("the one before is gone") { before.session == nil }
+        await app.end()
     }
 
     /// The keyring does not answer, and the session is never built.

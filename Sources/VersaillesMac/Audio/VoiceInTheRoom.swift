@@ -48,6 +48,11 @@ public enum VoiceInTheRoom {
         await MusicFilter.shared.whoSaid(words, at: times, since: began, from: .request, comparingWith: player(for: .request))
     }
 
+    /// ``measure(_:at:from:)`` of words that may still be asked about: nothing of their sound is let go.
+    public static func peek(_ words: String, at times: [UInt64]?, from began: UInt64?) async -> MeasuredVoice? {
+        await MusicFilter.shared.peek(words, at: times, since: began, from: .request, comparingWith: player(for: .request))
+    }
+
     /// The same by the sound alone, at once, of a whole sentence.
     public static func measureBySound(_ words: Transcript) -> MeasuredVoice? {
         MusicFilter.shared.whoSaidBySound(words.text, at: words.wordTimes, since: words.earliestStart, from: .request)

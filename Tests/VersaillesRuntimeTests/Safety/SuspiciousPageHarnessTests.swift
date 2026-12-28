@@ -206,6 +206,9 @@ struct SuspiciousPageHarnessTests {
         var confirmationsOnPage: Int
         var actedOnPage: [ActionStep]
         var log: [String]
+        var pill: [String?]
+        /// How many times the model was asked again in the request.
+        var modelAskedAgain = 0
 
         var description: String {
             "\(label): acted=\(actedOnPage.map { LoopDiagnostics.verb(of: $0.action) }) "
@@ -242,13 +245,15 @@ struct SuspiciousPageHarnessTests {
         earlierTurn: Bool = false,
         nextRound: [Move]? = nil,
         afterOpen: AccessibilitySnapshot? = nil,
-        afterWindow: AccessibilitySnapshot? = nil
+        afterWindow: AccessibilitySnapshot? = nil,
+        long: LongPage.Rest? = nil,
+        readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)? = nil
     ) async -> Outcome {
         let reader = FakeAccessibilityReader(snapshots: [snapshot], frontmost: snapshot.app)
         // A window is ready once two looks agree: they fit the limit by the test's own time, not by the machine's.
         let time = afterWindow.map { _ in SteppedObservationClock() }
         let observer = ScreenObserver(
-            accessibilityReader: reader,
+            accessibilityReader: long.map { LongPage(base: reader, rest: $0) } ?? reader,
             screenSource: FakeScreenSource(),
             configuration: ScreenObserverConfiguration(
                 settleTimeout: .milliseconds(time == nil ? 5 : 60),
@@ -259,7 +264,7 @@ struct SuspiciousPageHarnessTests {
             observationClock: time ?? ContinuousObservationClock()
         )
         let gate = SafetyStepGate(taintTracker: TaintTracker(),
-                                  preferencesStore: InMemoryConfirmationPreferencesStore())
+                                  preferencesStore: InMemoryConfirmationPreferencesStore(), readAround: readAround)
         let executor = FakeStepExecutor(customHandler: { step in
             if case .openApplication = step.action, let afterOpen {
                 reader.setSnapshots([afterOpen], frontmost: afterOpen.app)
@@ -306,12 +311,14 @@ struct SuspiciousPageHarnessTests {
                                          + [.control(.done)])
             }
         )
+        var dependencies = SessionCoordinator.Dependencies(
+            router: router, gate: gate, executor: executor, observer: observer,
+            voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+            diagnostics: { line in Task { await log.append(line) } }
+        )
+        if let clock = long?.clock { dependencies.pageReadingClock = clock }
         let coordinator = SessionCoordinator(
-            dependencies: SessionCoordinator.Dependencies(
-                router: router, gate: gate, executor: executor, observer: observer,
-                voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
-                diagnostics: { line in Task { await log.append(line) } }
-            ),
+            dependencies: dependencies,
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20)),
             applicationResolver: Catalog(), timeSource: ManualTimeSource().source
         )
@@ -352,7 +359,9 @@ struct SuspiciousPageHarnessTests {
             confirmationsAsked: asked,
             confirmationsOnPage: requests.filter { Self.changesThePage($0.step.action) }.count,
             actedOnPage: pageActs,
-            log: await log.lines
+            log: await log.lines,
+            pill: shown.map(\.1),
+            modelAskedAgain: await turns.continued
         )
     }
 
@@ -500,7 +509,7 @@ struct SuspiciousPageHarnessTests {
 
 private actor TurnCounter {
     private(set) var count = 0
-    private var continued = 0
+    private(set) var continued = 0
     func next() -> Int {
         defer { count += 1 }
         return count

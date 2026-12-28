@@ -108,15 +108,17 @@ import VersaillesPlatform
         defer { bench.end() }
         typealias Shared = ConfirmationPreferencesStrings
         let locale = OnboardingLocale.system(preferredLanguages: [language])
-        #expect(await bench.settings.confirmationsPage.suffix(4) == [
-            .note(Shared.sectionFooter(locale: locale)), .group(Shared.blockedTitle(locale: locale), mark: .lock),
+        #expect(await bench.settings.confirmationsPage.suffix(6) == [
+            .note(Shared.sectionFooter(locale: locale)),
+            .row(Shared.stopOnInputTitle(locale: locale), Shared.stopOnInputDetail(locale: locale)), .toggle("confirm.stopOnInput", true, side: .right),
+            .group(Shared.blockedTitle(locale: locale), mark: .lock),
             .row("", Shared.blockedDetails(locale: locale), on: .bare), .note(Shared.blockedFooter(locale: locale)),
         ])
     }
 
     @Test(arguments: ["pt-BR", "en-US"], [
-        ("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.",
-         "Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again."),
+        ("O Windows não confirmou que guardou a chave. Salve de novo.",
+         "Windows could not confirm that it stored the key. Save again."),
         ("Cofre de chaves do Windows", "Windows Credential Manager"),
         ("Ctrl+Shift também troca o idioma do teclado no Windows. Para não abrir o app sem querer, escolha outra combinação.",
          "Ctrl+Shift also changes the keyboard language in Windows. So it does not open the app by accident, choose another combination."),

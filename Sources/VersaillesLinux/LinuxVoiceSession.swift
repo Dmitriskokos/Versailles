@@ -11,9 +11,17 @@ final class LinuxVoiceSession: Sendable {
     let invocation = LinuxInvocation()
     let openWindow = LinuxOpenWindow()
 
+    /// Who says nobody is here: the GNOME extension (screen locked, or turned off) and the system (`LinuxPresence`). Each takes back
+    /// only its own word.
+    enum Who: Hashable, Sendable { case shell, system }
+
     private struct State {
+        var away: Set<Who> = []
+        var isAway: Bool { !away.isEmpty }
+        /// The screen went dark without locking.
+        var isDark = false
         /// `isMet`: somebody was here since the app opened, with somewhere to show that it listens.
-        var isAway = false, isMet = false
+        var isMet = false
         var locks = 0, lockedAt: ContinuousClock.Instant?
         /// So far, and the ones whose microphone is on its way.
         var presses = 0, opening = 0
@@ -47,8 +55,11 @@ final class LinuxVoiceSession: Sendable {
     var settings: WindowsSettings? { state.withLock { $0.settings } }
     func joins(_ settings: WindowsSettings) { state.withLock { $0.settings = settings } }
 
-    /// The screen is locked: no microphone opens, whoever asks.
+    /// Nobody is here: no microphone opens, whoever asks.
     var isAway: Bool { presence == nil }
+    /// The screen is dark and not locked. What runs goes on; nothing waits to hear the name.
+    var isDark: Bool { state.withLock { $0.isDark } }
+    func goesDark() { state.withLock { $0.isDark = true } }
     /// How many times it was: what was asked before one of them is not done after it.
     var locks: Int { state.withLock { $0.locks } }
     /// ``locks``, or nil while it is.
@@ -73,14 +84,15 @@ final class LinuxVoiceSession: Sendable {
     }
 
     /// Returns the microphone of the test in Settings, for whoever locks to close.
-    func leave(at moment: ContinuousClock.Instant = .now) -> (any AudioInput)? {
+    func leave(_ who: Who = .shell, at moment: ContinuousClock.Instant = .now) -> (any AudioInput)? {
         // What is held is over, and its release may never come.
         defer {
             hold.isHeard()
             invocation.state.withLock { $0.hands }?.heard(.invocationCancelled)
         }
         return state.withLock {
-            ($0.isAway, $0.locks, $0.lockedAt, $0.closings) = (true, $0.locks + 1, moment, $0.closings + 1)
+            $0.away.insert(who)
+            ($0.locks, $0.lockedAt, $0.closings) = ($0.locks + 1, moment, $0.closings + 1)
             defer { $0.test = nil }
             return $0.test
         }
@@ -96,7 +108,13 @@ final class LinuxVoiceSession: Sendable {
         }
     }
 
-    func comeBack() { state.withLock { ($0.isAway, $0.isMet) = (false, true) } }
+    func comeBack(_ who: Who = .shell) {
+        state.withLock {
+            $0.away.remove(who)
+            // The extension is on again: the screen is lit, and there is somewhere to show that it listens.
+            if who == .shell { ($0.isDark, $0.isMet) = (false, true) }
+        }
+    }
 
     /// The request of the person, told to the only one who waits for the next sentence.
     func requests(_ make: () -> RequestUnderWay) -> RequestUnderWay {
@@ -236,6 +254,7 @@ extension WindowsSessionAssembly {
 
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1, since: $2) }
+        dependencies.peekVoice = { [weak self] in await self?.whoSaid($0, at: $1, since: $2, forTheShortcut: true) }
         dependencies.voiceFailureMessage = { [weak self] in
             // The words were kept for a model that never came: nobody read them.
             LinuxSpeech.whyItFailed($0) ?? (self?.voiceModelFailed == true ? VoiceProblem.preparationFailed.message(on: .linux) : nil)
@@ -313,8 +332,10 @@ extension WindowsSessionAssembly {
             await conversation?.handle($0)
             await requests.handle($0)
         }
-        voice?.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) },
-                              heard: { await coordinator.heard($0) }))
+        // Weakly: the session holds the voice, and one replaced on a rebuild would never leave memory, with the recognizer it has.
+        voice?.answers(.init(pending: { [weak coordinator] in await coordinator?.pendingQuestion },
+                             isAnswer: { [weak coordinator] in await coordinator?.isAnswer($0) == true },
+                             heard: { [weak coordinator] in await coordinator?.heard($0) }))
         if let voice { await actBeforeTheEnd(of: coordinator, over: voice) { await tell(.stateChanged($0)) } }
         let said = voice?.events
         followTheHands()
@@ -357,9 +378,9 @@ extension WindowsSessionAssembly {
                 // Who types instead lets the part that runs end. Who closed the bar stops it too (`closeTheRequest`).
                 if !isTyping { await voiceOfTheSession?.live?.leave() }
             }
-        case let .invocationTextSubmitted(text, apps):
+        case let .invocationTextSubmitted(text, apps, question):
             voiceSession.closes()
-            Task { await submitText(text, mentioning: apps) }
+            Task { await submitText(text, mentioning: apps, answering: question) }
         case .invocationVoiceToggle:
             let closings = voiceSession.pressBegins(tail)
             Task { await toggleListening(closings) }
@@ -372,7 +393,17 @@ extension WindowsSessionAssembly {
             voiceSession.leaves { [self] in await close(test) }
         case .personReturned:
             voiceSession.comeBack()
-            Task { await tellTheNameOfTheLock() }
+            Task {
+                await presence.extensionSaysHere()
+                await tellTheNameOfTheLock()
+            }
+        case .screenDarkened:
+            // The screen only went off: what runs and what waits for it go on. Nothing waits for the name, and the sound kept goes.
+            voiceSession.goesDark()
+            Task {
+                await tellTheNameOfTheLock()
+                forgetSound()
+            }
         default: break
         }
     }
@@ -524,7 +555,9 @@ extension WindowsSessionAssembly {
     /// aloud. The request under way ends: it does not go on when somebody comes back, nor leaves them its question.
     public func personLeft() async { await close(leave()) }
 
-    private func leave() -> (any AudioInput)? { voiceSession.leave(at: (test.clock ?? ContinuousWakeClock()).now) }
+    private func leave(_ who: LinuxVoiceSession.Who = .shell) -> (any AudioInput)? {
+        voiceSession.leave(who, at: (test.clock ?? ContinuousWakeClock()).now)
+    }
 
     private func close(_ test: (any AudioInput)?) async {
         forgetSound()
@@ -564,6 +597,18 @@ extension WindowsSessionAssembly {
     public func personReturned() async {
         voiceSession.comeBack()
         await tellTheNameOfTheLock()
+    }
+
+    /// What the system says changed (`LinuxPresence`). It weighs as the extension's word does, and takes back only its own.
+    func presenceChanged(_ present: Bool) {
+        if present {
+            voiceSession.comeBack(.system)
+            Task { await tellTheNameOfTheLock() }
+        } else {
+            // Before the task has its turn: nothing opens meanwhile.
+            let test = leave(.system)
+            voiceSession.leaves { [self] in await close(test) }
+        }
     }
 
     /// The person closed the open microphone, or left: it goes quietly.
@@ -663,10 +708,10 @@ extension WindowsSessionAssembly {
 
     /// What played is read by the reader of the microphone: a video in another language becomes the same wrong words only when the
     /// same one hears both.
-    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil) async -> MeasuredVoice? {
+    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, forTheShortcut: Bool = false) async -> MeasuredVoice? {
         var read: ParakeetHearing?
         if let engine = parakeetInUse() { read = { try await LinuxParakeet.whatPlayed($0, by: engine) } }
-        return await NativeMicrophone.whoSaid(words, at: times, since: began, read: read)
+        return await NativeMicrophone.whoSaid(words, at: times, since: began, read: read, forTheShortcut: forTheShortcut)
     }
 
     // MARK: - What hears and what speaks

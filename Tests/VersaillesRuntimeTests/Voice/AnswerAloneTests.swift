@@ -115,21 +115,26 @@ struct AnswerListeningTests {
             await expect { await $0.listener.gaveAudioForTesting }
         }
 
-        func expect(_ what: Comment? = nil, _ condition: @Sendable (Bench) async -> Bool) async {
+        @discardableResult
+        func expect(_ what: Comment? = nil, _ condition: @Sendable (Bench) async -> Bool) async -> Bool {
             let came = await SignalWait.poll(every: .milliseconds(1)) { await condition(self) }
             #expect(came, what)
+            return came
         }
 
         static func host(_ elapsed: Duration) -> UInt64 {
             boot + UInt64(elapsed.components.seconds) * 1_000_000_000 + UInt64(elapsed.components.attoseconds / 1_000_000_000)
         }
 
-        func say(_ texts: String..., isFinal: Bool = false, wordTimes: [UInt64]? = nil) async {
+        /// False at the first text the listener never weighed.
+        @discardableResult
+        func say(_ texts: String..., isFinal: Bool = false, wordTimes: [UInt64]? = nil) async -> Bool {
             for text in texts {
                 let before = await listener.weighedForTesting
                 session.say(text, isFinal: isFinal, wordTimes: wordTimes)
-                await expect("\(text)") { await $0.listener.weighedForTesting > before }
+                guard await expect("\(text)", { await $0.listener.weighedForTesting > before }) else { return false }
             }
+            return true
         }
 
         /// Gives the audio and returns once the listener is done with all of it, however busy the machine. It takes one chunk
@@ -427,35 +432,61 @@ struct AnswerListeningTests {
         }
     }
 
-    @Test("an answer stays with its sentence across partials and finals", .timeLimit(.minutes(1)), arguments: [
-        "eu não disse sim", "eu não vou dizer sim", "I did not say yes", "eu não confirmo", "não é para pode apagar",
-        "I won't approve", "nunca confirma", "eu vou confirmar", "I did not say Versailles yes",
-    ])
-    func sameSentence(_ text: String) async throws {
+    /// A sentence and where it is cut in two: one case each, for the time limit is a case's.
+    private struct Cut: Sendable, CustomTestStringConvertible {
+        let text: String, after: Int
+        var testDescription: String { "\(text), after \(after)" }
+        static let sentences = [
+            "eu não disse sim", "eu não vou dizer sim", "I did not say yes", "eu não confirmo", "não é para pode apagar",
+            "I won't approve", "nunca confirma", "eu vou confirmar", "I did not say Versailles yes",
+        ]
+        static func of(_ text: String) -> [Cut] { (1..<text.split(separator: " ").count).map { Cut(text: text, after: $0) } }
+        static let all = sentences.flatMap(of)
+    }
+
+    /// What is heard of `row` said with each of `gaps` at its cut, in every way the words may arrive.
+    private static func heard(_ row: Cut, gaps: [Int]) async throws -> [ContinuousVoiceCommand] {
+        let text = row.text, cut = row.after
         let parts = text.split(separator: " ")
         let bench = try await Bench()
         bench.time.advance(by: .seconds(20))
-        for gap in Array(stride(from: 200, through: 2_500, by: 100)) + [999] {
-            for cut in 1..<parts.count {
-                let first = parts.prefix(cut).joined(separator: " "), last = parts.dropFirst(cut).joined(separator: " ")
-                let starts = parts.indices.map { i in 250 * i + (i < cut ? 0 : gap - 250) }
-                for partial in [false, true] {
-                    for split in [false, true] {
-                        await bench.listener.expectAnswer(ExpectedAnswer(id: UUID()))
-                        let times = (starts + [starts.last! + 400]).map { Bench.host(bench.time.elapsed + .milliseconds(500 + $0)) }
-                        bench.time.advance(by: .seconds(6))
-                        let prefix = Array(times.prefix(cut)) + [times[cut - 1] + 150_000_000]
-                        if partial { await bench.say(first, wordTimes: prefix) }
-                        if split { await bench.say(first, isFinal: true, wordTimes: prefix) }
-                        await bench.say(split ? last : text, isFinal: true, wordTimes: split ? Array(times.dropFirst(cut)) : times)
+        for gap in gaps {
+            let first = parts.prefix(cut).joined(separator: " "), last = parts.dropFirst(cut).joined(separator: " ")
+            let starts = parts.indices.map { i in 250 * i + (i < cut ? 0 : gap - 250) }
+            for partial in [false, true] {
+                for split in [false, true] {
+                    await bench.listener.expectAnswer(ExpectedAnswer(id: UUID()))
+                    let times = (starts + [starts.last! + 400]).map { Bench.host(bench.time.elapsed + .milliseconds(500 + $0)) }
+                    bench.time.advance(by: .seconds(6))
+                    let prefix = Array(times.prefix(cut)) + [times[cut - 1] + 150_000_000]
+                    var came = true
+                    if partial { came = await bench.say(first, wordTimes: prefix) }
+                    if split, came { came = await bench.say(first, isFinal: true, wordTimes: prefix) }
+                    if came { came = await bench.say(split ? last : text, isFinal: true, wordTimes: split ? Array(times.dropFirst(cut)) : times) }
+                    // Words still on their way would be taken for the next question's: nothing after this one would tell anything.
+                    guard came else {
+                        await bench.close()
+                        return bench.heard.values
                     }
                 }
             }
         }
         await bench.close()
-        #expect(!bench.heard.values.isEmpty)
-        for case let .answer(answer) in bench.heard.values {
+        return bench.heard.values
+    }
+
+    @Test("an answer stays with its sentence across partials and finals", .timeLimit(.minutes(1)), arguments: Cut.all)
+    private func sameSentence(_ row: Cut) async throws {
+        for case let .answer(answer) in try await Self.heard(row, gaps: Array(stride(from: 200, through: 2_500, by: 100)) + [999]) {
             #expect(ConfirmationMatcher.classify(answer.words, expectedTerms: ["apagar"]) != .approve)
         }
+    }
+
+    /// The test above holds nothing that is heard of a sentence against it: here, that something of it is.
+    @Test("something of each of those sentences is heard", .timeLimit(.minutes(1)), arguments: Cut.sentences)
+    func sameSentenceIsHeard(_ text: String) async throws {
+        var heard: [ContinuousVoiceCommand] = []
+        for row in Cut.of(text) { heard += try await Self.heard(row, gaps: [200, 999, 2_500]) }
+        #expect(!heard.isEmpty)
     }
 }

@@ -101,7 +101,7 @@ public enum SecondHearing {
         guard score >= NameInTheSound.limitForTheNameAlone else { return false }
         let asked = names.wordsAfterTheName(in: text) ?? text
         return WakeText.tokens(in: asked).count <= fewWords && CalledByName.reading(of: asked, paused: false) != .about
-            && !denies(asked) && !NameInTheSound.isForSomebodyElse(text)
+            && !denies(asked) && !NameInTheSound.isForSomebodyElse(text) && !NameInTheSound.isAnotherWord(text)
     }
 
     /// What the recognizer that listens for the name wrote as asked.

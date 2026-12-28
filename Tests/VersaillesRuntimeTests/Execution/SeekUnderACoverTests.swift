@@ -540,6 +540,33 @@ struct SeekUnderACoverTests {
         #expect(page.moves.isEmpty && page.clicks.isEmpty && done.slept < .milliseconds(700), "\(page.moves) \(done.slept)")
     }
 
+    private static func safari(hidden: Bool) -> CoveredBar {
+        let page = CoveredBar(actions: ["AXIncrement", "AXDecrement"])
+        page.hidesUntilHovered = hidden
+        page.covers = [drawn("video", .group, "AXGroup", Rect(x: 0, y: 0, width: 1520, height: 980), subrole: "AXVideo")]
+        return page
+    }
+
+    /// Safari takes the controls of a playing video away and brings them back under the pointer: it goes where the click
+    /// goes, and the click follows, with no model and no second reading of the whole page.
+    @Test(arguments: [true, false])
+    func aSafariVideoOverItsHiddenBarGetsThePointerThenTheClick(exact: Bool) async {
+        let page = Self.safari(hidden: true)
+        let done = await seek(310, on: page, exact: exact)
+        #expect(done.result.outcome == .success && page.second == 310, "\(done.failure ?? "")")
+        #expect(page.moves == page.clicks && page.clicks.count == 1 && page.strayClicks.isEmpty)
+        #expect(page.values.isEmpty && page.keys.isEmpty && page.steps.isEmpty && done.slept < .seconds(1), "\(done.slept)")
+    }
+
+    @Test func aVideoThatStaysOverItsBarIsRefusedUntouched() async {
+        let page = Self.safari(hidden: false)
+        let done = await seek(310, on: page)
+        #expect(done.result.wasRefusedUntouched && ActionExecutor.isCovered(done.failure ?? ""), "\(done.failure ?? "")")
+        #expect(!ActionExecutor.isOutOfReach(done.failure ?? ""), "the pointer and a new reading are still to be tried")
+        #expect(page.values.isEmpty && page.keys.isEmpty && page.steps.isEmpty && page.clicks.isEmpty && page.moves.count == 1)
+        #expect(page.second == 300 && done.slept < .seconds(1), "\(done.slept)")
+    }
+
     /// The video over its own hidden bar: the pointer goes there once, after the ways that take no time.
     @Test func thePointerBringsHiddenControlsBackOnce() async {
         let page = CoveredBar()

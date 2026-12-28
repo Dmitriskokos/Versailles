@@ -42,6 +42,7 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
         var refusesCommands = false
         var outOfReach: ScreenOutOfReach?
         var whileOpening: (@Sendable () async -> Void)?
+        var onActivate: (@Sendable (AppRef) -> Void)?
     }
 
     private let state: LockedState<State>
@@ -49,6 +50,11 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
     /// Runs inside `open(url:)` before it returns, as the system's question holds it.
     public func holdOpening(_ wait: @escaping @Sendable () async -> Void) {
         state.withValue { $0.whileOpening = wait }
+    }
+
+    /// Runs on each `activate(_:)` that is not refused: a test moves the front there.
+    public func whenActivating(_ run: @escaping @Sendable (AppRef) -> Void) {
+        state.withValue { $0.onActivate = run }
     }
 
     public init(runningApplications: [AppRef] = [], nextPID: Int32 = 10_000) {
@@ -143,6 +149,7 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
             }
             value.activatedApplications.append(app)
         }
+        state.withValue { $0.onActivate }?(app)
     }
 
     public func runningApplications() async throws -> [AppRef] {

@@ -47,7 +47,8 @@ enum AccessibilityReplacement {
         if containerRoles.contains(recorded.role) { return true }
         var names = [recorded.title, recorded.label, recorded.placeholder, recorded.help]
         if valueNamedRoles.contains(recorded.role) { names.append(recorded.value) }
-        guard names.contains(where: { $0?.contains(where: { !$0.isWhitespace }) == true }) else { return false }
+        // A bar is told by its place: the one of a Safari player has no name, and is drawn anew when its controls come back.
+        guard isToldByItsPlace(recorded) || names.contains(where: { $0?.contains(where: { !$0.isWhitespace }) == true }) else { return false }
         return !screen.contains { other in
             guard other.id != recorded.id, let size = other.frame?.size else { return false }
             var moved = other
@@ -57,6 +58,13 @@ enum AccessibilityReplacement {
     }
 
     static let containerRoles: Set<ElementRole> = [.scrollArea, .list]
+
+    /// What holds the rest and a bar with no name are one and the same at the same place, whatever is written around them: the
+    /// times beside a video's bar run on.
+    static func isToldByItsPlace(_ element: ScreenElement) -> Bool {
+        containerRoles.contains(element.role)
+            || element.role == .slider && [element.title, element.label].allSatisfy { $0?.allSatisfy(\.isWhitespace) != false }
+    }
     private static let textInputRoles: Set<ElementRole> = [.textField, .textArea, .comboBox]
     private static let valueNamedRoles: Set<ElementRole> = [.staticText, .link, .cell, .menuItem]
 

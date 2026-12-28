@@ -18,8 +18,8 @@ extension NativeMicrophone {
 
     /// Who said words heard over what this computer plays (`SessionCoordinator.Dependencies.measureVoice`), which `read` may have to
     /// write down too. Nil: nobody can tell.
-    static func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64?, read: ParakeetHearing?) async -> MeasuredVoice? {
-        await RoomMicrophone.shared.whoSaid(words, at: times, since: began, read: read)
+    static func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64?, read: ParakeetHearing?, forTheShortcut: Bool) async -> MeasuredVoice? {
+        await RoomMicrophone.shared.whoSaid(words, at: times, since: began, read: read, forTheShortcut: forTheShortcut)
     }
 
     /// The same by the sound alone, at once.

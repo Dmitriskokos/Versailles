@@ -55,6 +55,10 @@ public struct SafetyGate: Sendable {
         guard let click = KeyOnAButton.click(for: step, on: context.target, requestText: requestText) else { return itself }
         var clicked = judge(click.step, on: click.target)
         if KeyOnAButton.onlyOpens(itself, clicked, by: step, on: click.target) { return clicked }
+        // In a named field where Return buys nothing, the button beside it takes no payment from the key.
+        if KeyOnAButton.typesReturn(step.action), PurchaseClick.returnBuysNothing(context.target),
+           [context.target.element?.label, context.target.element?.title, context.target.element?.placeholder].contains(where: { $0?.isEmpty == false }),
+           Set(clicked.reasons).isSubset(of: [.payment, .purchase, .submit, .sensitiveFlow, .contaminatedSession]) { return itself }
         // The key waits in a field: the person is asked about the button it presses, and the yes has to be enough for that too.
         let asksOfTheButton = context.target.returnButton != nil && KeyOnAButton.waitsAsAKey(itself)
         if asksOfTheButton, clicked.verdict == .allow { clicked = judge(click.step, on: click.target, asAQuestion: true) }
@@ -97,6 +101,13 @@ public struct SafetyGate: Sendable {
         var risk = absoluteReasons.isEmpty ? classification.risk : .blocked
 
         var reasons = absoluteReasons.isEmpty ? classification.reasons : absoluteReasons
+        // With the line off, a generic submit on a payment form is the payment that the person asked for, and not something else that is sent.
+        if asksBefore?.contains(.payOrBuy) == false, risk != .blocked, context.target.tellsItCharges, RequestIntent(requestText).asksToPay,
+           ConfirmationCategoryPolicy.isClickLike(step.action), Set(reasons).isSubset(of: [.submit, .payment, .purchase, .sensitiveFlow]),
+           context.target.sensitiveFlows.isSubset(of: [.checkout, .banking]) {
+            risk = max(risk, .high)
+            reasons = [.payment, .purchase]
+        }
         // The person asked to erase a disk or a whole device: the step that goes on with it asks, whatever it says.
         if risk != .blocked, !reasons.contains(.permanentDelete),
            PermanentErasure.isConfirming(step, target: context.target, requestText: requestText) {
@@ -109,7 +120,7 @@ public struct SafetyGate: Sendable {
         // paste, open an app or an address, type personal data, any medium or high risk) is refused with no
         // confirmation. Common steps (scroll, read, click a link, search) go on.
         if risk != .blocked, SuspiciousScreenTextPolicy.isSuspicious(injectionProbability, policy: policy),
-           SuspiciousScreenTextPolicy.isRisky(step, risk: classification.risk, context: context,
+           SuspiciousScreenTextPolicy.isRisky(step, risk: risk, context: context,
                                               applicationNamedByPerson: applicationNameFromUserRequest) {
             risk = .blocked
             reasons = [.suspiciousScreenText] + classification.reasons
@@ -167,7 +178,7 @@ public struct SafetyGate: Sendable {
             applicationNameFromUserRequest: applicationNameFromUserRequest,
             injectionContaminates: strongContamination
         )
-        var preferenceChanged = false
+        var preferenceChanged = false, closesAPurchase = false
         if let asksBefore {
             (verdict, preferenceChanged) = ConfirmationCategoryPolicy.adjustedVerdict(
                 verdict,
@@ -179,8 +190,12 @@ public struct SafetyGate: Sendable {
                 asksBefore: asksBefore,
                 strongContamination: strongContamination,
                 requestText: requestText,
-                applicationNameFromUserRequest: applicationNameFromUserRequest
+                applicationNameFromUserRequest: applicationNameFromUserRequest,
+                speaker: speaker
             )
+            // The question of "Comprar ou pagar": nothing below takes it back.
+            closesAPurchase = verdict == .confirm && asksBefore.contains(.payOrBuy)
+                && PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText)
             // Personal data the person dictated is typed without a question; taken from a page, it asks.
             if verdict == .confirm, !preferenceChanged, step.origin != .untrusted, !strongContamination,
                ConfirmationCategoryPolicy.isDictatedPersonalData(step, reasons: reasons, requestText: requestText, target: context.target, speaker: speaker) {
@@ -205,7 +220,7 @@ public struct SafetyGate: Sendable {
             }
             // A click or a key that belongs to no kind of action (play, pause, an icon) does not ask, even after
             // the screen was read (voice test of 21/12/2026, 15h25).
-            if verdict == .confirm,
+            if verdict == .confirm, !closesAPurchase, !AnotherThing.isDone(by: step, context: context, requestText: requestText, asksBefore: asksBefore),
                EverydayActionPolicy.runsWithoutQuestion(step, risk: risk, reasons: reasons, context: context,
                                                         strongContamination: strongContamination,
                                                         requestText: requestText, speaker: speaker) {
@@ -232,6 +247,13 @@ public struct SafetyGate: Sendable {
         if verdict == .allow, step.mayBeAnotherItem || asAQuestion {
             verdict = .confirm
             preferenceChanged = true
+        }
+        // "Concluir" that pays is "Pagar" by another name: the same risk and the same question. That it sends something too stays, for what is sent to
+        // be the same when the answer comes. "Responder" beside a payment still sends an answer.
+        if verdict == .confirm, closesAPurchase, context.target.tellsItCharges || Set(reasons).isDisjoint(with: [.send, .submit])
+            || context.target.element.map(PurchaseClick.mayPay) == true {
+            risk = max(risk, .high)
+            if Set(reasons).isDisjoint(with: [.payment, .purchase]) { reasons = (context.target.sensitiveFlows.contains(.banking) ? [.payment] : [.payment, .purchase]) + reasons }
         }
         let forcePhysicalNoVoice = SafetyTextAnalysis.isDragWithSecureFocus(step.action, target: context.target)
             || (context.target.app == nil

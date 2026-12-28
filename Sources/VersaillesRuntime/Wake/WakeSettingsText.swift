@@ -23,10 +23,10 @@ public enum WakeSettingsText {
         }
         return pick(
             "Diga uma das frases abaixo, como “Versailles, abre o YouTube”, e o Versailles abre no modo de fala. "
-                + "Com isto ligado, o microfone fica ligado enquanto o app está aberto (\(sign.pt)). "
+                + "Com isto ligado, o microfone fica ligado com a tela desbloqueada (\(sign.pt)). "
                 + "Tudo é ouvido e conferido neste \(names.computer): nenhum áudio sai daqui antes de você chamar.",
             "Say one of the phrases below, like “Versailles, open YouTube”, and Versailles opens in speech mode. "
-                + "With this on, the microphone stays on while the app is open (\(sign.en)). "
+                + "With this on, the microphone stays on while the screen is unlocked (\(sign.en)). "
                 + "Everything is heard and checked on this \(names.computer): no audio leaves it before you call.",
             preferredLanguages
         )
@@ -57,20 +57,24 @@ public enum WakeSettingsText {
     }
 
     public static func followUpExplanation(seconds: Int, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
+        // Nothing is heard after a request with the name off. Windows and Linux only go on with a voice on this computer.
+        let needs = system == .mac
+            ? pick("Só com “Acionar pela voz” ligado. ", "Only with “Wake by voice” on. ", preferredLanguages)
+            : pick("Só com “Acionar pela voz” e voz local. ", "Only with “Wake by voice” and a local voice. ", preferredLanguages)
         // On Linux no model is asked whether the words were for Versailles: what sounds like a request is one.
         if system == .linux {
-            return pick(
-                "Por \(seconds) segundos depois de cada pedido, fale de novo sem dizer o nome. Clique no microfone para encerrar antes. "
+            return needs + pick(
+                "Por \(seconds) segundos após cada pedido, fale sem dizer o nome. Clique no microfone para encerrar antes. "
                     + "Uma frase que pareça um pedido, mesmo a outra pessoa, pode ir com a tela ao modelo de texto. O resto é ignorado.",
-                "For \(seconds) seconds after each request, speak again without the name. Click the microphone to end it early. "
+                "For \(seconds) seconds after each request, speak without the name. Click the microphone to end it early. "
                     + "A phrase that sounds like a request, even to somebody else, may go with the screen to the text model. The rest is ignored.",
                 preferredLanguages
             )
         }
-        return pick(
-            "Por \(seconds) segundos depois de cada pedido, fale de novo sem dizer o nome. Clique no microfone para encerrar antes. "
+        return needs + pick(
+            "Por \(seconds) segundos após cada pedido, fale sem dizer o nome. Clique no microfone para encerrar antes. "
                 + "Uma frase curta dita logo depois, ou uma maior que peça algo ou liste itens, mesmo a outra pessoa, pode ir com a tela ao modelo de texto, que diz se era para o Versailles.",
-            "For \(seconds) seconds after each request, speak again without the name. Click the microphone to end it early. "
+            "For \(seconds) seconds after each request, speak without the name. Click the microphone to end it early. "
                 + "A short phrase said right after, or a longer one that asks for something or lists items, even to somebody else, may go with the screen to the text model, which tells whether it was for Versailles.",
             preferredLanguages
         )
@@ -317,7 +321,7 @@ public enum WakeSettingsText {
 
     public static func voiceTooLow(preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
         let names = SystemNames.on(system)
-        let page = system == .mac ? (pt: "Som", en: "Sound") : (pt: "Sistema › Som", en: "System › Sound")
+        let page = system == .windows ? (pt: "Sistema › Som", en: "System › Sound") : (pt: "Som", en: "Sound")
         return pick("Sua voz chega baixa. Aumente a entrada em \(names.systemSettings) › \(page.pt).",
                     "Your voice comes in low. Raise the input in \(names.englishSystemSettings) › \(page.en).", preferredLanguages)
     }

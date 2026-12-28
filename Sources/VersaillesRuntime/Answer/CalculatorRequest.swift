@@ -21,7 +21,7 @@ struct CalculatorRequest: Equatable {
     static let unseenNote = "The sum was typed on the calculator, and its display does not show the result. Look at what it shows now, and only then finish what was asked."
 
     private static let asking =
-        #"(?:calcula|calcule|calcular|faz a conta de|faca a conta de|quanto e|quanto da|calculate|compute|what is|how much is|"# + doing + ")"
+        #"(?:calcula|calcule|calcular|faz a conta de|faca a conta de|quanto e|quanto da|calculate|compute|work out|what is|how much is|"# + doing + ")"
     /// Said of anything else too: only with a result that can be checked.
     private static let doing = "faz|faca|fazer|do"
     private static let calculator = #"(calculadora|calculator)"#
@@ -33,6 +33,8 @@ struct CalculatorRequest: Equatable {
     /// "… e me diz quanto é", "…, quanto dá?", "… and tell me the result": at the end of the request.
     private static let telling = #"[,.]?(?: e| and)?(?: depois| entao| then)? (?:(?:me )?(?:diz|diga|fala|fale)(?: me)? (?:quanto (?:e|da|deu)|(?:qual (?:e|da) )?o resultado)"#
         + #"|quanto (?:e|da|deu)|tell me (?:the result|the answer|how much (?:that|it) is|what it is)|how much is (?:that|it))$"#
+    /// "… clicando nas teclas", "… by clicking its keys": how to enter the sum, not a part of it.
+    private static let byTheKeys = #"[,.]? (?:(?:clicando|apertando|pressionando|tocando)(?: n[ao]s| em| [ao]s)?|usando(?: as| os)?|pel[ao]s|(?:by )?(?:clicking|pressing|tapping|using)(?: on)?(?: its| the| each)?) (?:teclas|botoes|keys|buttons)(?: dela| da calculadora| of the calculator)?(?=$|[,.]| e | and )"#
     private static let questioning = #"\b(?:quanto (?:e|da)|what is|how much is)\b"#
     private static let leadIns = #"^(?:(?:versailles|por favor|pode|please)[,]? )+"#
 
@@ -58,7 +60,8 @@ struct CalculatorRequest: Equatable {
     /// The one sum a request asks a calculator for, to hold its display against: also with the calculator in front already and not named.
     /// Nil when the words are not all one sum that a calculator takes as said, and for a result its display would cut.
     static func sum(of request: String, locale: String) -> (keys: String, value: Decimal, text: String)? {
-        let named = plain(request).replacing(pattern: telling, with: "").replacing(pattern: #"\b(?:app|aplicativo) (?=calculadora|calculator)"#, with: "")
+        let named = plain(request).replacing(pattern: telling, with: "").replacing(pattern: byTheKeys, with: "")
+            .replacing(pattern: #"\b(?:app|aplicativo) (?=calculadora|calculator)"#, with: "")
         let said: String
         if let found = read(named, locale: locale) {
             guard found.results != nil, let answer = SpokenArithmetic.answer("calcula " + found.said, locale: locale) else { return nil }

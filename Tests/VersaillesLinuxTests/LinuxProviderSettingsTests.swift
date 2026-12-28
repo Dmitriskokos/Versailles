@@ -33,6 +33,33 @@ private extension Bench {
         return await assembly.models(in: registry, keyProblem: keyProblem)
     }
 
+    /// The voice over the internet is told the words of the person, as on Windows. With the local mode nothing is sent at all.
+    @Test(.serialized, arguments: [false, true]) func theVoiceOverTheInternetIsToldTheWordsOfThePerson(_ isLocal: Bool) async throws {
+        let before = UserDefaults.standard.object(forKey: PersonalWords.defaultsKey)
+        // The second one looks like a key to the check on settings.
+        PersonalWords(["Kowalski", "NSApplicationDelegateAdaptor2"]).save()
+        defer { UserDefaults.standard.set(before, forKey: PersonalWords.defaultsKey) }
+        let speech = try #require(ProvidersConfiguration.presets(on: .linux).first { $0.type == .openAISpeech && $0.effectiveKind == .speechToText })
+        let bench = try Bench(saved: [speech]), transport = MockHTTPTransport()
+        defer { bench.end() }
+        try await bench.secrets.setSecret(Secret("chave-inventada"), for: try #require(speech.secretRef))
+        try LocalOnlyChoice.set(isLocal, in: bench.welcome)
+        let assembly = WindowsSessionAssembly(secrets: bench.secrets, transport: transport, configurationStore: bench.store)
+
+        if let voice = await assembly.buildRegistry().registry.speechToTextProvider() {
+            let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
+            let session = try await voice.makeSession(locale: "pt-BR", format: format)
+            try await session.append(AudioChunk(format: format, data: Data(repeating: 1, count: 3_200), hostTimeNanos: 0))
+            // The fake answers nothing: what matters is what was sent to it.
+            try? await session.finishInput()
+            await session.cancel()
+        }
+
+        let sent = transport.recordedRequests().map { String(decoding: $0.body ?? Data(), as: UTF8.self) }
+        #expect(sent.count == (isLocal ? 0 : 1))
+        #expect(sent.allSatisfy { $0.contains("name=\"prompt\"\r\n\r\nKowalski, NSApplicationDelegateAdaptor2\r\n") })
+    }
+
     @Test(arguments: [ConfiguredProvider.jev(), .geminiDecision()]) func eachServiceThatDecidesIsAsked(_ service: ConfiguredProvider) async throws {
         let bench = try Bench(saved: [service, .quebraGalho()])
         defer { bench.end() }

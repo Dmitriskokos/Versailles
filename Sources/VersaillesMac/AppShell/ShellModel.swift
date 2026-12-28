@@ -456,7 +456,7 @@ public final class ShellModel {
             return
         }
         let result = await runDemo(flow.demoCommand())
-        if let message = DemoFailurePresentation.message(for: result) {
+        if let message = DemoFailurePresentation.message(for: result, inSetup: state.currentStep != .completed) {
             notice = message
             return
         }

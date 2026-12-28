@@ -147,6 +147,10 @@ private enum TargetResolutionError: Error {
     case missingFrame(ElementID)
     case appNotInFront(String)
     case appLeftFront(String)
+    /// Another window is at a point with no element read than the one approved.
+    case windowAtPointChanged
+    /// Another window came to the destination of a drag under way.
+    case dragDestinationChanged
     case pressUnconfirmed(ElementID)
     /// An action other than a press, sent, without an answer that says whether it happened.
     case actionUnconfirmed(ElementID, action: String)
@@ -359,12 +363,13 @@ private final class InterruptSession: @unchecked Sendable {
     func endChange() { lock.withLock { changes -= 1 } }
     func resultWasRead() { lock.withLock { isUnread = false } }
 
-    init(configuration: ActionExecutorConfiguration) {
+    init(configuration: ActionExecutorConfiguration, stopsOnUserInput: @escaping @Sendable () -> Bool) {
         let detector = ExecutionInterruptDetector(
             doubleEscapeWindow: configuration.doubleEscapeWindow,
             interruptOnMouseMove: configuration.interruptOnMouseMove,
             interruptOnMouseClick: configuration.interruptOnMouseClick,
-            interruptOnKeyPress: configuration.interruptOnKeyPress
+            interruptOnKeyPress: configuration.interruptOnKeyPress,
+            stopsOnUserInput: stopsOnUserInput
         )
         self.state = ExecutorInterruptState(detector: detector)
     }
@@ -413,12 +418,33 @@ private final class InterruptSession: @unchecked Sendable {
     }
 }
 
+/// The windows under the points of the steps checked, each under its own step: one checked meanwhile takes nothing away.
+private final class ApprovedPlaces: @unchecked Sendable {
+    /// Only a few steps are ever between their check and their action. One dropped from here is refused, never let through.
+    private static let kept = 8
+    private let lock = NSLock()
+    private var steps: [(id: UUID, windows: [Point: WindowReached])] = []
+
+    func set(_ windows: [Point: WindowReached], of step: UUID) {
+        lock.withLock {
+            steps.removeAll { $0.id == step }
+            steps.append((step, windows))
+            if steps.count > Self.kept { steps.removeFirst() }
+        }
+    }
+
+    func window(at point: Point, of step: UUID) -> WindowReached? {
+        lock.withLock { steps.first { $0.id == step }?.windows[point] }
+    }
+}
+
 /// Executes `ActionStep` values against `InputDriver`, `ApplicationController` and `AccessibilityReader`.
 ///
 /// Safety policy checks are intentionally outside this type and composed in Phase 2 by the agent loop.
 /// The caller passes the element that check approved; the executor never looks an element id up in a new
 /// reading of the screen, because ids are only reading order and may name another control by then.
 public struct ActionExecutor: Sendable {
+    private let approvedPlaces = ApprovedPlaces()
     public let input: any InputDriver
     public let applications: any ApplicationController
     public let accessibility: any AccessibilityReader
@@ -436,6 +462,9 @@ public struct ActionExecutor: Sendable {
     private let interruptSession: InterruptSession
     private let trail: PointerTrail
     private let logSink: (any LogSink)?
+    private let players: (any PlayerTelling)?
+    private let mediaPlayback: (any MediaPlaybackProbing)?
+    private let now: @Sendable () -> Date
 
     /// - Parameters:
     ///   - textInserter: writes a whole text at the keyboard focus without keystrokes ("só colar o texto").
@@ -451,6 +480,7 @@ public struct ActionExecutor: Sendable {
     ///   - style: the person's "Como escrever" and "Onde agir" choices; read once at the start of every step.
     ///   - logSink: where a drag given up halfway is noted ("drag cancelled"). Without one nothing is logged.
     ///   - system: the one whose names `open` understands.
+    ///   - now: what the age of a reading of a player is measured against.
     public init(
         input: any InputDriver,
         applications: any ApplicationController,
@@ -467,7 +497,11 @@ public struct ActionExecutor: Sendable {
         menuCommand: (any MenuCommandPressing)? = nil,
         style: @escaping @Sendable () -> ActionStyle = { ActionStyle.load() },
         logSink: (any LogSink)? = nil,
-        system: HostSystem = .current
+        players: (any PlayerTelling)? = nil,
+        mediaPlayback: (any MediaPlaybackProbing)? = nil,
+        system: HostSystem = .current,
+        stopsOnUserInput: @escaping @Sendable () -> Bool = { StopOnUserInput.isOn() },
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.system = system
         self.input = input
@@ -485,7 +519,23 @@ public struct ActionExecutor: Sendable {
         self.menuCommand = menuCommand
         self.style = style
         self.logSink = logSink
-        self.interruptSession = InterruptSession(configuration: configuration)
+        self.players = players
+        self.mediaPlayback = mediaPlayback
+        self.now = now
+        self.interruptSession = InterruptSession(configuration: configuration, stopsOnUserInput: stopsOnUserInput)
+    }
+
+    /// Notes which window is under each point of `step` as it is checked, to hold the step to it when it acts.
+    public func noteWindows(under step: ActionStep) async {
+        let points: [Point] = switch step.action {
+        case let .click(.point(point), _, _): [point]
+        case let .drag(from, to): [from, to]
+        default: []
+        }
+        guard !points.isEmpty else { return }
+        var windows: [Point: WindowReached] = [:]
+        for point in points { windows[point] = await accessibility.windowReached(at: point) }
+        approvedPlaces.set(windows, of: step.id)
     }
 
     /// Clears any remembered Escape press on this executor's interrupt detector.
@@ -681,10 +731,20 @@ public struct ActionExecutor: Sendable {
             if let reason = self.input.outOfReach { throw reason }
             if Self.mayBeOfAWindow(step.action) { await self.forgetWindows() }
             do {
+                try await self.bringUpBar(for: step, on: approvedTarget, tracker: tracker)
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
+                // A process can host several tabs. Never let a failed or missing direct command turn into a global toggle.
+                if step.resumesAPlayer, step.resumesAPause == nil, step.action == ScreenIntentResolver.mediaKey {
+                    switch await self.players?.play() {
+                    case .started: return await tracker.markEffectApplied()
+                    case .alreadyPlaying: return
+                    case .failed, .unavailable, nil: throw VersaillesError.unsupported(SpokenMessages.pauseUnknown())
+                    }
+                }
                 do {
                     try await self.performAction(
                         step.action,
+                        of: step.id,
                         scrollPoint: scrollPoint,
                         approvedTarget: approvedTarget,
                         approvedDropTarget: approvedDropTarget,
@@ -698,13 +758,14 @@ public struct ActionExecutor: Sendable {
                         mayHover: BarGoal(of: step, on: approvedTarget) == nil,
                         deleting: step.deletedItem,
                         isForItsWindow: step.isForItsWindow,
+                        resuming: step.resumesAPlayer ? step : nil,
                         style: style,
                         tracker: tracker,
                         pointer: pointer
                     )
                     try await self.confirmSeek(step, on: approvedTarget) {
                         try await self.performAction(
-                            step.action, scrollPoint: scrollPoint, approvedTarget: approvedTarget,
+                            step.action, of: step.id, scrollPoint: scrollPoint, approvedTarget: approvedTarget,
                             approvedDropTarget: approvedDropTarget, approvedApplication: approvedApplication,
                             openURLWith: openURLWith, replacingAllowed: false, style: style, tracker: tracker,
                             pointer: pointer
@@ -714,7 +775,7 @@ public struct ActionExecutor: Sendable {
                     // The place on the progress bar cannot be clicked, or the click did not take the media there.
                     guard let goal = BarGoal(of: step, on: approvedTarget), let bar = approvedTarget else { throw error }
                     try await self.reach(goal, on: bar, after: error, context: StepContext(
-                        style: style, approvedTarget: bar, approvedDropTarget: nil, tracker: tracker, pointer: pointer,
+                        stepID: step.id, style: style, approvedTarget: bar, approvedDropTarget: nil, tracker: tracker, pointer: pointer,
                         mayHover: false
                     ))
                 }
@@ -737,6 +798,8 @@ public struct ActionExecutor: Sendable {
                 throw TargetResolutionError.textNotKept(approvedTarget?.id ?? id)
             } catch let error as TargetResolutionError {
                 if case .appLeftFront = error { await tracker.markTargetChanged() }
+                if case .windowAtPointChanged = error { await tracker.markTargetChanged() }
+                if case .dragDestinationChanged = error { await tracker.markTargetChanged() }
                 if case .barOutOfReach = error { await tracker.markTargetChanged() }
                 if case let .underWindow(id, hidden) = error {
                     await tracker.markTargetChanged()
@@ -844,9 +907,12 @@ public struct ActionExecutor: Sendable {
 
     /// What one step needs while it runs: the person's choices and the element the safety check approved.
     private struct StepContext: Sendable {
+        let stepID: UUID
         let style: ActionStyle
         let approvedTarget: ScreenElement?
         let approvedDropTarget: ScreenElement?
+        /// The application in front when the step was checked.
+        var approvedApplication: AppRef?
         let tracker: StepMetadataTracker
         let pointer: StepPointer
         /// Whether a covered click waits for the pointer to bring hidden controls back. A place on a progress bar has
@@ -958,6 +1024,21 @@ public struct ActionExecutor: Sendable {
 
     private enum BarAnswer { case there, elsewhere, still }
 
+    /// Safari takes the controls of a playing video away: the video is then over the whole bar, and the bar may still say where
+    /// the media was when they went. The pointer goes where the click will go and the bar is waited for, so that the click, and a
+    /// time counted from where the media is, go to the bar as it is now.
+    private func bringUpBar(for step: ActionStep, on bar: ScreenElement?, tracker: StepMetadataTracker) async throws {
+        guard let bar, let goal = BarGoal(of: step, on: bar), let cover = try? await accessibility.element(at: goal.point),
+              cover.subrole == "AXVideo", cover.app?.pid == bar.app?.pid else { return }
+        try Task.checkCancellation()
+        await tracker.use(.mouse)
+        try await input.execute(.moveMouse(to: goal.point))
+        for _ in 0..<Self.barReads {
+            try await clock.sleep(for: Self.barRead)
+            if (try? await accessibility.element(at: goal.point))?.role == .slider { return }
+        }
+    }
+
     /// A time forward or back on a bar that may hold the place of the last jump: the one of a browser's own player is not written
     /// while it plays. One step of it and the same one back bring it up to date, and the click goes as far as asked from there.
     private func fromWhereItIs(_ step: ActionStep, on bar: ScreenElement?, tracker: StepMetadataTracker) async throws -> ActionStep {
@@ -988,8 +1069,9 @@ public struct ActionExecutor: Sendable {
               abs(now - before) > Self.seekTolerance else { return step }
         let second = min(max(now + seconds, 0), total)
         var upToDate = step
-        upToDate.action = .click(
-            target: .point(Point(x: frame.minX + frame.size.width * Double(second) / Double(total), y: point.y)), button: button, count: count)
+        // Moved by the difference from where the click already was, which counts the ends the bar keeps for its thumb.
+        let x = point.x + frame.size.width * Double(second - (ScreenIntentResolver.barGoal(of: step.rationale) ?? second)) / Double(total)
+        upToDate.action = .click(target: .point(Point(x: min(max(x, frame.minX + 1), frame.maxX - 1), y: point.y)), button: button, count: count)
         upToDate.rationale = ScreenIntentResolver.seekRationale(to: second)
         logBar("was old; the time is counted from where the media is")
         return upToDate
@@ -1038,6 +1120,7 @@ public struct ActionExecutor: Sendable {
 
     private func performAction(
         _ action: Action,
+        of stepID: UUID,
         scrollPoint: Point?,
         approvedTarget: ScreenElement?,
         approvedDropTarget: ScreenElement?,
@@ -1051,15 +1134,18 @@ public struct ActionExecutor: Sendable {
         mayHover: Bool = true,
         deleting deletedItem: AskedDeletion.Item? = nil,
         isForItsWindow: Bool = false,
+        resuming: ActionStep? = nil,
         style: ActionStyle,
         tracker: StepMetadataTracker,
         pointer: StepPointer
     ) async throws {
         try Task.checkCancellation()
         let context = StepContext(
+            stepID: stepID,
             style: style,
             approvedTarget: approvedTarget,
             approvedDropTarget: approvedDropTarget,
+            approvedApplication: approvedApplication,
             tracker: tracker,
             pointer: pointer,
             mayHover: mayHover
@@ -1227,6 +1313,16 @@ public struct ActionExecutor: Sendable {
             let key = await asThisMacTakesIt(combo, in: app)
             try Task.checkCancellation()
             await tracker.use(.keys)
+            if let pause = resuming?.resumesAPause {
+                guard let running = try? await applications.runningApplications() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                guard pause.programs.isSubset(of: Set(running.map(\.pid))), await players?.openPlayer() != .playing else {
+                    _ = pause.take()
+                    throw VersaillesError.unsupported(SpokenMessages.pauseUnknown())
+                }
+                let allowed = pause.allows(await mediaPlayback?.isAudioPlaying())
+                try Task.checkCancellation()
+                guard allowed, pause.take() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+            }
             try await input.execute(.press(key))
             await tracker.markEffectApplied()
 
@@ -1280,9 +1376,17 @@ public struct ActionExecutor: Sendable {
 
         case let .performElementAction(elementID, name):
             if let deletedItem { try await requireSame(deletedItem) }
+            await tracker.use(.accessibility)
+            if let resuming, let frame = resuming.silentPlayerFrame {
+                if !VideoPlayback.recent(resuming.playerReadAt, at: now()) {
+                    guard await VideoPlayback.stillOffersPlay(on: approvedTarget, frame: frame, from: resuming.resumePosition, reader: accessibility)
+                    else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                }
+                guard await mediaPlayback?.isAudioPlaying() == false else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+            }
             let element = try await pinElement(elementID, approvedTarget: approvedTarget)
             try Task.checkCancellation()
-            await tracker.use(.accessibility)
+            if resuming != nil, !VideoPlayback.stillPaused(element) { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
             if let titles = ItemDeletion.menuTitles(for: name) {
                 // The menu takes what is chosen now, which has to be the very item that was judged.
                 guard element.isSelected else { throw ApprovedElementError.changed(elementID, attribute: "selection") }
@@ -1424,6 +1528,49 @@ public struct ActionExecutor: Sendable {
         throw TargetResolutionError.appNotInFront(app.name)
     }
 
+    private func isStillInFront(_ app: AppRef) async -> Bool {
+        switch try? await accessibility.frontmostResolution() {
+        case let .external(front)?, let .ownProcess(front)?: front.pid == app.pid
+        default: false
+        }
+    }
+
+    /// A point with no element read names no application of its own: it is the one that was in front when the step was
+    /// approved. A process id of 0 is a bare desktop, with nothing to bring back.
+    private func bringApprovedBack(_ context: StepContext) async throws {
+        guard let app = context.approvedApplication, app.pid > 0, !(await isStillInFront(app)) else { return }
+        try await bringToFront(app)
+    }
+
+    /// The last check of the application before the button goes down on a point with no element read.
+    private func requireApprovedApplication(_ context: StepContext) async throws {
+        if let app = context.approvedApplication, app.pid > 0, !(await isStillInFront(app)) {
+            throw TargetResolutionError.appLeftFront(app.name)
+        }
+    }
+
+    /// Fails unless the window `found` at `point` is the one that was there when this step was checked. A reader that can
+    /// tell what is there is held to that: with nothing noted, it cannot be known to be the same. One that cannot tell, then
+    /// and now, leaves things as they were.
+    private func requireApprovedWindow(_ found: WindowReached?, at point: Point, of step: UUID) throws {
+        switch (approvedPlaces.window(at: point, of: step), found) {
+        case (nil, nil): return
+        case let (approved?, found?) where found.isSameWindow(as: approved): return
+        default: throw TargetResolutionError.windowAtPointChanged
+        }
+    }
+
+    /// Fails unless the drop still lands where it would have when the button went down. A window dragged by its bar, or
+    /// resized by its edge, comes under the pointer with the drag: that one has moved, and is allowed.
+    private func requireSameDrop(at point: Point, was: WindowReached?, origin: WindowReached?) async throws {
+        guard let was else { return }
+        if let now = await accessibility.windowReached(at: point) {
+            if now.isSameWindow(as: was) { return }
+            if let origin, now.isSameWindow(as: origin), now.frame != origin.frame { return }
+        }
+        throw TargetResolutionError.dragDestinationChanged
+    }
+
     /// Sends one mouse primitive after the front application is right and, in foreground mode, after the
     /// visible cursor has had up to `pointerArrivalCap` to reach `point`: the mouse never waits for the whole
     /// animation, which goes on while it acts.
@@ -1462,6 +1609,9 @@ public struct ActionExecutor: Sendable {
     ) async throws -> ScreenElement? {
         var point = wanted
         try await bringTargetToFront(context.approvedTarget)
+        // A click on a point where no element was read has nothing to pin: it is held to the approved application and window.
+        let isBlindClick = if element == nil, case .click = primitive(wanted) { true } else { false }
+        if isBlindClick { try await bringApprovedBack(context) }
         await awaitPointer(at: point, pulse: pulse, context: context)
         try Task.checkCancellation()
         let live: ScreenElement?
@@ -1506,6 +1656,10 @@ public struct ActionExecutor: Sendable {
             } catch ApprovedElementError.covered {
                 throw ApprovedElementError.covered(id)
             }
+        }
+        if isBlindClick {
+            try await requireApprovedApplication(context)
+            try requireApprovedWindow(await accessibility.windowReached(at: point), at: point, of: context.stepID)
         }
         try Task.checkCancellation()
         await context.tracker.use(.mouse)
@@ -1592,6 +1746,10 @@ public struct ActionExecutor: Sendable {
         let cover = try? await accessibility.element(at: point)
         // A dialog of the application itself is answered first.
         guard cover.map(Self.isADialog) != true else { throw refusal }
+        // Safari takes the controls of a playing video away: the video is over the whole bar, a value written to the bar
+        // moves nothing, and the bar that comes back under the pointer is another element. Nothing is tried on this one:
+        // the pointer goes over the video and the screen is read again (`uncoverPlayer`).
+        guard cover?.subrole != "AXVideo" else { throw refusal }
         if try await clickBeside(for: goal, on: bar, under: cover, context: context) { return }
         if try await moveMedia(by: bar, to: goal, leaps: true, context: context) { return }
         // Nothing moved. Controls that hide leave the bar in the tree, under the video: the pointer brings them back, once.
@@ -2114,11 +2272,18 @@ public struct ActionExecutor: Sendable {
     private func performDrag(from: Point, to: Point, context: StepContext) async throws {
         let tracker = context.tracker
         try await bringTargetToFront(context.approvedTarget)
+        if context.approvedTarget == nil { try await bringApprovedBack(context) }
         await awaitPointer(at: from, pulse: false, context: context)
         try Task.checkCancellation()
         // Both ends before the button goes down: once it is, the drop can no longer be refused cleanly.
         _ = try await confirmPoint(to, reaches: context.approvedDropTarget)
         _ = try await confirmPoint(from, reaches: context.approvedTarget)
+        if context.approvedTarget == nil { try await requireApprovedApplication(context) }
+        // The window at each end before the button goes down: what the drop is held against.
+        let origin = await accessibility.windowReached(at: from)
+        let destination = await accessibility.windowReached(at: to)
+        if context.approvedTarget == nil { try requireApprovedWindow(origin, at: from, of: context.stepID) }
+        if context.approvedDropTarget == nil { try requireApprovedWindow(destination, at: to, of: context.stepID) }
         try Task.checkCancellation()
         await tracker.use(.mouse)
         try await input.execute(.moveMouse(to: from))
@@ -2136,10 +2301,11 @@ public struct ActionExecutor: Sendable {
                 try await input.execute(.moveMouse(to: point))
                 try await clock.sleep(for: DragPath.stepInterval)
             }
+            try await requireSameDrop(at: to, was: destination, origin: origin)
             try Task.checkCancellation()
             try await input.execute(.mouseUp(button: .left, at: to))
         } catch {
-            // Interrupted with the button still down. Never drop it at the destination, which could finish
+            // Interrupted, or the destination is no longer the same, with the button still down. Never drop it at the destination, which could finish
             // the drag the person stopped: Esc (most apps cancel the drag on it), the pointer back to where
             // it began, and only then the release. Outside cooperative cancellation, so the button is never
             // left held down. Each call is best effort: the release must happen even if Esc was refused.
@@ -2150,7 +2316,8 @@ public struct ActionExecutor: Sendable {
                 try? await inputDriver.execute(.mouseUp(button: .left, at: from))
             }.value
             logSink?.log(.info, category: "ActionExecutor", "drag cancelled: released at the origin, not the destination")
-            await eventBus?.publish(.assistantSpeech(SpokenMessages.dragStopped()))
+            let moved = if case .dragDestinationChanged? = error as? TargetResolutionError { true } else { false }
+            await eventBus?.publish(.assistantSpeech(moved ? SpokenMessages.dragDestinationChanged() : SpokenMessages.dragStopped()))
             throw error
         }
     }
@@ -3083,6 +3250,10 @@ public struct ActionExecutor: Sendable {
                 return "Could not bring \(name) to the front"
             case let .appLeftFront(name):
                 return "\(name) is no longer in front, so nothing more was sent"
+            case .windowAtPointChanged:
+                return "Another window is at the point now, so nothing was sent there"
+            case .dragDestinationChanged:
+                return "Another window came to the drop point, so the drag was cancelled where it began"
             case let .pressUnconfirmed(id):
                 return "Press did not answer in time and may have worked: \(id.rawValue)"
             case let .actionUnconfirmed(id, action):

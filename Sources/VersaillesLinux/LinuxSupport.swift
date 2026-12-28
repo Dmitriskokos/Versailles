@@ -17,6 +17,26 @@ func defaultHandler(of type: String) -> String? {
     return g_app_info_get_id(program).map { String(cString: $0) }
 }
 
+extension ChildEnvironment {
+    /// Opens through GLib's default handler, with the session's variables only: what this app set for itself
+    /// does not go to the program that receives the address.
+    static func launchDefault(for uri: String) {
+        let context = launchContext()
+        defer { g_object_unref(UnsafeMutableRawPointer(context)) }
+        g_app_info_launch_default_for_uri(uri, context, nil)
+    }
+
+    /// What GLib starts a program with. The variables are taken from the child's list, never from this process's, which other
+    /// threads are reading. The caller lets go of it.
+    static func launchContext() -> UnsafeMutablePointer<GAppLaunchContext> {
+        let context = g_app_launch_context_new()!
+        for name in ProcessInfo.processInfo.environment.keys where !passes(name) {
+            g_app_launch_context_unsetenv(context, name)
+        }
+        return context
+    }
+}
+
 /// Where whoever builds it keeps the files the package puts beside the program. A released one only looks beside itself.
 var developmentResources: String? {
     #if DEBUG

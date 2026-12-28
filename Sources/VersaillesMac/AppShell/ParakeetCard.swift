@@ -76,8 +76,8 @@ struct ParakeetCard: View {
     }
 
     private var firstLoad: some View {
-        Text(appText("A primeira carga leva ~20 s. Usa até 1,3 GB de memória ao falar; solta em ~1 minuto.",
-                     "The first load takes ~20 s. Uses up to 1.3 GB of memory as you speak, freed in ~1 minute."))
+        Text(appText("A primeira carga leva ~20 s. Usa até 1,3 GB de memória ao falar; por padrão, solta em ~1 min.",
+                     "The first load takes ~20 s. Uses up to 1.3 GB of memory as you speak; by default, freed in ~1 min."))
             .font(.caption).foregroundStyle(Color.setupSecondary).fixedSize(horizontal: false, vertical: true)
     }
 

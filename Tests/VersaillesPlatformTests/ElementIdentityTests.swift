@@ -30,6 +30,36 @@ struct ElementIdentityTests {
         } == nil)
     }
 
+    @Test func aButtonNamedByItsValueOrDescribingAPayment() {
+        var button = approved
+        button.label = nil
+        button.title = nil
+        button.value = "Continuar"
+        var live = button
+        live.value = "Pagar R$ 83,60"
+        #expect(ElementIdentity.mismatch(approved: button, live: live) == "value")
+        for instruction in ["Pagar R$ 83,60", "Pedir com cartão salvo", "Tip now", "Top up $8.40", "Confirmar UberX"] {
+            #expect(changed { $0.help = instruction } == "help", "\(instruction)")
+        }
+        #expect(changed { $0.help = "Ver detalhes" } == nil)
+    }
+
+    @Test func aPaymentThatShowsUpInTheValueOrInTheHelpOfALink() {
+        #expect(changed { $0.value = "Pagar R$ 83,60" } == "value")
+        for value in ["2", "Ligado", "3 itens", nil] { #expect(changed { $0.value = value } == nil) }
+        var link = approved
+        link.role = .link
+        link.rawRole = "AXLink"
+        var live = link
+        live.help = "Pagar R$ 83,60"
+        #expect(ElementIdentity.mismatch(approved: link, live: live) == "help")
+        live.help = "Ver detalhes"
+        #expect(ElementIdentity.mismatch(approved: link, live: live) == nil)
+        live = link
+        live.value = "Pagar R$ 83,60"
+        #expect(ElementIdentity.mismatch(approved: link, live: live) == nil)
+    }
+
     @Test func everyIdentityAttributeIsCompared() {
         #expect(changed { $0.rawRole = "AXCheckBox" } == "role")
         #expect(changed { $0.subrole = "AXSecureTextField" } == "subrole")

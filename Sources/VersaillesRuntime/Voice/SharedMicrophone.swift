@@ -39,7 +39,8 @@ public actor SharedMicrophone {
     public struct HandoverLimits: Sendable {
         /// The window's own takes 0.2 s; an answer, its recognizer.
         public var handover: Duration = .milliseconds(700)
-        /// Opened at the press, while the pill and the recognizer get ready.
+        /// Opened at the press, while the pill and the recognizer get ready. Again while the press still waits for them
+        /// (``MicrophoneTail``): what was said with it would be lost with the microphone.
         public var ahead: Duration = .seconds(3)
         public init() {}
     }
@@ -283,8 +284,13 @@ public actor SharedMicrophone {
         waiting?.cancel()
         waiting = Task { [weak self, sleep] in
             guard (try? await sleep(limit)) != nil, !Task.isCancelled else { return }
-            await self?.gaveUp(on: capture, again: again)
+            await self?.timedOut(on: capture, after: limit, again: again)
         }
+    }
+
+    private func timedOut(on capture: Capture, after limit: Duration, again: Int) async {
+        if self.capture === capture, !capture.hasListener, tail.isAwaited { return wait(limit, for: capture, again: again) }
+        await gaveUp(on: capture, again: again)
     }
 
     /// With the first, about 5 s: later than that, neither of the two microphones brings anything any more.

@@ -411,8 +411,8 @@ public enum OnboardingStrings: Sendable {
     /// What the second voice takes from this Mac.
     public static func bothVoicesMemory(locale: OnboardingLocale) -> String {
         switch locale {
-        case .ptBR: return "Usa até 1,3 GB de memória ao falar; solta em ~1 minuto."
-        case .en: return "Uses up to 1.3 GB of memory as you speak, freed in ~1 minute."
+        case .ptBR: return "Usa até 1,3 GB de memória ao falar; por padrão, solta em ~1 min."
+        case .en: return "Uses up to 1.3 GB of memory as you speak; by default, freed in ~1 min."
         }
     }
 

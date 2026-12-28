@@ -257,6 +257,58 @@ extension ScreenOutOfReach {
     }
 }
 
+// MARK: A call that may not come back
+
+/// Windows.Graphics.Capture asks a service of Windows, and has been seen waiting for it without end. It is asked on a thread of
+/// its own and given a limited time. While one that did not answer goes on, no other is asked.
+final class AnsweredInTime: @unchecked Sendable {
+    private final class Answer<Value: Sendable>: @unchecked Sendable { var value: Value? }
+
+    private let queue = DispatchQueue(label: "versailles.capture.graphics", qos: .userInitiated)
+    private let lock = NSLock()
+    private var isBusy = false
+
+    /// What `work` gave; nil when it did not within `limit`, or an earlier one is still going.
+    func ask<Value: Sendable>(within limit: DispatchTimeInterval, _ work: @escaping @Sendable () -> Value) -> Value? {
+        let isFree = lock.withLock { () -> Bool in
+            defer { isBusy = true }
+            return !isBusy
+        }
+        guard isFree else { return nil }
+        let answer = Answer<Value>(), done = DispatchSemaphore(value: 0)
+        queue.async { [self] in
+            answer.value = work()
+            lock.withLock { isBusy = false }
+            done.signal()
+        }
+        return done.wait(timeout: .now() + limit) == .success ? answer.value : nil
+    }
+}
+
+/// One picture from Windows.Graphics.Capture, released with it.
+final class GraphicsShot: @unchecked Sendable {
+    let status: Int32, pixels: UnsafeMutablePointer<UInt8>?, width: Int32, height: Int32
+
+    init(status: Int32, pixels: UnsafeMutablePointer<UInt8>? = nil, width: Int32 = 0, height: Int32 = 0) {
+        (self.status, self.pixels, self.width, self.height) = (status, pixels, width, height)
+    }
+
+    deinit { versailles_win_free(pixels) }
+
+    static func of(left: Int32, top: Int32, timeoutMs: Int32) -> GraphicsShot {
+        var pixels: UnsafeMutablePointer<UInt8>?, width: Int32 = 0, height: Int32 = 0
+        let status = versailles_win_capture_monitor(left, top, timeoutMs, &pixels, &width, &height)
+        return GraphicsShot(status: status, pixels: pixels, width: width, height: height)
+    }
+}
+
+/// How `ScreenPixels` asks for a picture of a monitor.
+struct GraphicsWay: Sendable {
+    var shoot: @Sendable (_ left: Int32, _ top: Int32, _ timeoutMs: Int32) -> GraphicsShot = { GraphicsShot.of(left: $0, top: $1, timeoutMs: $2) }
+    var calls = AnsweredInTime()
+    static let live = GraphicsWay()
+}
+
 // MARK: The picture
 
 /// The pixels of a part of the screen, from the top: blue, green, red and a byte with nothing.
@@ -305,19 +357,19 @@ final class ScreenPixels {
         _ = GdiFlush()
     }
 
-    /// Windows.Graphics.Capture, when it answers in time. False: the caller uses BitBlt.
-    func takeGraphics(timeoutMs: Int32 = 300) -> Bool {
-        var captured: UnsafeMutablePointer<UInt8>?, capturedWidth: Int32 = 0, capturedHeight: Int32 = 0
-        let status = versailles_win_capture_monitor(frame.left, frame.top, timeoutMs, &captured, &capturedWidth, &capturedHeight)
-        defer { versailles_win_free(captured) }
-        guard status == 0, let captured, capturedWidth == width, capturedHeight == height else { return false }
+    /// Windows.Graphics.Capture, when it answers in time. False: the caller uses BitBlt. `timeoutMs` is the wait for the
+    /// frame; the whole call has two seconds, far past what it takes on a busy computer.
+    func takeGraphics(_ way: GraphicsWay = .live, timeoutMs: Int32 = 300) -> Bool {
+        let (shoot, left, top) = (way.shoot, frame.left, frame.top)
+        guard let shot = way.calls.ask(within: .seconds(2), { shoot(left, top, timeoutMs) }),
+              shot.status == 0, let captured = shot.pixels, shot.width == width, shot.height == height else { return false }
         bytes.copyMemory(from: captured, byteCount: Int(width) * Int(height) * 4)
         takenWithGraphics = true
         return true
     }
 
-    func take(preferGraphics: Bool, graphicsOnly: Bool) throws {
-        if preferGraphics, takeGraphics() { return }
+    func take(preferGraphics: Bool, graphicsOnly: Bool, way: GraphicsWay = .live) throws {
+        if preferGraphics, takeGraphics(way) { return }
         if graphicsOnly { throw VersaillesError.system(operation: "capture.graphics", code: 0) }
         try takeScreen()
     }
@@ -421,6 +473,8 @@ public final class WindowsScreenSource: ScreenSource, @unchecked Sendable {
     private let windowForPID: @Sendable (Int32) -> WindowInfo?
     /// Nil: Graphics Capture when it answers, otherwise BitBlt.
     public var forcedWay: CaptureWay?
+    var graphics = GraphicsWay.live
+    private let pictures = DispatchQueue(label: "versailles.capture", qos: .userInitiated)
     /// So a test can move a password field between a list and the picture, and see the picture before it is painted.
     var beforeThePicture: (() -> Void)?
     var afterThePicture: ((ScreenPixels) -> Void)?
@@ -449,8 +503,18 @@ public final class WindowsScreenSource: ScreenSource, @unchecked Sendable {
     }
 
     public func capture(_ config: CaptureConfiguration) async throws -> ScreenFrame {
-        let (pixels, display) = try take(config)
-        return try frame(of: pixels, display: display, maxDimension: config.maxDimension, format: config.format)
+        try await offTheSwiftThreads { [self] in
+            let (pixels, display) = try take(config)
+            return try frame(of: pixels, display: display, maxDimension: config.maxDimension, format: config.format)
+        }
+    }
+
+    /// A picture waits on Windows and on the programs whose windows are in it. Swift has few threads for everything else,
+    /// so none of them waits here.
+    private func offTheSwiftThreads<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            pictures.async { continuation.resume(with: Result(catching: work)) }
+        }
     }
 
     public func frames(_ config: CaptureConfiguration) -> AsyncThrowingStream<ScreenFrame, Error> {
@@ -459,14 +523,17 @@ public final class WindowsScreenSource: ScreenSource, @unchecked Sendable {
                 var previous: [UInt8]?
                 do {
                     while !Task.isCancelled {
-                        let (pixels, display) = try take(config)
-                        let sample = stride(from: 0, to: pixels.buffer.count, by: 251).map { pixels.buffer[$0] }
-                        let ratio = previous.map { Self.changeRatio($0, sample) }
-                        previous = sample
-                        if ratio.map({ $0 >= config.changeThreshold }) ?? true {
-                            continuation.yield(try frame(of: pixels, display: display, maxDimension: config.maxDimension,
-                                                         format: config.format, changeRatio: ratio))
+                        let before = previous
+                        let (sample, changed) = try await offTheSwiftThreads { [self] () -> ([UInt8], ScreenFrame?) in
+                            let (pixels, display) = try take(config)
+                            let sample = stride(from: 0, to: pixels.buffer.count, by: 251).map { pixels.buffer[$0] }
+                            let ratio = before.map { Self.changeRatio($0, sample) }
+                            guard ratio.map({ $0 >= config.changeThreshold }) ?? true else { return (sample, nil) }
+                            return (sample, try frame(of: pixels, display: display, maxDimension: config.maxDimension,
+                                                      format: config.format, changeRatio: ratio))
                         }
+                        previous = sample
+                        if let changed { continuation.yield(changed) }
                         try await sleep(for: config)
                     }
                     continuation.finish()
@@ -534,7 +601,7 @@ public final class WindowsScreenSource: ScreenSource, @unchecked Sendable {
         let captureStarted = ContinuousClock.now
         let absent = try OwnWindows.leftOut(own) { absent in
             beforeThePicture?()
-            try pixels.take(preferGraphics: forcedWay != .gdi, graphicsOnly: forcedWay == .graphics)
+            try pixels.take(preferGraphics: forcedWay != .gdi, graphicsOnly: forcedWay == .graphics, way: graphics)
             lock.withLock { lastWay = pixels.takenWithGraphics ? .graphics : .gdi }
             return absent
         }

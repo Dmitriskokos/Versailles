@@ -97,9 +97,21 @@ struct CalculatorRequestTests {
         #expect(CalculatorRequest.sum(of: said, locale: "pt-BR")?.keys == keys)
     }
 
+    /// The keys asked for by name stay with the model, and its display is held against the sum all the same.
+    @Test("How to enter the sum is not a part of it", arguments: [
+        ("abre a calculadora e faz 12 vezes 8 clicando nas teclas", "pt-BR"), ("faz 12 vezes 8, apertando os botões", "pt-BR"),
+        ("abre a calculadora e faz 12 vezes 8 usando as teclas e me diz quanto é", "pt-BR"),
+        ("open the calculator and work out 12 times 8 by clicking its keys", "en-US"), ("work out 12 times 8 using the buttons", "en-US"),
+    ])
+    func oneSumByTheKeys(_ said: String, _ locale: String) {
+        #expect(CalculatorRequest.sum(of: said, locale: locale)?.keys == "12*8=")
+        #expect(CalculatorRequest.read(said, locale: locale) == nil, "the model presses the keys")
+    }
+
     @Test("Not all one sum, or one the display cuts: nothing to hold the display against", arguments: [
         "faz 12 vezes 8 e depois soma 3", "faz a conta de luz", "quanto é 15% de 80", "faz 10 dividido por 3", "abre a calculadora",
         "abre a calculadora e faz 12 vezes 8 e copia o resultado", "manda 12 vezes 8 para a Ana", "toca a música 12",
+        "faz 12 vezes 8 clicando nas teclas e depois soma 3", "faz 12 vezes 8 clicando em salvar",
     ])
     func noOneSum(_ said: String) {
         #expect(CalculatorRequest.sum(of: said, locale: "pt-BR") == nil)

@@ -42,6 +42,10 @@ package 9.8.7
 check "with no address the package has none" address_is ""
 package --report-url "$good" 9.8.7
 check "the address goes beside the program" address_is "$good"
+# Without these weights the app hears the name only when it is written, and only its log says so.
+digest="$(sed -n 's/.*static let digest = "\([0-9a-f]\{64\}\)".*/\1/p' "$ROOT/Sources/VersaillesLinux/FromWindows/SoundOfTheName.swift")"
+check "the sound of the name is beside the program, the one the app takes" test -n "$digest" -a \
+    "$(sha256sum "$WORK/open/usr/lib/versailles/versailles.f16" 2>/dev/null | cut -d' ' -f1)" = "$digest"
 check "only the administrator writes it" test "$(stat -c %a "$WORK/open/usr/lib/versailles/report_url.txt")" = 644
 check "the extension says which package it came in" python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["version-name"] != "9.8.7")' \
     "$WORK/open/usr/share/gnome-shell/extensions/versailles@versailles.dev/metadata.json"
@@ -65,6 +69,7 @@ check "a package to try takes what is left of the last build" test -e "$OLD_BUIL
 if command -v gjs >/dev/null; then
     check "the pill leaves a notice of the system in sight" gjs -m "$ROOT/scripts/tests/linux-pill.js"
     check "a window goes to its place, or says why it did not" gjs -m "$ROOT/scripts/tests/linux-place.js"
+    check "the mouse of the person is told only when it moves, and never that of the program" gjs -m "$ROOT/scripts/tests/linux-mouse.js"
     check "a version that does not open three times offers the one before" gjs -m "$ROOT/scripts/tests/linux-back.js"
 else
     echo "  SKIP: the pill and the way back need gjs"

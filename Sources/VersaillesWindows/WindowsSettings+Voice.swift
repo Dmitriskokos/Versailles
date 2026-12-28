@@ -626,10 +626,9 @@ extension WindowsSettings {
                   WakeSensitivity.allCases.map { .init(value: $0.rawValue, title: WakeSettingsText.sensitivity($0, preferredLanguages: languages)) }),
         ] + wakeTestLines(wake) + [
             // The Mac's words, all true here too: what is said right after may go with the screen to the text model (`mayGoOn`), and a click on
-            // the open microphone ends it. That a voice over the internet does not go on is only of this system.
+            // the open microphone ends it.
             .row(WakeSettingsText.followUpToggle(preferredLanguages: languages),
-                 text("Só com a voz neste computador. ", "Only with the voice on this computer. ")
-                     + WakeSettingsText.followUpExplanation(seconds: wake.followUpSeconds, preferredLanguages: languages), on: .parted),
+                 WakeSettingsText.followUpExplanation(seconds: wake.followUpSeconds, preferredLanguages: languages), on: .parted),
             .toggle("followUp.enabled", wake.followUpEnabled, side: .left),
             .row(WakeSettingsText.followUpSeconds(preferredLanguages: languages),
                  "\(WakeSettings.followUpSecondsRange.lowerBound)–\(WakeSettings.followUpSecondsRange.upperBound)", on: .inline),
@@ -704,8 +703,8 @@ extension WindowsSettings {
             return personalWordsFullMessage(refused: refusal.count)
         case .tooLong:
             return others + text(
-                "Comprida demais: use até \(PersonalWords.maximumLength) letras.",
-                "Too long: use up to \(PersonalWords.maximumLength) letters."
+                "Comprida demais: use até \(PersonalWords.maximumLength) caracteres.",
+                "Too long: use up to \(PersonalWords.maximumLength) characters."
             )
         case .noLetter:
             return others + text("Falta uma letra ou um número.", "It needs a letter or a number.")

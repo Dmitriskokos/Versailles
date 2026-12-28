@@ -73,6 +73,8 @@ struct WindowsLoopbackTests {
         }
         source.processes = { _, _, _, _ in -1 }
         Probe.$source.withValue(source) { #expect(Probe.isInACall() == nil, "it says nothing") }
+        // And that is a reading that failed, not a system that never says: the shortcut held is not enough then.
+        #expect(Probe().saysWhatPlays)
     }
 
     /// One output that does not say what plays on it says nothing of the others.

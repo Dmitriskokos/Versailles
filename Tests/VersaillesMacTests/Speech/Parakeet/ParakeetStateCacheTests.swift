@@ -27,22 +27,17 @@ struct ParakeetStateCacheTests {
         let content: Data
     }
 
-    private func makeFixture(size: Int = 1_024) throws -> Fixture {
+    private func makeFixture() throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let model = root.appendingPathComponent("model")
         try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
-        // Byte i is (i * 31 + 7) mod 256, which repeats every 256 bytes. Doubling one period
-        // builds the same bytes in ~20 appends; mapping every index took ~13 s for the 96 MB
-        // fixture in a debug build under load and held the whole Mac suite on this suite.
-        var content = Data((0..<256).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
-        while content.count < size { content.append(content) }
-        content = Data(content.prefix(size))
+        let content = Data((0..<1_024).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
         let file = model.appendingPathComponent("a.bin")
         try content.write(to: file)
         let digest = SHA256.hash(data: content).map { String(format: "%02x", $0) }.joined()
         let calls = Calls()
         let manager = ParakeetModelManager(
-            modelDirectory: model, files: [ParakeetModelFile(path: "a.bin", size: Int64(size), sha256: digest)]
+            modelDirectory: model, files: [ParakeetModelFile(path: "a.bin", size: Int64(content.count), sha256: digest)]
         ) { file, url, manager in
             try calls.record()
             try ParakeetIntegrity.verify(file: file, at: url, fileManager: manager)
@@ -50,22 +45,14 @@ struct ParakeetStateCacheTests {
         return Fixture(root: root, file: file, calls: calls, manager: manager, content: content)
     }
 
-    @Test func repeatedReadsHashOnlyOnce() async throws {
+    /// What makes a repeated read cheap, shown without timing it: it neither hashes the file nor opens it.
+    @Test func repeatedReadsHashOnlyOnceAndNeverOpenTheFile() async throws {
         let f = try makeFixture()
         defer { try? FileManager.default.removeItem(at: f.root) }
-        for _ in 0..<100 { #expect(await f.manager.state == .ready) }
-        #expect(f.calls.count == 1)
-    }
-
-    @Test func repeatedReadsAreMuchCheaperThanTheFirst() async throws {
-        let f = try makeFixture(size: 96 * 1024 * 1024)
-        defer { try? FileManager.default.removeItem(at: f.root) }
-        let clock = ContinuousClock()
-        let first = await clock.measure { #expect(await f.manager.state == .ready) }
-        let repeated = await clock.measure { for _ in 0..<200 { _ = await f.manager.state } } / 200
-        print("state read: first \(first), repeated mean \(repeated)")
-        #expect(repeated < first / 20)
-        #expect(repeated < .milliseconds(5))
+        #expect(await f.manager.state == .ready)
+        // Size, modification time and inode stay as they were; only reading the content would fail now.
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: f.file.path)
+        for _ in 0..<200 { #expect(await f.manager.state == .ready) }
         #expect(f.calls.count == 1)
     }
 

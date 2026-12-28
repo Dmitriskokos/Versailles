@@ -24,3 +24,22 @@ public struct WindowCover: Sendable, Equatable {
         (self.home, self.windows) = (home, windows)
     }
 }
+
+/// The window the mouse would reach at a point, by the system's own list: nothing is asked of its application.
+public struct WindowReached: Sendable, Equatable {
+    /// The system's number for the window; 0 when no window is there (the desktop, the menu bar of a Mac).
+    public var id: UInt64
+    public var pid: Int32
+    public var frame: Rect
+
+    public init(id: UInt64, pid: Int32, frame: Rect) {
+        self.id = id
+        self.pid = pid
+        self.frame = frame
+    }
+
+    public static let nothing = WindowReached(id: 0, pid: 0, frame: Rect(x: 0, y: 0, width: 0, height: 0))
+
+    /// The same window, wherever it was moved to.
+    public func isSameWindow(as other: WindowReached) -> Bool { id == other.id && pid == other.pid }
+}

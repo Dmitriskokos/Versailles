@@ -176,6 +176,8 @@ struct SecondHearingTests {
         "Versailles is beautiful.", "Versailles was built.", "Versailles closed this tab.", "is beautiful", "passa por uma grande reforma",
         // Denied, and said to somebody else.
         "Versailles não abre.", "Versailles doesn't open.", "Rafael, abre aqui.", "Ei Siri, toca.", "Hey Siri, play.",
+        // Words of their own that sound like the name.
+        "Versão dois.", "Versátil, abre.", "Persão, toca.",
     ])
     func anotherSubject(text: String) {
         #expect(!SecondHearing.isACallMisheard(first: text, second: "Versalhes. Oh.", score: 0.99, names: names))

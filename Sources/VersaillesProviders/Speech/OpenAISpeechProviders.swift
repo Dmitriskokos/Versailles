@@ -63,7 +63,7 @@ public struct OpenAISpeechConfiguration: Sendable {
 
     /// Builds a configuration from a frozen ``ProviderConfig`` plus its secret.
     public init(config: ProviderConfig, apiKey: Secret? = nil) {
-        #if os(Windows)
+        #if os(Windows) || os(Linux)
         let prompt = config.options["prompt"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         #else
         let prompt: String? = nil

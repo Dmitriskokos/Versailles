@@ -126,7 +126,7 @@ public struct PlannerPromptBuilder: Sendable {
         earlier: [RecentConversation.Exchange]
     ) -> GenerationRequest {
         let isLaterRound = !actionHistory.isEmpty
-        let notesInsteadOfThinking = canTurnThinkingOff
+        let notesInsteadOfThinking = canTurnThinkingOff && !Self.thinksOn(snapshot)
             && (isLaterRound || note == nil && !Self.deservesThinking(transcript.text))
         let systemInstructions = systemInstructions(notesInsteadOfThinking: notesInsteadOfThinking)
         let systemMessage = ChatMessage(role: .system, content: [.text(systemInstructions)])
@@ -372,10 +372,17 @@ public struct PlannerPromptBuilder: Sendable {
         ])
     }
 
+    /// In a calculator thinking stays on in every round: its keys are told apart by their numbers only, and without it the model takes one
+    /// for another. Measured in the app on 27/12/2026 with Claude Haiku 5.5, "12 times 8" asked by its keys, 20 turns each: 4 ended on
+    /// another sum without thinking, none with it.
+    static func thinksOn(_ snapshot: AccessibilitySnapshot) -> Bool {
+        TurnRouterEngine.isCalculator(snapshot.app)
+    }
+
     /// Whether the planner needs the screen picture for this request: always when it thinks, else unless
     /// `PlannerPicturePolicy` finds the one element it names.
     public static func needsPicture(_ requestText: String, snapshot: AccessibilitySnapshot) -> Bool {
-        deservesThinking(requestText) || onlyNamed(in: requestText, snapshot: snapshot) == nil
+        deservesThinking(requestText) || thinksOn(snapshot) || onlyNamed(in: requestText, snapshot: snapshot) == nil
     }
 
     private static func onlyNamed(in requestText: String, snapshot: AccessibilitySnapshot) -> ElementID? {
