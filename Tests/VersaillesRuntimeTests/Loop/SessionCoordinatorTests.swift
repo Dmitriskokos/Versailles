@@ -696,6 +696,30 @@ struct SessionCoordinatorTests {
         await harness.coordinator.stop()
     }
 
+    @Test(arguments: [UserInputEvent.mouseMoved, .mouseClicked, .keyPressed])
+    func anAnswerInTheSameRoundAsTheActionIsNotInterrupted(event: UserInputEvent) async {
+        let (stream, write) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let harness = LoopTestHarness(router: FakeTurnRouter { _, _ in .planner(stream: stream) })
+        let collector = await EventCollector(bus: harness.eventBus)
+        await harness.coordinator.start()
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("executa e me diz"))
+        write.yield(.action(LoopTestFixtures.step(.wait(milliseconds: 5))))
+        let answer = PlannerAnswer(text: "Deu certo.", readsScreen: false)
+        write.yield(.answering(answer))
+        #expect(await waitUntil { await !harness.overlay.answers.isEmpty })
+        await harness.coordinator.handleUserInputEvent(event)
+        write.yield(.control(.answer(answer)))
+        write.finish()
+        #expect(await waitUntil {
+            let state = await harness.coordinator.state
+            return state == .idle || state == .interrupted
+        })
+        #expect(await harness.overlay.answers.last?.isComplete == true)
+        #expect(await collector.interrupts().isEmpty)
+        await collector.stop()
+        await harness.coordinator.stop()
+    }
+
     @Test("Mouse click during acting interrupts immediately")
     func mouseClickInterruptsActing() async {
         let step = LoopTestFixtures.step(.wait(milliseconds: 5_000))

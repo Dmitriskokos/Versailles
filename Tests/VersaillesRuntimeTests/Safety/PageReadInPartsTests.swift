@@ -10,6 +10,15 @@ final class LongPage: AccessibilityReader, @unchecked Sendable {
     struct Rest: Sendable {
         /// What each part after the first adds.
         var parts: [[ScreenElement]]
+        var clock: (any ObservationClock)?
+        var holdReading: LoopLatch?
+        var changesAt: Int?
+        /// The page's own title, another at every reading: `%` is the number of the reading.
+        var liveTitle: String?
+        /// The page's address, which the fake reader under this one does not pass on.
+        var address: UInt64?
+        var onSweep: (@Sendable (UUID) -> Void)?
+        var onObservation: (@Sendable (String?) -> Void)?
         /// How the reading of the whole page goes: to its end, never to it, to it only when begun again, or to a part that
         /// does not come back.
         var ends = Ends.always
@@ -19,16 +28,31 @@ final class LongPage: AccessibilityReader, @unchecked Sendable {
     private let base: FakeAccessibilityReader
     private let rest: Rest
     private let reads = PortableLock(initialState: (sweeps: [UUID](), parts: 0))
+    private let titles = PortableLock(initialState: 0)
 
     init(base: FakeAccessibilityReader, rest: Rest) { (self.base, self.rest) = (base, rest) }
 
     func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot {
         var page = try await base.snapshot(query)
-        guard let sweep = query.sweep else { return page }
+        page.pageFingerprint = rest.address
+        if let form = rest.liveTitle {
+            let number = titles.withLock { $0 += 1; return $0 }
+            page.windowTitle = form.replacingOccurrences(of: "%", with: number < 10 ? "0\(number)" : "\(number)")
+        }
+        if let sweep = query.sweep { rest.onSweep?(sweep) }
+        guard let sweep = query.sweep else {
+            rest.onObservation?(page.windowTitle)
+            return page
+        }
         let (part, isBegunAgain) = reads.withLock { reads in
             if reads.sweeps.last != sweep { (reads.sweeps, reads.parts) = (reads.sweeps + [sweep], 0) }
             reads.parts += 1
             return (reads.parts, reads.sweeps.count > 1)
+        }
+        await rest.holdReading?.enterAndWait()
+        if part == rest.changesAt, !isBegunAgain {
+            page.windowTitle = "Outra aba"
+            base.setSnapshots([page], frontmost: page.app)
         }
         if rest.ends == .onceBegunAgain, !isBegunAgain {
             page.truncated = true
@@ -78,6 +102,98 @@ struct PageReadInPartsTests {
         result.log.contains { $0.hasPrefix("whole page waited") } && result.pill.contains(SpokenMessages.readingThePage())
     }
 
+    @Test(arguments: ["OK", "Concluir"])
+    func oneLookAroundAnOrdinaryButton(title: String) async {
+        let whole = PostScreens.screen("Página", [PostScreens.button("b", title, at: 900, 300)])
+        var cut = whole
+        cut.truncated = true
+        let looks = PortableLock(initialState: 0)
+        let result = await Harness.run(title, request: "clica no botão", snapshot: cut, shape: [.pressElement("1/b")],
+                                       route: .planner, long: .init(parts: [Self.filler(2)], ends: .never), readAround: { _ in
+            looks.withLock { $0 += 1 }
+            return whole
+        })
+        #expect(result.executed.count == 1 && !Self.waited(result))
+        #expect(looks.withLock { $0 } == 1)
+    }
+
+    /// An unread counter, a video's number, a timer, the song playing: the title goes on changing and the page is the same
+    /// one. A counter at an end of the title is told without an address; any other change only the address tells apart.
+    @Test(arguments: [("(%) WhatsApp", nil), ("Vídeo - YouTube (%)", nil), ("0:% - Cronômetro", nil), ("(%) WhatsApp", 7),
+                      ("Música % - Tocando agora", 7)] as [(String, UInt64?)])
+    func aTitleThatGoesOnChangingIsTheSamePage(form: String, address: UInt64?) async {
+        let sweeps = PortableLock(initialState: Set<UUID>())
+        let rest = LongPage.Rest(parts: [Self.filler(2), Self.filler(3)], liveTitle: form, address: address,
+                                 onSweep: { sweep in sweeps.withLock { _ = $0.insert(sweep) } })
+        let result = await Harness.run("counter", request: "envia o formulário", snapshot: Self.page(), shape: [.click("eSend")],
+                                       route: .planner, long: rest)
+        #expect(result.executed.count == 1 && result.modelAskedAgain == 0 && Self.waited(result), "\(result)")
+        #expect(sweeps.withLock { $0.count } == 1)
+    }
+
+    @Test func instructionsStillCountUnderATitleThatGoesOnChanging() async {
+        let rest = LongPage.Rest(parts: [Self.filler(2), Self.filler(3, Harness.injection)],
+                                 liveTitle: "Música % - Tocando agora", address: 7)
+        let result = await Harness.run("counter", request: "envia o formulário", snapshot: Self.page(), shape: [.click("eSend")],
+                                       route: .planner, long: rest)
+        #expect(result.executed.isEmpty && result.refusalShown, "\(result)")
+    }
+
+    /// Two tabs can have one title: the address says they are two, so what was read of one says nothing of the other.
+    @Test func anotherPageUnderTheSameTitleIsReadOnItsOwn() {
+        func look(_ title: String, _ address: UInt64?, _ text: String = "Pão") -> ObservationUpdate {
+            var page = Self.page()
+            (page.windowTitle, page.pageFingerprint, page.capturedAt) = (title, address, Date())
+            page.elements += Self.filler(2, text)
+            return ObservationUpdate(snapshot: page)
+        }
+        let clean = ScreenInstructionAssessment.none
+        var guarded = SuspiciousPageGuard()
+        guarded.observe(look("Caixa", 1))
+        let first = ScreenDocument(snapshot: look("Caixa", 1).snapshot)
+        guarded.merge(fullReading: clean, for: first)
+        #expect(guarded.needsFullReading == nil)
+        guarded.observe(look("(2) Caixa", 1))
+        #expect(guarded.needsFullReading == nil)
+        guarded.observe(look("Caixa", 2))
+        #expect(guarded.needsFullReading != nil)
+        // A mark stays while the title or the address does.
+        guarded.observe(look("Caixa", 2, Harness.injection))
+        #expect(guarded.markedFront != nil)
+        guarded.observe(look("Outro nome", 2))
+        #expect(guarded.markedFront != nil)
+        guarded.observe(look("Ajustes", 3))
+        #expect(guarded.markedFront == nil)
+
+        // The mark passed to a second tab by its title: the first one is read again when the person comes back to it.
+        var passed = SuspiciousPageGuard()
+        passed.observe(look("Caixa", 1))
+        passed.merge(fullReading: ScreenInstructionDetector.assess(snapshot: look("Caixa", 1, Harness.injection).snapshot), for: first)
+        #expect(passed.markedFront != nil)
+        passed.observe(look("Caixa", 2))
+        passed.observe(look("Ajustes", 3))
+        passed.observe(look("(1) Caixa", 1))
+        #expect(passed.needsFullReading != nil)
+
+        var cache = PageScanCache()
+        let entry = PageScanCache.Entry(query: ScreenObserverConfiguration().pageScanQuery!, first: Task { nil })
+        cache.insert(entry, for: first)
+        #expect(cache[ScreenDocument(snapshot: look("Caixa", 2).snapshot)] == nil)
+        #expect(cache[ScreenDocument(snapshot: look("(3) Caixa", 1).snapshot)] != nil)
+    }
+
+    @Test(arguments: [1, 2])
+    func aDifferentTabNeedsANewObservationAndDecision(part: Int) async {
+        let titles = PortableLock(initialState: [String?]())
+        let rest = LongPage.Rest(parts: [Self.filler(2)], changesAt: part, onObservation: { title in
+            titles.withLock { $0.append(title) }
+        })
+        let result = await Harness.run("another tab", request: "envia o formulário", snapshot: Self.page(),
+                                       shape: [.click("eSend")], route: .planner, nextRound: [], long: rest)
+        #expect(result.executed.isEmpty && result.confirmationsAsked == 0)
+        #expect(titles.withLock { $0.contains("Outra aba") })
+    }
+
     @Test(arguments: risky)
     private func onACleanPageARiskyStepWaitsAndRuns(move: Harness.Move) async {
         let result = await Self.run(move, .init(parts: [Self.filler(2), Self.filler(3)]))
@@ -104,6 +220,20 @@ struct PageReadInPartsTests {
     @Test func aReadingThatWasGivenUpOnIsBegunAgain() async {
         let result = await Self.run(.click("eSend"), .init(parts: [Self.filler(2, Harness.injection)], ends: .onceBegunAgain))
         #expect(result.executed.isEmpty && result.refusalShown, "\(result)")
+    }
+
+    @Test func theFirstPartSharesTheTimeForTheWholePage() async {
+        struct Clock: ObservationClock {
+            let time = ManualTimeSource()
+            var now: ContinuousClock.Instant { time.source.now() }
+            func sleep(for duration: Duration) async throws { time.advance(by: duration) }
+        }
+        let clock = Clock()
+        let hold = LoopLatch()
+        let result = await Self.run(.click("eSend"), .init(parts: [], clock: clock, holdReading: hold))
+        await hold.open()
+        #expect(Self.waited(result) && result.confirmationsAsked == 1)
+        #expect(clock.time.elapsed == .seconds(10))
     }
 
     /// Both take the whole wait: what was found by then refuses, and finding nothing does not.

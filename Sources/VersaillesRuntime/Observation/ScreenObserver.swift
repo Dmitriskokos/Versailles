@@ -496,7 +496,9 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
 
     /// The assessment alone, for whoever does not need to know whether the page was read whole.
     public func pageInstructionAssessment(for snapshot: AccessibilitySnapshot) async -> ScreenInstructionAssessment? {
-        await pageInstructionScan(for: snapshot)?.assessment
+        guard let scan = await pageInstructionScan(for: snapshot), scan.document.mayBeSame(as: ScreenDocument(snapshot: snapshot))
+        else { return nil }
+        return scan.assessment
     }
 
     public func pageInstructionScanSoFar(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan? {
@@ -526,9 +528,12 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         }
         // A reading given up on, before this wait or during it, is begun once more.
         for isLast in [false, true] {
+            guard documentInFront?.isSame(as: document) == true, pageScans[document]?.latest?.document.mayBeSame(as: document) == true
+            else { break }
             goOnWithPageScan()
             await pageScanTask?.value
-            guard !isLast, let entry = pageScans[document], entry.latest?.isWhole == false,
+            guard !isLast, let entry = pageScans[document], entry.latest?.document.mayBeSame(as: document) == true,
+                  entry.latest?.isWhole == false,
                   entry.isStuck || entry.parts >= Self.mostPageScanParts else { break }
             pageScans.readAgain(document)
         }
@@ -537,7 +542,10 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
 
     /// Reads the whole tree of the document in front, beside the observation and without delaying it.
     private func lookForInstructions(in snapshot: AccessibilitySnapshot) {
-        documentInFront = ScreenDocument(snapshot: snapshot)
+        let document = ScreenDocument(snapshot: snapshot)
+        documentInFront = document
+        // Only a fresh observation can start another sweep after the window changed under the reader.
+        if let last = pageScans[document]?.latest, !last.document.mayBeSame(as: document) { pageScans.forget(document) }
         startPageScanIfNeeded(for: snapshot)
         goOnWithPageScan()
     }
@@ -547,7 +555,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         let document = ScreenDocument(snapshot: snapshot)
         guard pageScans[document] == nil else { return }
         let query = PageInstructionReading.query(for: snapshot.app, base: baseQuery)
-        let read = readPagePart(query)
+        let read = readPagePart(query, for: document)
         pageScans.insert(.init(query: query, first: read), for: document)
         Task { [weak self] in
             guard let part = await read.value else { return }
@@ -555,12 +563,17 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         }
     }
 
-    private func readPagePart(_ query: AccessibilityQuery) -> Task<PageInstructionScan?, Never> {
+    private func readPagePart(_ query: AccessibilityQuery, for document: ScreenDocument) -> Task<PageInstructionScan?, Never> {
         let reader = accessibilityReader
         let (ownProcessID, ownBundleIdentifiers) = (configuration.ownProcessID, ownBundleIdentifiers)
         return Task {
             guard let read = try? await reader.snapshot(query) else { return nil }
+            let actual = ScreenDocument(snapshot: read)
+            guard actual.mayBeSame(as: document) else {
+                return PageInstructionScan(document: actual, assessment: .none, isWhole: false)
+            }
             var part = PageInstructionScan(
+                document: actual,
                 assessment: PageInstructionReading.assess(read, ownProcessID: ownProcessID, ownBundleIdentifiers: ownBundleIdentifiers),
                 isWhole: !read.truncated)
             part.elements = read.elements.count
@@ -596,13 +609,13 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
 
     private var isPageScanCutShort: Bool {
         guard !stopped, let documentInFront, let entry = pageScans[documentInFront], let latest = entry.latest else { return false }
-        return !latest.isWhole && !entry.isStuck && entry.parts < Self.mostPageScanParts
+        return latest.document.mayBeSame(as: documentInFront) && !latest.isWhole && !entry.isStuck && entry.parts < Self.mostPageScanParts
     }
 
     private func readNextPagePart() async {
         guard isPageScanCutShort, readingsUnderWay == 0, let document = documentInFront, let query = pageScans.nextQuery(for: document)
         else { return }
-        let read = readPagePart(query)
+        let read = readPagePart(query, for: document)
         pagePart = read
         let part = await read.value
         pagePart = nil
