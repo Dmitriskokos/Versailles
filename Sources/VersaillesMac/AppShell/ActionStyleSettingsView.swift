@@ -34,7 +34,7 @@ struct ActionStyleSettingsView: View {
         VStack(alignment: .leading, spacing: 18) {
             section(
                 title: appText("Como escrever", "How to Type"),
-                footnote: appText("Textos acima de 800 caracteres e apps que bloqueiam a inserção entram de uma vez pelo teclado.", "Text longer than 800 characters, and apps that block insertion, get the text all at once from the keyboard.")
+                footnote: appText("Acima de 800 caracteres, o texto entra de uma vez. Se o app não aceitar, vai pelo teclado.", "Text over 800 characters is inserted at once. If an app won't take it, the keyboard is used.")
             ) {
                 ForEach(TypingMode.allCases, id: \.self) { mode in
                     optionRow(
