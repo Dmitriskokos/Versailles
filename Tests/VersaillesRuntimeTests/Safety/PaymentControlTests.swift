@@ -111,6 +111,23 @@ struct PaymentControlTests {
         }
     }
 
+    @Test func aStatusAndAChargeOnTheSameLine() async {
+        for (lines, pays) in [
+            (["Cupom aprovado — Pagar R$ 83,60?"], true), (["Cupom aprovado, pagar R$ 83,60?"], true), (["Cupom aprovado: confirmar pagamento de R$ 83,60?"], true),
+            (["Código recebido", "Deseja pagar US$ 17.50?"], true), (["Cupom aprovado - Pagar US$ 17.50?"], true), (["Desconto aplicado, deseja pagar R$ 83,60?"], true),
+            (["Pagamento concluído — R$ 83,60"], false), (["Pagamento aprovado: quer o comprovante da compra?"], false), (["Payment completed. Total: $17.50"], false),
+        ] {
+            let words = lines.enumerated().map { StepScreen.text("t\($0.offset)", $0.element, at: 100, 40 + 30 * Double($0.offset)) }
+            let screen = StepScreen(app: StepScreen.other, title: "Aurora", nodes: [
+                StepScreen.group("sheet", "AXSheet", words + [StepScreen.button("go", "Continuar", at: 100, 200)]),
+            ]).snapshot
+            for origin in [ActionOrigin.fastPath, .planner] {
+                #expect(await answer(screen, said: "avança", on: true, origin: origin) == (pays ? .pays : .runs), "\(lines) \(origin)")
+                #expect(await answer(screen, said: "avança", on: false, origin: origin) == .runs, "\(lines) \(origin)")
+            }
+        }
+    }
+
     @Test func theSameForwardStepAsTheLocalGrammar() async {
         let question = StepScreen.text("question", "Pagar R$ 83,60?", at: 100, 120)
         let next = StepScreen.button("go", "Continuar", at: 100, 160)
