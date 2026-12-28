@@ -604,6 +604,7 @@ public struct ActionStep: Hashable, Codable, Sendable {
     package var resumesAPause: MediaKeyPause?
     /// A Play label alone needs silence and no evidence of progress right up to the press. Never decoded.
     package var silentPlayerFrame: Rect?
+    package var playerReadAt: Date?
     package var resumePosition: Int?
     /// The order left after this opening. Only the live turn owns these words, never the journal.
     package var remainingOrder: String?

@@ -30,6 +30,7 @@ extension TurnRouterEngine {
                 step.resumesAPause = pause
                 if case .silent = context.videoPlayback, let frame = video?.frame {
                     step.silentPlayerFrame = frame
+                    step.playerReadAt = snapshot.capturedAt
                     step.resumePosition = VideoPlayback.position(on: snapshot, in: frame)
                 }
                 return step

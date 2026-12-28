@@ -1308,8 +1308,11 @@ public struct ActionExecutor: Sendable {
             if let deletedItem { try await requireSame(deletedItem) }
             await tracker.use(.accessibility)
             if let resuming, let frame = resuming.silentPlayerFrame {
-                guard await VideoPlayback.stillOffersPlay(on: approvedTarget, frame: frame, from: resuming.resumePosition, reader: accessibility),
-                      await mediaPlayback?.isAudioPlaying() == false else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                if !VideoPlayback.recent(resuming.playerReadAt) {
+                    guard await VideoPlayback.stillOffersPlay(on: approvedTarget, frame: frame, from: resuming.resumePosition, reader: accessibility)
+                    else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                }
+                guard await mediaPlayback?.isAudioPlaying() == false else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
             }
             let element = try await pinElement(elementID, approvedTarget: approvedTarget)
             try Task.checkCancellation()

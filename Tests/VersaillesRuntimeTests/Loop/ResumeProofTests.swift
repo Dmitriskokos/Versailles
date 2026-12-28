@@ -179,6 +179,14 @@ struct ResumeProofTests {
         }
     }
 
+    @Test func controlsAreFreshForLessThanAQuarterSecond() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        #expect(VideoPlayback.recent(now.addingTimeInterval(-0.249), at: now))
+        #expect(!VideoPlayback.recent(now.addingTimeInterval(-0.250), at: now))
+        #expect(!VideoPlayback.recent(now.addingTimeInterval(1), at: now))
+        #expect(!VideoPlayback.recent(nil, at: now))
+    }
+
     @Test(arguments: systems, [false, true])
     func silenceIsCheckedAtTheButton(system: HostSystem, english: Bool) async throws {
         let browser = VideoBrowser(kind: .chrome, english: english)
@@ -194,6 +202,23 @@ struct ResumeProofTests {
             Issue.record("Expected the play button")
             return
         }
+        var fresh = screen
+        fresh.capturedAt = Date()
+        let recent = try await engine.route(transcript: transcript, snapshot: fresh, screenImage: nil, context: context, speculated: nil)
+        guard case let .steps(fast, _, _) = recent, let quick = fast.first else {
+            Issue.record("Expected a recent Play button")
+            return
+        }
+        for (changed, sound) in [(false, false), (true, false), (false, true)] {
+            let live = changed ? await VideoStand(.init(browser: browser, second: 60, plays: true), time: PassingTime()).snapshot : screen
+            let reader = FakeAccessibilityReader(snapshots: [live], frontmost: screen.app)
+            let executor = ActionExecutor(input: FakeInputDriver(), applications: FakeApplicationController(runningApplications: [screen.app]),
+                                          accessibility: reader, mediaPlayback: FakeMediaPlayback(playing: sound), system: system)
+            let result = await executor.executeStep(quick, approvedTarget: button)
+            #expect(reader.recordedQueries().isEmpty)
+            #expect(result.effectApplied == (!changed && !sound))
+        }
+
         let unavailable = LiveTreeAccessibilityReader(app: screen.app, nodes: [.init(key: "play", element: button)])
         let approved = unavailable.capture().elements[0]
         unavailable.withState { $0.snapshotError = .system(operation: "snapshot", code: 1) }

@@ -174,6 +174,12 @@ enum VideoPlayback: Hashable, Sendable {
         return ScreenIntentResolver.mediaPosition(in: player)
     }
 
+    /// A recent view of the controls still needs a live button and fresh silence, but no second page walk.
+    static func recent(_ reading: Date?, at now: Date = Date()) -> Bool {
+        guard let reading else { return false }
+        return (0..<0.250).contains(now.timeIntervalSince(reading))
+    }
+
     /// A controls-only reading can omit the video surface. Use its original bounds and leave the pinned references intact.
     static func stillOffersPlay(on button: ScreenElement?, frame: Rect, from start: Int?, reader: any AccessibilityReader) async -> Bool {
         guard let button else { return false }
