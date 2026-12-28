@@ -77,6 +77,51 @@ struct AppAnswerTests {
         #expect(await harness.executor.executedSteps.isEmpty)
     }
 
+    /// One request read through what the app puts in the place of what the model wrote, and what the loop said of it.
+    private func swapped(_ step: PlannedStep, _ said: String, isCopied: Bool = false) async throws -> (first: PlannedStep?, log: [String]) {
+        var first: PlannedStep?
+        for try await read in UncertainAnswer.searched(makePlannedStream([step]), for: said, generation: 1) where first == nil { first = read }
+        let lines = VideoSession.Lines(), reads = VideoSession.Lines()
+        let harness = LoopTestHarness(
+            router: FakeTurnRouter { _, _ in .planner(stream: UncertainAnswer.searched(makePlannedStream([step]), for: said, generation: 1)) },
+            diagnostics: { lines.add($0) }, // Changed by the time it is looked at again, when something was copied.
+            clipboardChanges: { reads.add(""); return isCopied ? reads.all.count : 0 })
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked(said))
+        _ = await waitUntil { await harness.coordinator.state == .idle }
+        await harness.coordinator.stop()
+        return (first, lines.all)
+    }
+
+    private static let refusals = [
+        ("copia o que a Ana me mandou", "Não consigo ver a mensagem."), ("copy what Sam sent me", "I can't see the message."),
+        ("copia a mensagem da Ana", "Não consigo ver a mensagem."), ("copy the message from Sam", "I can't see the message."),
+    ]
+
+    /// The sentence is the app's, and nothing was copied all the same.
+    @Test(arguments: refusals)
+    func aRefusalSwappedForTheAppsSentenceStillChecksTheCopy(_ said: String, _ refusal: String) async throws {
+        let (first, log) = try await swapped(.control(.answer(PlannerAnswer(text: refusal))), said)
+        #expect(first == .control(.answer(PlannerAnswer(text: SpokenMessages.notFoundOnTheScreen(), byTheApp: true))), "\(String(describing: first))")
+        #expect(log.contains { $0.contains("end doubted reason=nothing-copied") }, "\(log)")
+    }
+
+    /// The same where a search for words that only point is answered as not understood.
+    @Test(arguments: [("copia a idade dele", "idade dele"), ("copy his age", "his age")])
+    func aLooseSearchSwappedForTheAppsSentenceStillChecksTheCopy(_ said: String, _ words: String) async throws {
+        let page = try #require(SearchSites.webSearchPage(for: words))
+        let (first, log) = try await swapped(.action(LoopTestFixtures.step(.openURL(page), origin: .planner)), said)
+        #expect(first == .control(.appCannot(SpokenMessages.requestNotUnderstood(heard: said))), "\(String(describing: first))")
+        #expect(log.contains { $0.contains("end doubted reason=nothing-copied") }, "\(log)")
+    }
+
+    /// Something was copied, or nothing was to be: the app's sentence ends the request.
+    @Test(arguments: [("copia o que a Ana me mandou", true), ("copy what Sam sent me", true), ("o que a Ana me mandou?", false),
+                      ("what did Sam send me?", false)])
+    func theAppsSentenceEndsWhatLeftNothingUndone(_ said: String, _ isCopied: Bool) async throws {
+        let (_, log) = try await swapped(.control(.answer(PlannerAnswer(text: "Não consigo ver a mensagem."))), said, isCopied: isCopied)
+        #expect(!log.contains { $0.contains("doubted") }, "\(log)")
+    }
+
     /// A sum asked with the calculator in front is worked out by the app, and its display still shows another number.
     @Test(arguments: ["quanto é 12 vezes 8?", "what is 12 times 8?"])
     func aSumOfTheAppStandsOverTheCalculator(_ said: String) async {
