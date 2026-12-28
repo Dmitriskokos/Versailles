@@ -89,7 +89,7 @@ struct PrivateQuestionTests {
     func theModelDoesNotSearchForIt(_ request: String) async throws {
         for page in ["https://www.google.com/search", "https://google.com/search"] {
             let said = try await told(request, [try Self.search(request, on: page), .control(.done)])
-            #expect(said == [.control(.answer(PlannerAnswer(text: SpokenMessages.notFoundOnTheScreen(), byTheApp: true))), .control(.done)])
+            #expect(said == [.control(.answer(PlannerAnswer(text: SpokenMessages.notFoundOnTheScreen()))), .control(.done)])
         }
         // The app that keeps them is opened, and so is their mail on the web.
         let mail = PlannedStep.action(LoopTestFixtures.step(.openURL(try #require(URL(string: "https://mail.google.com/mail/u/0/#search/ana"))), origin: .planner))

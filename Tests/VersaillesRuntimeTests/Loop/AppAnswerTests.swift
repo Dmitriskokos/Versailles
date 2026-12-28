@@ -60,6 +60,23 @@ struct AppAnswerTests {
         #expect(!own.contains { $0.contains("doubted") }, "\(own)")
     }
 
+    /// The model tried the web for what is the person's own, and is answered that it was not found. What is asked was to copy it,
+    /// and nothing was copied: the model still gets its one more round, to find it on the screen.
+    @Test(arguments: ["copia o que a Ana me mandou", "copy what Sam sent me"])
+    func aSearchKeptOffTheWebStillGetsTheRound(_ said: String) async throws {
+        let page = try #require(SearchSites.webSearchPage(for: "contrato"))
+        let search = PlannedStep.action(LoopTestFixtures.step(.openURL(page), origin: .planner))
+        let lines = VideoSession.Lines()
+        let harness = LoopTestHarness(
+            router: FakeTurnRouter { _, _ in .planner(stream: UncertainAnswer.searched(makePlannedStream([search]), for: said, generation: 1)) },
+            diagnostics: { lines.add($0) }, clipboardChanges: { 0 })
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked(said))
+        _ = await waitUntil { await harness.coordinator.state == .idle }
+        await harness.coordinator.stop()
+        #expect(lines.all.contains { $0.contains("end doubted reason=nothing-copied") }, "\(lines.all)")
+        #expect(await harness.executor.executedSteps.isEmpty)
+    }
+
     /// A sum asked with the calculator in front is worked out by the app, and its display still shows another number.
     @Test(arguments: ["quanto é 12 vezes 8?", "what is 12 times 8?"])
     func aSumOfTheAppStandsOverTheCalculator(_ said: String) async {

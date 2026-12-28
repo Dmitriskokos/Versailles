@@ -335,7 +335,8 @@ enum UncertainAnswer {
                 for try await step in stream {
                     if case let .action(action) = step, case let .openURL(page) = action.action, let words = wordsSearched(page) {
                         if isTheirs {
-                            continuation.yield(.control(.answer(PlannerAnswer(text: SpokenMessages.notFoundOnTheScreen(), byTheApp: true))))
+                            // Not marked as the app's: a copy still to be made, or a screen the model has just left, gets it one more round.
+                            continuation.yield(.control(.answer(PlannerAnswer(text: SpokenMessages.notFoundOnTheScreen()))))
                             continue
                         }
                         if searchesForNothingSaid(words, in: request) { continue }
