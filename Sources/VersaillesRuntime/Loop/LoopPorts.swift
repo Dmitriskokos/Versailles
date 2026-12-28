@@ -186,7 +186,7 @@ public struct RoutingContext: Sendable {
     /// Evidence for the play button that a bare resume would press.
     var videoPlayback = VideoPlayback.noButton
     /// The programs a pause of the app is held to (`PendingPause`). Read for a bare "continua" only.
-    var pausedPrograms: Set<Int32>?
+    var mediaKeyPause: MediaKeyPause?
     /// A player of the person that is open. Read only for "continua" said alone.
     var openPlayer: OpenPlayer?
     /// The line of the last request of an earlier turn, only while `RecentRequest.window` has not passed since it ran:

@@ -933,6 +933,10 @@ public actor SessionCoordinator {
         timeSource: TextModelWaitClock
     ) {
         self.timeSource = timeSource
+        var dependencies = dependencies
+        if let probe = dependencies.mediaPlayback {
+            dependencies.mediaPlayback = PlaybackAfterPause(probe: probe, pause: dependencies.recentRequest.pause)
+        }
         self.dependencies = dependencies
         self.configuration = configuration
         self.system = system
@@ -3935,6 +3939,7 @@ public actor SessionCoordinator {
         turnSawItStarted = false
         turnAwaitsItsBar = false
         turnSkip = nil
+        if pausesPlayer { dependencies.recentRequest.pause.spend() }
         noteWhatIsAsked(continuedQuestion == nil && !pausesPlayer ? transcript : nil)
         turnEarlier = whatCameBefore(transcript)
         turnTexts = turnEarlier.compactMap(\.text)
@@ -4328,9 +4333,9 @@ public actor SessionCoordinator {
         }
         if FastPathEngine().saysResumeAlone(transcript) {
             routingContext.openPlayer = await openPlayer()
-            routingContext.pausedPrograms = dependencies.recentRequest.pause.held(open: await openPrograms(), player: routingContext.openPlayer)
+            routingContext.mediaKeyPause = dependencies.recentRequest.pause.held(open: await openPrograms(), player: routingContext.openPlayer, now: timeSource.now)
             routingContext.videoPlayback = await VideoPlayback.read(
-                on: observation.snapshot, audioPlaying: routingContext.audioPlaying, system: system, clock: timeSource,
+                on: observation.snapshot, audioPlaying: routingContext.audioPlaying, system: system, clock: timeSource, previous: dependencies.recentRequest.pause.previousButton,
                 read: { await self.treeAsItIs()?.snapshot })
             try Task.checkCancellation()
         }
@@ -8722,7 +8727,9 @@ public actor SessionCoordinator {
 
         // 4. Record in journal regardless of outcome.
         await dependencies.journal.record(executionResult)
-        if executionResult.outcome == .success { await noteThePause(step.action, heard: heardBeforeTheKey) }
+        if executionResult.outcome == .success, executionResult.effectApplied {
+            await noteThePause(step.action, target: target, heard: heardBeforeTheKey)
+        }
         if continuousRunGeneration == generation, executionResult.outcome == .success {
             continuousGlide?.wheel = executionResult.wheelPoint.flatMap { point in
                 gateContext.focusedApp.map { ContinuousGlide.Wheel(point: point, app: $0) }
@@ -8813,6 +8820,15 @@ public actor SessionCoordinator {
         if let reason = executionResult.outOfReach {
             currentObservation = nil
             return await stopOutOfReach(reason, generation: generation)
+        }
+
+        if step.resumesAPlayer, executionResult.outcome != .success, !executionResult.effectApplied {
+            let answer = PlannerAnswer(text: SpokenMessages.pauseUnknown(), readsScreen: false)
+            if let shown = await showAnswer(answer, isComplete: true, generation: generation) {
+                turnReply = .answered(shown)
+                await speakReply(shown, generation: generation)
+            }
+            return .stopTurnCleanly
         }
 
         return await readAfter(
@@ -9028,6 +9044,7 @@ public actor SessionCoordinator {
         case .some: false
         case nil: request.map { PlaybackRequest.asks($0.text, opened: []) } ?? false
         }
+        if turnIsMedia, request.map(FastPathEngine().saysResumeAlone) != true { dependencies.recentRequest.pause.spend() }
         turnFollowUpLine = decision.flatMap { FollowUpRequest.line(of: $0, saying: request?.text ?? "") }
     }
 
@@ -9039,20 +9056,23 @@ public actor SessionCoordinator {
     }
 
     /// The players and browsers that are open.
-    private func openPrograms() async -> Set<Int32> {
-        let running = (try? await dependencies.applications?.runningApplications()) ?? []
+    private func openPrograms() async -> Set<Int32>? {
+        guard let running = try? await dependencies.applications?.runningApplications() else { return nil }
         return Set(running.filter {
             KnownApplications.isPlayer($0.bundleID, on: system) || KnownApplications.isBrowser($0.bundleID, on: system)
         }.map(\.pid))
     }
 
     /// What the play key left paused, for a "continua" to come; what resumes it spends it.
-    private func noteThePause(_ action: Action, heard: Bool?) async {
+    private func noteThePause(_ action: Action, target: ScreenElement?, heard: Bool?) async {
         let isKey = action == ScreenIntentResolver.mediaKey
         if isKey, !turnGoesOn, turnIntent == .media(.pause) || heard == true {
-            dependencies.recentRequest.pause.keep(await openPrograms())
+            let pausedAt = timeSource.now()
+            dependencies.recentRequest.pause.keep(await openPrograms() ?? [], at: pausedAt, heard: heard == true)
         } else if isKey || turnGoesOn && AfterStep.isClick(action) {
             dependencies.recentRequest.pause.spend()
+        } else if AfterStep.isClick(action) {
+            dependencies.recentRequest.pause.pressed(action, target: target, on: currentObservation?.snapshot)
         }
     }
 

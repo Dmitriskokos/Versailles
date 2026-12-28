@@ -11,7 +11,7 @@ struct BareResumeTests {
     @Test("the stopped video plays by its own button", arguments: VideoBrowser.all)
     func plays(browser: VideoBrowser) async {
         for text in ["continua", "toca", "continue"] {
-            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false))
+            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false, alwaysSaysPlay: true, saysItIsDown: true))
             #expect(did.done == ["video-play"] && did.plays && did.errors.isEmpty && did.asked == 0, "\(text) \(did)")
         }
     }
@@ -49,7 +49,7 @@ struct BareResumeTests {
     }
 
     /// The person expects an open player that is stopped to go on.
-    @Test(arguments: [(OpenPlayer.open, false), (.stopped, false), (.stopped, nil)] as [(OpenPlayer, Bool?)])
+    @Test(arguments: [(OpenPlayer.stopped, false), (.stopped, nil)] as [(OpenPlayer, Bool?)])
     func anOpenPlayerGoesOn(player: OpenPlayer, sound: Bool?) async throws {
         for text in ["continua", "toca"] {
             let did = try await route(text, sound: sound, player: player)
@@ -64,9 +64,10 @@ struct BareResumeTests {
         #expect(did.keys.isEmpty && did.said == SpokenMessages.alreadyPlaying(), "\(did)")
     }
 
-    @Test func aPlayerThatCannotBeHeardOfGetsNoKey() async throws {
-        let did = try await route("continua", sound: nil, player: .open)
-        #expect(did.keys.isEmpty && did.said == nil, "\(did)")
+    @Test(arguments: [false, nil] as [Bool?])
+    func aPlayerThatCannotBeHeardOfGetsNoKey(sound: Bool?) async throws {
+        let did = try await route("continua", sound: sound, player: .open)
+        #expect(did.keys.isEmpty && did.said == SpokenMessages.pauseUnknown(), "\(did)")
     }
 
     /// As on a screen with no video: whoever reads it decides, for the play key would open the music application.
@@ -81,13 +82,17 @@ struct BareResumeTests {
     }
 
     @Test(arguments: ["continua", "toca"])
-    func aPauseOfTheAppIsGoneOnWith(text: String) async throws {
+    func anExpiredPauseGivesAnAnswer(text: String) async throws {
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
-        context.pausedPrograms = [7]
+        context.mediaKeyPause = MediaKeyPause(programs: [7]) { _ in false }
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil, context: context, speculated: nil)
-        guard case let .steps(steps, _, _) = decision else { Issue.record("\(decision)"); return }
-        #expect(steps.map(\.action) == [ScreenIntentResolver.mediaKey] && steps.first?.resumesAPause == [7])
+        guard case let .planned(stream, _) = decision else { Issue.record("\(decision)"); return }
+        var said: String?
+        for try await step in stream {
+            if case let .control(.answer(answer)) = step { said = answer.text }
+        }
+        #expect(said == SpokenMessages.pauseUnknown())
     }
 
     /// With no video in sight, a button that plays or goes on may be what the word asks for.
@@ -109,8 +114,8 @@ struct BareResumeTests {
     }
 
     /// A stopped player that is told to play needs no key: the key might go to the video of a page.
-    @Test(arguments: [(PlayResult.started, 0), (.alreadyPlaying, 0), (.failed, 1)])
-    func thePlayerIsAskedBeforeTheKey(answers: PlayResult, keys: Int) async {
+    @Test(arguments: [PlayResult.started, .alreadyPlaying, .failed, .unavailable])
+    func thePlayerIsAskedWithoutAKey(answers: PlayResult) async {
         let input = FakeInputDriver()
         let executor = ActionExecutor(input: input, applications: FakeApplicationController(runningApplications: [Self.blank.app]), accessibility: FakeAccessibilityReader(snapshots: [Self.blank], frontmost: Self.blank.app),
                                       players: Players(answers: answers))
@@ -119,7 +124,7 @@ struct BareResumeTests {
         var page = Self.blank.elements[1]
         page.app = Self.blank.app
         let did = await executor.execute(step, approvedTarget: page)
-        #expect(did == .success && input.recordedPrimitives().count == keys, "\(input.recordedPrimitives())")
+        #expect((did == .success) == (answers == .started || answers == .alreadyPlaying) && input.recordedPrimitives().isEmpty, "\(input.recordedPrimitives())")
     }
 
     private struct Players: PlayerTelling {
@@ -128,7 +133,7 @@ struct BareResumeTests {
         func play() async -> PlayResult { answers }
     }
 
-    /// The whole loop: "pausa a música" presses the key, and "continua" after it presses it again, and only then.
+    /// The whole loop: "pausa a música" presses the key, and the same browser is still open.
     @Test func afterTheSoundWasPaused() async {
         let key = [ScreenIntentResolver.mediaKey]
         let browser = FakeApplicationController(runningApplications: [Self.blank.app])
@@ -139,7 +144,7 @@ struct BareResumeTests {
     }
 
     /// The whole loop reads the programs that are open: with no player among them no key goes, or the music application would open.
-    @Test(arguments: [("com.spotify.client", false, 1), ("com.tidal.desktop", false, 1), ("com.apple.Safari", false, 0),
+    @Test(arguments: [("com.spotify.client", false, 0), ("com.tidal.desktop", false, 0), ("com.apple.Safari", false, 0),
                       ("com.spotify.client", true, 0)])
     func theOpenProgramsSayWhetherAPlayerIsThere(program: String, sound: Bool, keys: Int) async {
         let open = FakeApplicationController(runningApplications: [AppRef(bundleID: program, name: "X", pid: 7)])

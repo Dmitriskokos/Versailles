@@ -25,7 +25,7 @@ struct RouterSessionContextTests {
         full.earlier = [.init(said: "abre o Safari", outcome: .did(["open \"Safari\""]))]
         full.plannerHint = "App fact"
         full.videoPlayback = .playing
-        full.pausedPrograms = [7]
+        full.mediaKeyPause = MediaKeyPause(programs: [7]) { _ in true }
         full.openPlayer = .open
         full.openedByThisRequest = AppRef(bundleID: "com.example.sums", name: "Calc", pid: 1)
 

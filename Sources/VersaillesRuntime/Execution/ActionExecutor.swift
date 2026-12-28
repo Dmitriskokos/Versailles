@@ -688,14 +688,12 @@ public struct ActionExecutor: Sendable {
             if Self.mayBeOfAWindow(step.action) { await self.forgetWindows() }
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
-                // Its own player is asked directly: the key goes to whichever the system saw last, the video of a page included.
-                if step.resumesAPlayer, let told = await self.players?.play() {
-                    switch told {
+                // A process can host several tabs. Never let a failed or missing direct command turn into a global toggle.
+                if step.resumesAPlayer, step.resumesAPause == nil, step.action == ScreenIntentResolver.mediaKey {
+                    switch await self.players?.play() {
                     case .started: return await tracker.markEffectApplied()
-                    // It went on by itself meanwhile: the key would stop it.
                     case .alreadyPlaying: return
-                    case .unavailable: throw VersaillesError.unsupported(SpokenMessages.nothingToResume())
-                    case .failed: break
+                    case .failed, .unavailable, nil: throw VersaillesError.unsupported(SpokenMessages.pauseUnknown())
                     }
                 }
                 do {
@@ -714,7 +712,7 @@ public struct ActionExecutor: Sendable {
                         mayHover: BarGoal(of: step, on: approvedTarget) == nil,
                         deleting: step.deletedItem,
                         isForItsWindow: step.isForItsWindow,
-                        resuming: step.resumesAPlayer || step.resumesAPause != nil ? step : nil,
+                        resuming: step.resumesAPlayer ? step : nil,
                         style: style,
                         tracker: tracker,
                         pointer: pointer
@@ -1053,19 +1051,6 @@ public struct ActionExecutor: Sendable {
     private static let seekReads = 20
     private static let seekTolerance = 3
 
-    /// Focus may have taken time: whether what `step` goes on with is still stopped, just before the key that toggles.
-    private func isStillStopped(for step: ActionStep) async -> Bool {
-        if let programs = step.resumesAPause {
-            guard await mediaPlayback?.isAudioPlaying() == false, await players?.openPlayer() != .playing,
-                  let running = try? await applications.runningApplications() else { return false }
-            return programs.isSubset(of: Set(running.map(\.pid)))
-        }
-        if let players { return await players.openPlayer() == .stopped }
-        guard system != .linux, await mediaPlayback?.isAudioPlaying() == false,
-              let running = try? await applications.runningApplications() else { return false }
-        return running.contains { KnownApplications.isPlayer($0.bundleID, on: system) }
-    }
-
     private func performAction(
         _ action: Action,
         scrollPoint: Point?,
@@ -1258,9 +1243,15 @@ public struct ActionExecutor: Sendable {
             let key = await asThisMacTakesIt(combo, in: app)
             try Task.checkCancellation()
             await tracker.use(.keys)
-            if let resuming {
-                guard await isStillStopped(for: resuming) else { throw VersaillesError.unsupported(SpokenMessages.nothingToResume()) }
+            if let pause = resuming?.resumesAPause {
+                guard let running = try? await applications.runningApplications() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                guard pause.programs.isSubset(of: Set(running.map(\.pid))), await players?.openPlayer() != .playing else {
+                    _ = pause.take()
+                    throw VersaillesError.unsupported(SpokenMessages.pauseUnknown())
+                }
+                let allowed = pause.allows(await mediaPlayback?.isAudioPlaying())
                 try Task.checkCancellation()
+                guard allowed, pause.take() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
             }
             try await input.execute(.press(key))
             await tracker.markEffectApplied()
@@ -1315,9 +1306,17 @@ public struct ActionExecutor: Sendable {
 
         case let .performElementAction(elementID, name):
             if let deletedItem { try await requireSame(deletedItem) }
+            await tracker.use(.accessibility)
+            if let resuming, let frame = resuming.silentPlayerFrame {
+                if !VideoPlayback.recent(resuming.playerReadAt) {
+                    guard await VideoPlayback.stillOffersPlay(on: approvedTarget, frame: frame, from: resuming.resumePosition, reader: accessibility)
+                    else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                }
+                guard await mediaPlayback?.isAudioPlaying() == false else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+            }
             let element = try await pinElement(elementID, approvedTarget: approvedTarget)
             try Task.checkCancellation()
-            await tracker.use(.accessibility)
+            if resuming != nil, !VideoPlayback.stillPaused(element) { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
             if let titles = ItemDeletion.menuTitles(for: name) {
                 // The menu takes what is chosen now, which has to be the very item that was judged.
                 guard element.isSelected else { throw ApprovedElementError.changed(elementID, attribute: "selection") }
