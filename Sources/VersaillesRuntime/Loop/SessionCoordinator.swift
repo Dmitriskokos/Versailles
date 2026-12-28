@@ -3364,8 +3364,13 @@ public actor SessionCoordinator {
     ) async {
         defer { returnedTurnGeneration = generation }
         var transcript = transcript, preparedRoute = preparedRoute
-        turnPlaces = openingOfThisSentence(transcript).flatMap { opening in
+        let openedBefore = openingOfThisSentence(transcript)
+        turnPlaces = openedBefore.flatMap { opening in
             WindowRequest.onlyPlaces(opening.app, transcript.text, applications: applicationResolver, on: system) ? opening : nil
+        }
+        // Also with another window asked for after it.
+        let placedFirst = openedBefore.flatMap { opening in
+            turnPlaces != nil || WindowRequest.placesUnnamedFirst(transcript.text, on: system) ? opening : nil
         }
         let wentBack: (taken: OpeningTakenBack, stillOpen: String?)?
         do throws(ScreenOutOfReach) {
@@ -3428,6 +3433,8 @@ public actor SessionCoordinator {
             // "Abre as Notas" ran, and "cria uma nota…" is for what may still be opening.
             (turnOpenedApplication, turnLaunchedIt) = (opened, spoken?.launched == true)
         }
+        // "Abre o Notas", a pause, "e coloca ele na direita": what that opened is what goes there, waited for as in one piece.
+        if wentBack == nil, let placedFirst { (turnOpenedApplication, turnLaunchedIt) = (placedFirst.app, placedFirst.launchedSince != nil) }
         turnRefusedOpenItem = nil
         turnWithheldKinds = WithheldRequestData.kinds(in: answeredText)
         turnWithheldDataNotice = SpokenMessages.withheldData(turnWithheldKinds)
