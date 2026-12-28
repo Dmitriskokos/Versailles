@@ -317,7 +317,7 @@ public enum WakeSettingsText {
 
     public static func voiceTooLow(preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
         let names = SystemNames.on(system)
-        let page = system == .mac ? (pt: "Som", en: "Sound") : (pt: "Sistema › Som", en: "System › Sound")
+        let page = system == .windows ? (pt: "Sistema › Som", en: "System › Sound") : (pt: "Som", en: "Sound")
         return pick("Sua voz chega baixa. Aumente a entrada em \(names.systemSettings) › \(page.pt).",
                     "Your voice comes in low. Raise the input in \(names.englishSystemSettings) › \(page.en).", preferredLanguages)
     }
