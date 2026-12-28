@@ -118,3 +118,46 @@ struct WhoSpokeGateTests {
         }
     }
 }
+
+/// A model's drag runs with no question only when the reading shows that it takes the window in front by its bar and leaves it on a screen.
+@Suite("A drag that only moves the window")
+struct WindowDragGateTests {
+    private static let app = AppRef(bundleID: "ai.x.grok", name: "Grok", pid: 5)
+    private static func element(_ id: String, _ role: ElementRole, _ frame: Rect?, parent: String? = "w") -> ScreenElement {
+        ScreenElement(id: ElementID(rawValue: id), role: role, rawRole: "AX", frame: frame, parent: parent.map { ElementID(rawValue: $0) }, app: app)
+    }
+    private static let window = element("w", .window, Rect(x: 100, y: 50, width: 800, height: 600), parent: nil)
+    private static let text = element("t", .textArea, Rect(x: 100, y: 120, width: 800, height: 500))
+
+    private func allows(
+        _ elements: [ScreenElement] = [window, text], truncated: Bool = false, start: String? = "w", from: Point = Point(x: 400, y: 62),
+        to: Point = Point(x: 900, y: 62), screens: [Rect] = [Rect(x: 0, y: 0, width: 1440, height: 900)]
+    ) async -> Bool {
+        var context = StepGateContext(
+            snapshot: AccessibilitySnapshot(app: Self.app, windowTitle: "projeto", elements: elements, capturedAt: Date(), truncated: truncated),
+            focusedApp: Self.app, screenTextInPrompt: true, userRequestText: "joga essa janela pra direita", turnID: UUID(), speaker: .anyone)
+        context.resolvedElement = elements.first { $0.id.rawValue == start }
+        context.dragStartElementID = start.map { ElementID(rawValue: $0) }
+        context.screens = screens
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), system: .mac)
+        return await gate.evaluate(step: ActionStep(id: UUID(), action: .drag(from: from, to: to), origin: .planner), context: context) == .allow
+    }
+
+    @Test func theBarOfTheWindowInFront() async {
+        #expect(await allows())
+        // An empty toolbar is part of the bar.
+        #expect(await allows([Self.window, Self.element("b", .toolbar, Rect(x: 100, y: 50, width: 800, height: 40)), Self.text]))
+    }
+
+    @Test func whateverTheReadingDoesNotShowStillAsks() async {
+        #expect(await !allows(truncated: true))
+        #expect(await !allows([Self.window]), "nothing of what is inside the window was read")
+        #expect(await !allows([Self.window, Self.element("a", .tab, Rect(x: 350, y: 52, width: 100, height: 30)), Self.text]), "a tab is there")
+        #expect(await !allows([Self.window, Self.element("a", .tab, nil), Self.text]), "nobody knows where the tab is")
+        #expect(await !allows(start: nil))
+        #expect(await !allows(start: "t"))
+        #expect(await !allows(from: Point(x: 400, y: 100)))
+        #expect(await !allows(to: Point(x: 3000, y: 62)))
+        #expect(await !allows(screens: []))
+    }
+}

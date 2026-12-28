@@ -8393,7 +8393,8 @@ public actor SessionCoordinator {
             resolvedElement: (deletingKeyLanding?.judged ?? resolvedElement ?? pointHitElement(Self.preferredPointHit(in: pointHits)) ?? dragged[0])
                 .map { ListItemName.named($0, in: currentObservation?.snapshot) },
             screenTextInPrompt: screenTextInPrompt,
-            pointHits: pointHits
+            pointHits: pointHits,
+            dragStart: endpointHits.first??.id
         )
         let isAnItem = step.rationale == ItemDeletion.rationale
         if isAnItem, let turnChosenName, gateContext.again?.selectedItems == nil {
@@ -9823,7 +9824,8 @@ public actor SessionCoordinator {
         for step: ActionStep,
         resolvedElement: ScreenElement?,
         screenTextInPrompt: Bool,
-        pointHits: [ObservedHit] = []
+        pointHits: [ObservedHit] = [],
+        dragStart: ElementID? = nil
     ) async -> StepGateContext {
         let observation = currentObservation
         let snapshot = observation?.snapshot
@@ -9903,6 +9905,16 @@ public actor SessionCoordinator {
             Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0)
         } ?? false
         context.frontApplicationWasCopiedFromByThisRequest = turnCopiedIn.map { Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0) } ?? false
+        if case .press = step.action, let front = (metadata?.focusedApp ?? snapshot?.app)?.bundleID, let applicationResolver,
+           let name = ConfirmationCategoryPolicy.nameToClose(in: currentRequestText) {
+            context.frontApplicationWasNamedToClose = name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
+                : CommandGrammar(appResolver: applicationResolver, system: system).applicationSaidToClose(name)?.bundleID
+                    .caseInsensitiveCompare(front) == .orderedSame
+        }
+        if case .drag = step.action {
+            context.dragStartElementID = dragStart
+            context.screens = await dependencies.executor.pointerSurroundings().screens
+        }
         context.linkAddress = enrichment?.linkAddress
         context.again = enrichment?.again
         context.followsSensitiveApplication = sensitiveApplicationSeenAt.map {

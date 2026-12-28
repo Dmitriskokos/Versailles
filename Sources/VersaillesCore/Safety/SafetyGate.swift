@@ -243,10 +243,21 @@ public struct SafetyGate: Sendable {
             verdict = .allow
             preferenceChanged = true
         }
+        // The program closes and keeps what was not saved by asking about it itself.
+        if verdict == .confirm, !strongContamination, step.origin != .untrusted, let asksBefore, !asksBefore.contains(.closeOrQuit),
+           requestText != nil, context.target.isNamedToClose, closesTheNamedProgram(step, context: context, reasons: reasons, speaker: speaker, asksBefore: asksBefore) {
+            verdict = .allow
+            preferenceChanged = true
+        }
         // Nobody is sure that it is the item asked for.
         if verdict == .allow, step.mayBeAnotherItem || asAQuestion {
             verdict = .confirm
             preferenceChanged = true
+        }
+        // Where a window is and how big shows at once and is undone by hand: whoever spoke and whatever was read, nobody is asked.
+        if verdict == .confirm, step.origin != .untrusted, Self.onlyPlacesTheWindow(
+            step.action, in: context.target, reasons: reasons, isInDoubt: strongContamination || step.mayBeAnotherItem || asAQuestion) {
+            verdict = .allow
         }
         // "Concluir" that pays is "Pagar" by another name: the same risk and the same question. That it sends something too stays, for what is sent to
         // be the same when the answer comes. "Responder" beside a payment still sends an answer.
@@ -331,6 +342,44 @@ public struct SafetyGate: Sendable {
             return .confirm
         }
         return base
+    }
+
+    /// The keys that put the window somewhere or fill the screen with it, and a drag that was found to only move it. The keys run whatever
+    /// was read; the drag is a pointer at a place read from the screen, and any doubt about it keeps the question.
+    private static func onlyPlacesTheWindow(_ action: Action, in target: TargetContext, reasons: [SafetyReason], isInDoubt: Bool) -> Bool {
+        switch action {
+        case let .press(combo):
+            // "Fill" on a Mac has the keys that fill the screen on the other systems. A terminal may be typed them, so there it asks as before.
+            return (WindowPlace.allCases.map(\.command) + [.maximizeWindow]).contains { $0.keys(on: target.system) == [combo] }
+                || target.system == .mac && !target.isShellSurface && combo == KeyCombo(.f, [.control, .function])
+        case .drag:
+            return target.dragMovesTheFrontWindow && !isInDoubt && !target.isFocusedElementSecure && !target.isSecureTextField
+                && Set(reasons).isSubset(of: [.contaminatedSession])
+        default:
+            return false
+        }
+    }
+
+    /// Cmd+Q on the program the person named, or Cmd+W outside a terminal: there it may end one tab with something running, and on a PC the
+    /// terminal takes Ctrl+W to erase a word.
+    private func closesTheNamedProgram(
+        _ step: ActionStep, context: SafetyContext, reasons: [SafetyReason], speaker: RequestSpeaker, asksBefore: Set<ConfirmationCategory>
+    ) -> Bool {
+        let target = context.target
+        guard case let .press(combo) = step.action, combo.modifiers == [.command], combo.key == "q" || combo.key == "w" && !target.isShellSurface,
+              let app = target.app, speaker != .loudspeaker, speaker != .overheard,
+              // The window that asks whether to shut down or log out is its own application on a Mac.
+              app.bundleID != "com.apple.loginwindow",
+              !target.isSystemSecurityDialog, !target.isOwnConfirmationUI, ComputerPower.ended(by: step.action, target) == nil,
+              !(target.isShellSurface && asksBefore.contains(.terminalAndSystemSettings)) else { return false }
+        var own = Set(reasons)
+        if target.isShellSurface {
+            // The key is judged by the line left in the terminal, which quitting does not run. The line about installers is still kept.
+            let line = Set(RiskClassifier.classifyShellInput(step: step, context: context, policy: policy).1)
+            if line.contains(.install), asksBefore.contains(.passwordManagersAndInstallers) { return false }
+            own.subtract(line)
+        }
+        return own.isSubset(of: [.contaminatedSession, .possibleDataLoss, .unknownTarget])
     }
 
     static func verdict(risk: RiskLevel, origin: ActionOrigin, contaminated: Bool) -> SafetyVerdictKind {

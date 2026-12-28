@@ -56,6 +56,11 @@ public struct SafetyStepGateInput: Sendable {
     public var frontApplicationWasOpenedByThisRequest = false
     /// `StepGateContext.frontApplicationWasCopiedFromByThisRequest`.
     public var frontApplicationWasCopiedFromByThisRequest = false
+    /// `StepGateContext.frontApplicationWasNamedToClose`.
+    public var frontApplicationWasNamedToClose = false
+    /// `StepGateContext.dragStartElementID` and `screens`.
+    public var dragStartElementID: ElementID?
+    public var screens: [Rect] = []
     /// `StepGateContext.followsSensitiveApplication`.
     public var followsSensitiveApplication = false
     /// `StepGateContext.linkAddress`.
@@ -273,6 +278,9 @@ public struct SafetyStepGate: StepGate {
         input.reading = context.reading
         input.frontApplicationWasOpenedByThisRequest = context.frontApplicationWasOpenedByThisRequest
         input.frontApplicationWasCopiedFromByThisRequest = context.frontApplicationWasCopiedFromByThisRequest
+        input.frontApplicationWasNamedToClose = context.frontApplicationWasNamedToClose
+        input.dragStartElementID = context.dragStartElementID
+        input.screens = context.screens
         input.followsSensitiveApplication = context.followsSensitiveApplication
         input.linkAddress = context.linkAddress
         input.again = context.again
@@ -627,6 +635,8 @@ public struct SafetyStepGate: StepGate {
         )
         target.wasOpenedByThisRequest = input.frontApplicationWasOpenedByThisRequest
         target.wasCopiedFromByThisRequest = input.frontApplicationWasCopiedFromByThisRequest
+        target.isNamedToClose = input.frontApplicationWasNamedToClose
+        target.dragMovesTheFrontWindow = Self.movesTheFrontWindow(step.action, input: input)
         target.followsSensitiveApplication = input.followsSensitiveApplication
         target.isInsidePage = input.isWebPage && Self.isInsidePage(element, in: input.snapshot)
         target.mayShowADialog = input.snapshot.map { $0.truncated || input.reading.hasDialog(in: $0) } ?? true
@@ -738,7 +748,16 @@ public struct SafetyStepGate: StepGate {
             judge(step, in: safetyContext, input: input, taint: taint, preferences: preferences, requestText: requestText)
         }
         var evaluation = evaluate(input.userRequestText)
-        if evaluation.verdict == .allow, step.origin == .planner || safetyContext.target.plainForm != nil || safetyContext.target.plainReach != nil, let turnID = input.turnID {
+        // What runs only because the application was named is counted by itself: one closing for each request.
+        var unnamed = safetyContext
+        unnamed.target.isNamedToClose = false
+        let without = safetyContext.target.isNamedToClose && evaluation.verdict == .allow
+            ? judge(step, in: unnamed, input: input, taint: taint, preferences: preferences, requestText: input.userRequestText) : nil
+        if let without, without.verdict == .confirm {
+            var isTheFirst = false
+            if let turnID = input.turnID { isTheFirst = await requestLedger.coversNamedClose(step.id, turnID: turnID) }
+            if !isTheFirst { evaluation = without }
+        } else if evaluation.verdict == .allow, step.origin == .planner || safetyContext.target.plainForm != nil || safetyContext.target.plainReach != nil, let turnID = input.turnID {
             // Allowed only because the person asked: the words release one action of the kind, not several.
             let unasked = evaluate(nil)
             // Words that only made the address of a link believed released a page to write on, not the sending.
@@ -751,6 +770,10 @@ public struct SafetyStepGate: StepGate {
                                            requestText: input.userRequestText) {
                 evaluation = unasked
             }
+        }
+        if evaluation.verdict != .block, let turnID = input.turnID, case let .press(combo) = step.read(at: safetyContext.target).action,
+           combo.modifiers == [.command], combo.key == "q" || combo.key == "w" {
+            await requestLedger.noteClosing(step.id, turnID: turnID)
         }
         if evaluation.verdict != .allow {
             diagnostics?(SafetyLogFormatter.decisionLine(for: evaluation, step: step, element: safetyContext.target.element))
@@ -782,6 +805,24 @@ public struct SafetyStepGate: StepGate {
                 for: evaluation, step: step, applicationDisplayName: input.resolvedApplicationDisplayName, on: system)
             return .block(reason: redactor.redactText(message).text)
         }
+    }
+
+    /// How far down from the top of a window its bar is taken to go.
+    private static let titleBarHeight = 40.0
+
+    /// A drag that only moves the window in front: it starts on that window itself, at its bar, where nothing else that was read is but a
+    /// toolbar, and ends on a screen. With anything missing from the reading it is not known to be.
+    private static func movesTheFrontWindow(_ action: Action, input: SafetyStepGateInput) -> Bool {
+        guard case let .drag(from, to) = action, let snapshot = input.snapshot, !snapshot.truncated, let start = input.dragStartElementID else { return false }
+        let windows = snapshot.elements.filter { $0.role == .window && $0.parent == nil }
+        guard windows.count == 1, let window = windows.first, window.id == start, let frame = window.frame, frame.contains(from),
+              from.y - frame.minY <= titleBarHeight, snapshot.elements.contains(where: { $0.parent == window.id }) else { return false }
+        // Something with no frame may be at the point too, unless it only holds others.
+        return !snapshot.elements.contains {
+            guard $0.id != window.id else { return false }
+            guard let frame = $0.frame else { return ![.group, .toolbar, .scrollArea].contains($0.role) }
+            return $0.role != .toolbar && frame.contains(from)
+        } && input.screens.contains { $0.contains(to) }
     }
 
     /// Resolves the step's target element inside the snapshot.

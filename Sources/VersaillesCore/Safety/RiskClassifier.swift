@@ -422,7 +422,7 @@ public enum RiskClassifier {
         return (.low, [])
     }
 
-    private static func classifyShellInput(
+    static func classifyShellInput(
         step: ActionStep,
         context: SafetyContext,
         policy: SafetyPolicy

@@ -731,6 +731,39 @@ struct RequestIntent {
         return [name, identifier].contains(where: asksToClose(named:))
     }
 
+    /// The name of the one program the words ask to close, as said, or nil in any doubt: there is one order to close, nothing anywhere is denied
+    /// or put off, and the verb is followed by nothing but an article and the name.
+    var nameToClose: String? {
+        let closing = clauses.indices.filter { clauses[$0].head.map { ActionVerbs.close.contains($0) || ActionVerbs.quit.contains($0) } == true }
+        // "Fecha o X e o Y" leaves the second name in a part of its own: what comes next has to be nothing, thanks or an order to open.
+        guard closing.count == 1, let place = closing.first, let head = clauses[place].headIndex,
+              // Still asked for once delays and corrections are read: kept as a name, or as the act itself.
+              !closeNames.isEmpty || !acts.isDisjoint(with: [.closeSurface, .quitApp]),
+              clauses[(place + 1)...].first(where: { !Set($0.tokens).isSubset(of: Self.thanks) })
+                  .map({ $0.head.map(ActionVerbs.open.contains) == true }) ?? true,
+              !Self.words(normalizedText).contains(where: Self.negations.contains),
+              !clauses.contains(where: { $0.negated || $0.withdraws || RequestTiming.isOnlyLater($0.tokens) || Self.deferred(by: $0) != nil }),
+              !RequestTiming.putsOff(clauses[place].tokens, head: head) else { return nil }
+        var name = Array(clauses[place].afterHead)
+        while let last = name.last, ["favor", "please"].contains(last) {
+            name.removeLast()
+            if last == "favor", name.last == "por" { name.removeLast() }
+        }
+        while let first = name.first, ["o", "a", "the", "meu", "minha"].contains(first) { name.removeFirst() }
+        guard !name.isEmpty, !name.contains(where: { Self.moreThanAName.contains($0) || Self.sessionWords.contains($0) || Self.remainderWords.contains($0) })
+        else { return nil }
+        return name.joined(separator: " ")
+    }
+
+    private static let thanks: Set<String> = ["por", "favor", "please", "obrigado", "obrigada", "valeu", "thanks"]
+
+    /// Words that say which one, how many, or that there is another: with one of them, what follows the verb is not just a name.
+    private static let moreThanAName: Set<String> = [
+        "o", "a", "os", "as", "um", "uma", "e", "ou", "and", "or", "outro", "outra", "outros", "outras", "todos", "todas", "todo", "toda", "primeiro",
+        "primeira", "segundo", "segunda", "ultimo", "ultima", "esse", "essa", "este", "esta", "aquele", "aquela", "isso", "isto", "ai", "the", "this",
+        "that", "these", "those", "other", "another", "all", "every", "first", "second", "last",
+    ]
+
     /// Closing without saving was said ("fecha sem salvar", "descarta", "don't save").
     var asksToDiscard: Bool {
         guard !clauses.contains(where: { $0.negated && $0.head.map(ActionVerbs.discard.contains) == true }) else { return false }
@@ -1458,7 +1491,7 @@ struct RequestIntent {
     private static let everyoneWords: Set<String> = ["todos", "todas", "todo", "all", "everyone", "everybody", "geral"]
 
     /// What an app closes, besides itself.
-    private static let surfaceWords: Set<String> = [
+    static let surfaceWords: Set<String> = [
         "janela", "janelas", "aba", "abas", "guia", "guias", "documento", "documentos", "arquivo", "arquivos", "nota",
         "notas", "aviso", "banner", "popup", "pop", "dialogo", "caixa", "painel", "menu", "conversa", "chat", "pagina",
         "paginas", "site", "tela", "pasta", "projeto", "planilha", "apresentacao", "relatorio", "texto", "pdf", "foto",
