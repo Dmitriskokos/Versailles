@@ -1195,7 +1195,7 @@ extension WindowsSettings {
         // The guide has a button for this at the bottom.
         guard provider.tab == .decision, !welcome, provider.localOnly || provider.onboardingCompleted || !provider.hasSavedFile else { return [] }
         var lines: [SettingsLine] = [
-            .row("", text("Usar só o modo local, sem internet", "Use only local mode, no internet"), on: .bare),
+            .row("", text("Usar só o modo local", "Use only local mode"), on: .bare),
             .toggle("provider.localOnly", provider.localOnly, enabled: !provider.localOnlyUnreadable, side: .left),
             .note(text("Comandos simples, como abrir um app ou rolar a página, funcionam. Pedidos que precisam de um modelo, não. A transcrição e a voz são escolhidas à parte.",
                        "Simple commands, like opening an app or scrolling the page, work. Requests that need a model don't. Transcription and voice are chosen separately."), explains: true),
