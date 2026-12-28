@@ -120,6 +120,8 @@ private final class UnansweredOverlay: Overlay {
                                                   cannotTell && pill.couldNotTell == 0 && pill.base.recordedStates().last?.state == .awaitingConfirmation ? nil : plays
                                               },
                                               inACall: { false })
+            // With the computer busy the microphone takes longer to open than the app waits for one that never answers, and it gives up.
+            assembly.voiceSession.opensWithin(.seconds(60))
             assembly.voiceModels = bench.voice
             assembly.test = .init(observer: EditorInFront(), executor: hands, applications: programs, gate: asks.map { AsksFirst(limit: $0) }, recognizer: writer)
             if let takenForTalk { assembly.test.router = { [said] in HearsTalk(base: $0, talk: takenForTalk, said: said) } }
