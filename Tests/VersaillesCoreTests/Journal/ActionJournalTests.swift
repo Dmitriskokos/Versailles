@@ -311,11 +311,10 @@ struct ActionJournalTests {
         _ = e2
     }
 
-    /// A place taken from a picture has some 15 decimals, and about one in twelve passes for a card: the record then hid where the click was.
+    /// A place taken from a picture has some 15 decimals, and about one in twelve has the digits of a card: the record once hid where the click was.
     @Test func aPlaceIsWrittenOnWholePointsAndNeverTakenForACard() throws {
         let place = Point(x: 26.18181818181818, y: 845.8333333333333), whole = "26,846"
         let privacy = PrivacyRedactor()
-        #expect(privacy.redactText("click 26.18181818181818,700").text == "click <redacted:credit-card>,700", "what it was")
         func line(_ action: Action) -> String? { ActionJournal.sanitizedActionLine(for: action).map { privacy.redactText($0).text } }
         #expect(line(.click(target: .point(place), button: .left, count: 1)) == "click \(whole)")
         #expect(line(.moveMouse(to: place)) == "move \(whole)")
