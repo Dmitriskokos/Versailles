@@ -933,6 +933,10 @@ public actor SessionCoordinator {
         timeSource: TextModelWaitClock
     ) {
         self.timeSource = timeSource
+        var dependencies = dependencies
+        if let probe = dependencies.mediaPlayback {
+            dependencies.mediaPlayback = PlaybackAfterPause(probe: probe, pause: dependencies.recentRequest.pause)
+        }
         self.dependencies = dependencies
         self.configuration = configuration
         self.system = system

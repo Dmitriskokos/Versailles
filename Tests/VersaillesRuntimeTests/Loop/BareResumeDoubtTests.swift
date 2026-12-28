@@ -297,6 +297,37 @@ struct BareResumeDoubtTests {
         await desk.harness.coordinator.stop()
     }
 
+    @Test(arguments: ["continua", "continue"])
+    func silenceEndsTheGracePeriodEvenIfNoKeyWentOut(text: String) async {
+        let desk = Desk(sound: true, running: [Self.chrome], deferResume: true)
+        #expect(await desk.say(text == "continue" ? "pause" : "pausa") == 1)
+        #expect(await desk.say(text) == 2)
+        await desk.speakers.set(true)
+        #expect(await desk.say(text) == 2)
+        await desk.speakers.set(false)
+        #expect(await desk.say(text) == 3)
+        await desk.harness.coordinator.stop()
+    }
+
+    @Test(arguments: VideoBrowser.all)
+    func aVisiblePauseButtonRulesOutTheKey(browser: VideoBrowser) async throws {
+        let screen = await VideoStand(.init(browser: browser, second: 60), time: PassingTime()).snapshot
+        let pause = PendingPause()
+        let now = ContinuousClock.now
+        pause.keep([screen.app.pid], at: now, heard: true)
+        var context = RouterSessionContext(sessionOpen: true, audioPlaying: true)
+        context.mediaKeyPause = pause.held(open: [screen.app.pid], player: nil, now: { now })
+        #expect(context.mediaKeyPause?.allows(true) == true)
+        let decision = try await TurnRouterEngine().route(transcript: LoopTestFixtures.transcript(browser.english ? "continue" : "continua"),
+                                                          snapshot: screen, screenImage: nil, context: context, speculated: nil)
+        guard case let .planned(stream, _) = decision else { Issue.record("Expected no key"); return }
+        var said: String?
+        for try await step in stream {
+            if case let .control(.answer(answer)) = step { said = answer.text }
+        }
+        #expect(said == SpokenMessages.alreadyPlaying())
+    }
+
     @Test func onlyTheLatestAttemptCanUseThePause() throws {
         let pause = PendingPause()
         let now = ContinuousClock.now

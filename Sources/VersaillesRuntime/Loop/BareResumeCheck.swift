@@ -21,6 +21,8 @@ final class PendingPause: @unchecked Sendable {
         }
     }
 
+    func heardSilence() { lock.withLock { soundUntil = nil } }
+
     func spend() { lock.withLock { request = nil; programs = []; button = nil } }
 
     private var button: PauseButton?
@@ -60,8 +62,14 @@ final class PendingPause: @unchecked Sendable {
             }
             let id = UUID()
             request = id
-            let until = soundUntil
-            return MediaKeyPause(programs: programs, mayStillSound: { until.map { now() <= $0 } ?? false }) { [weak self] consume in
+            return MediaKeyPause(programs: programs, allows: { [weak self] playing in
+                guard let self, let playing else { return false }
+                return self.lock.withLock {
+                    guard self.request == id else { return false }
+                    if !playing { self.soundUntil = nil; return true }
+                    return self.soundUntil.map { now() <= $0 } == true
+                }
+            }) { [weak self] consume in
                 guard let self else { return false }
                 return self.lock.withLock {
                     guard self.request == id else { return false }
@@ -74,6 +82,22 @@ final class PendingPause: @unchecked Sendable {
                 }
             }
         }
+    }
+}
+
+/// Observe the session's existing readings. Once the output goes quiet, any later sound is new.
+struct PlaybackAfterPause: MediaPlaybackProbing {
+    let probe: any MediaPlaybackProbing
+    let pause: PendingPause
+
+    var saysWhatPlays: Bool { probe.saysWhatPlays }
+    func isAnySoundPlaying() async -> Bool? { await probe.isAnySoundPlaying() }
+    func isInACall() async -> Bool? { await probe.isInACall() }
+
+    func isAudioPlaying() async -> Bool? {
+        let playing = await probe.isAudioPlaying()
+        if playing == false { pause.heardSilence() }
+        return playing
     }
 }
 
