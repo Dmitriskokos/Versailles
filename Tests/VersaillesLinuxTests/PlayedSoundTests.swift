@@ -205,6 +205,108 @@ import VersaillesCore
         #expect(await sound.whoSaid("sim", at: [304, 324].map(moment), read: read) == who)
     }
 
+    private let ears = Int32(VERSAILLES_LINUX_AUDIO_FOR_THE_EARS)
+
+    /// What a reader writes of what played when it has other words than the answer.
+    private func other(_ text: String) -> ParakeetHearing {
+        { _ in ParakeetReading(text: text, wordMarks: [14_400, 14_400 + 10 * PlayedSound.block, 14_400 + 20 * PlayedSound.block]) }
+    }
+
+    /// The microphone in the ears, with what played in each channel. `echo`: what the microphone has of it at each sample.
+    private func take(_ sound: PlayedSound, _ blocks: Range<Int>, right: (Int) -> Float = { FakeMusicMac.music($0) },
+                      echo: (Int) -> Float) {
+        for index in blocks {
+            let samples = index * block..<(index + 1) * block
+            let left = samples.map { FakeMusicMac.music($0) }
+            _ = samples.map { Int16(echo($0) * 32_767) }.withUnsafeBufferPointer {
+                sound.take($0, reference: (left, samples.map(right)), volume: 1, loudspeaker: 1, outputs: ears, endedAt: moment(index))
+            }
+        }
+    }
+
+    /// The computer's own answer, later than the 3.2 s a delay is looked for in the words. Nobody spoke.
+    @Test("an answer the computer played long before is no person", arguments: [("sim", "abre janela"), ("yes", "open window")], [true, false])
+    func anAnswerHeardLaterThanTheSearch(said: (words: String, played: String), heardBefore: Bool) async {
+        let late = 59_392, sound = PlayedSound()
+        take(sound, 0..<380) { heardBefore || $0 >= 300 * block ? 0.3 * FakeMusicMac.music($0 - late) : 0 }
+        #expect(await sound.whoSaid(said.words, at: [304, 324].map(moment), read: other(said.played)) != .room)
+    }
+
+    /// The word is in opposite phase in the two channels, so their sum has nothing of it, and the microphone hears one of them.
+    @Test("an answer that the sum of the channels erases is still looked for", arguments: [("sim", "abre janela"), ("yes", "open window")], [true, false])
+    func anAnswerInOppositeChannels(said: (words: String, played: String), isLeftHeard: Bool) async {
+        let late = 32_000, sound = PlayedSound(), opposite = 297 * block - late..<330 * block - late
+        func right(_ sample: Int) -> Float { opposite.contains(sample) ? -FakeMusicMac.music(sample) : FakeMusicMac.music(sample) }
+        take(sound, 0..<380, right: right) { sample in
+            sample < 300 * block ? 0 : 0.3 * (isLeftHeard ? FakeMusicMac.music(sample - late) : right(sample - late))
+        }
+        #expect(await sound.whoSaid(said.words, at: [304, 324].map(moment), read: other(said.played)) != .room)
+    }
+
+    /// Music of its own in each channel, later than the 3.2 s, and the microphone near one of the two.
+    @Test("an answer in one channel of two that differ is looked for in each", arguments: [true, false], [32_000, 59_392])
+    func anAnswerInOneChannel(isLeftHeard: Bool, late: Int) async {
+        let sound = PlayedSound()
+        func right(_ sample: Int) -> Float { FakeMusicMac.music(sample + 5_000_000) }
+        take(sound, 0..<380, right: right) { sample in
+            sample < 300 * block ? 0 : 0.2 * (isLeftHeard ? FakeMusicMac.music(sample - late) : right(sample - late))
+        }
+        #expect(await sound.whoSaid("sim", at: [304, 324].map(moment), read: other("abre janela")) != .room)
+    }
+
+    /// The microphone heard the computer some 8 s before the answer. Asked again a little later, or after what is kept
+    /// was let go, the same word is no surer than the first time.
+    @Test("the same word asked about again is no surer", arguments: ["later", "at rest"], [("sim", "abre janela"), ("yes", "open window")])
+    func askedAgainIsNoSurer(meanwhile: String, said: (words: String, played: String)) async {
+        let word = 700, sound = PlayedSound(), heard = (word - 545) * block..<(word - 500) * block
+        // From the word on there is some noise, and nobody speaks.
+        let echo = { (sample: Int) -> Float in
+            heard.contains(sample) ? 0.3 * FakeMusicMac.music(sample - 16_000) : sample < word * block ? 0 : 0.01 * FakeMusicMac.music(sample + 7_000_000)
+        }
+        let times = [word + 4, word + 24].map(moment)
+        take(sound, 0..<word + 60, echo: echo)
+        let first = await sound.whoSaid(said.words, at: times, read: other(said.played))
+        #expect(first != .room)
+        if meanwhile == "at rest" { sound.rests(true) }
+        take(sound, word + 60..<word + 250, echo: echo)
+        #expect(await sound.whoSaid(said.words, at: times, read: other(said.played)) != .room)
+    }
+
+    /// Without all the seconds before the word there is no telling that nothing of them is heard: they were let go at rest,
+    /// or the sound began to be kept too short a while ago.
+    @Test("with a part of what played let go, or too little of it, one word is not enough", arguments: ["at rest", "too short"])
+    func notAllOfItIsKept(why: String) async {
+        let word = why == "at rest" ? 700 : 230, sound = PlayedSound()
+        func voice(_ sample: Int) -> Float {
+            (word * block..<(word + 80) * block).contains(sample) ? 0.3 * FakeMusicMac.music(sample + 9_000_000) * abs(sin(Float(sample) / 2_000)) : 0
+        }
+        if why == "at rest" {
+            sound.rests(true)
+            take(sound, 0..<word - 100, echo: voice)
+            sound.rests(false)
+        }
+        take(sound, (why == "at rest" ? word - 100 : 0)..<word + 80, echo: voice)
+        #expect(await sound.whoSaid("sim", at: [word + 4, word + 24].map(moment), read: other("abre janela")) != .room)
+    }
+
+    /// Somebody's one word, with music playing in the ears and nothing of it in the microphone, is enough: with a long
+    /// time of it kept, after the wait for the name, and over two channels that differ.
+    @Test("in the ears, somebody's answer over music is still enough", arguments: ["long", "after the wait", "two channels"], [("sim", "abre janela"), ("yes", "open window")])
+    func somebodyInTheEars(how: String, said: (words: String, played: String)) async {
+        let word = 700, sound = PlayedSound()
+        func right(_ sample: Int) -> Float { FakeMusicMac.music(sample + (how == "two channels" ? 5_000_000 : 0)) }
+        func voice(_ sample: Int) -> Float {
+            (word * block..<(word + 80) * block).contains(sample) ? 0.3 * FakeMusicMac.music(sample + 9_000_000) * abs(sin(Float(sample) / 2_000)) : 0
+        }
+        if how == "after the wait" {
+            sound.rests(true)
+            take(sound, 0..<word - 320, right: right, echo: voice)
+            sound.rests(false)
+        }
+        take(sound, (how == "after the wait" ? word - 320 : 0)..<word + 80, right: right, echo: voice)
+        #expect(await sound.whoSaid(said.words, at: [word + 4, word + 24].map(moment), read: other(said.played)) == .room)
+    }
+
     @Test func withNothingPlayingTheMicrophoneIsLeftAsItIs() {
         let sound = PlayedSound()
         let samples = (0..<block).map { Int16($0) }
