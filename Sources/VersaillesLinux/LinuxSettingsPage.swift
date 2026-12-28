@@ -23,11 +23,9 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("With transparency effects off in Windows, the bar has a solid background.", "The style of the system is in Settings › Appearance."),
     ("fica perto do relógio, atrás da setinha\u{00A0}^; você pode arrastá-lo para fora para deixá-lo à vista.", "fica no alto da tela, à direita, enquanto a extensão do GNOME estiver ligada."),
     ("sits near the clock behind the ^\u{00A0}arrow; you can drag it out to keep it visible.", "is at the top of the screen, on the right, while the GNOME extension is on."),
-    // Local mode keeps the voice on this computer too, and only the voice over the internet is told the words of the person.
+    // Local mode keeps the voice on this computer too.
     ("A transcrição e a voz são escolhidas à parte.", "A voz pela internet também fica desligada."),
     ("Transcription and voice are chosen separately.", "Voice over the internet is off too."),
-    ("Valem na voz deste computador e na pela internet.", "Só valem na voz pela internet."),
-    ("Used by voice on this computer and over the internet.", "Only the voice over the internet uses them."),
     ("volta após 60 segundos sem uso", "volta após 5 minutos sem uso"), ("freed after 60 seconds idle", "freed after 5 minutes idle"),
     // No program outside a sandbox is asked for the microphone: without it there is none.
     ("Libere o microfone nas permissões para testar.", "Ligue um microfone para testar."),
