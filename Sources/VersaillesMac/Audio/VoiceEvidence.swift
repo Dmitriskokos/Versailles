@@ -47,6 +47,8 @@ final class VoiceEvidence: @unchecked Sendable {
         var margin: Float?
         /// The third one, at its worst: 1 is the rhythm of the reference.
         var rhythm: Float?
+        /// The second one, at its worst: the clearest copy of the reference in a stretch of the words, in decibels over chance.
+        var copy: Float?
         /// Asked when the rest proves nobody near: whether there was anything else to hear (``PlayedSilence``).
         var quiet: PlayedSilence.Verdict?
         static let unknown = Reading(origin: .unknown)
@@ -371,6 +373,7 @@ final class VoiceEvidence: @unchecked Sendable {
         if words.origin != whole.origin { whole.origin = whole.origin == .loudspeaker || words.origin == .loudspeaker ? .loudspeaker : .unknown }
         whole.margin = whole.margin.map { min($0, words.margin ?? $0) }
         whole.rhythm = whole.rhythm.map { max($0, words.rhythm ?? $0) }
+        whole.copy = whole.copy.map { max($0, words.copy ?? $0) }
         return whole
     }
 
@@ -442,7 +445,7 @@ final class VoiceEvidence: @unchecked Sendable {
             rhythm = max(rhythm, Self.rhythm(of: some.lazy.map { all[stretches[$0]] }))
         }
         guard margin.isFinite, rhythm.isFinite else { return .unknown }
-        return Reading(origin: margin > 0 && rhythm < Self.rhythm ? .room : .loudspeaker, margin: margin, rhythm: rhythm)
+        return Reading(origin: margin > 0 && rhythm < Self.rhythm ? .room : .loudspeaker, margin: margin, rhythm: rhythm, copy: copies.max())
     }
 
     /// Of the louder half: a word has silences in it.

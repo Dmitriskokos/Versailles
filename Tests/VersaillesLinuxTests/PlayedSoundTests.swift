@@ -179,14 +179,30 @@ import VersaillesCore
                                     forTheShortcut: true) == .mixed)
     }
 
-    /// A likeness to what played that is only within the words is chance: what the microphone heard before them decides. The
-    /// words that were playing are still looked for.
-    @Test(arguments: [("abre janela", .room), ("sim agora", .loudspeaker)] as [(String, MeasuredVoice)])
-    func inTheEarsALikenessWithinTheWordsIsChance(played: String, who: MeasuredVoice) async {
-        let read: ParakeetHearing = { _ in ParakeetReading(text: played, wordMarks: [14_400, 14_400 + 10 * PlayedSound.block, 14_400 + 20 * PlayedSound.block]) }
-        let said = await heard(blocks: 380, saidFrom: 300, words: "sim", outputs: { _ in Int32(VERSAILLES_LINUX_AUDIO_FOR_THE_EARS) },
-                               delay: { $0 >= 300 ? 640 : nil }, read: read)
-        #expect(said.who == who)
+    /// In an output for the ears too, words that are a copy of what played are not taken for a person's, whatever the reader
+    /// wrote of what played, or with nothing written.
+    @Test("in the ears, words that are a copy of what played are no person's", arguments: [640, 16_000],
+          [("", .partly), ("abre janela", .partly), ("sim", .loudspeaker)] as [(String, MeasuredVoice)])
+    func aCopyInTheEarsIsNoPerson(late: Int, read: (played: String, who: MeasuredVoice)) async {
+        let ears = Int32(VERSAILLES_LINUX_AUDIO_FOR_THE_EARS)
+        let sound = sound(blocks: 380, saidIn: 380..<380, outputs: { _ in ears }, delay: { $0 >= 300 ? late : nil }).0
+        let hearing: ParakeetHearing = { _ in
+            ParakeetReading(text: read.played, wordMarks: read.played.isEmpty ? [] : Array([14_400, 19_520, 24_640].prefix(read.played.split(separator: " ").count + 1)))
+        }
+        #expect(await sound.whoSaid("sim", at: [304, 324].map(moment), read: hearing) == read.who)
+    }
+
+    /// What the output says of itself counts for words said with it: the same output, saying the same, from a while before them
+    /// until it is asked. `changedAt`: the block where the usual output became the one for the ears that it is at the end.
+    @Test(arguments: [(0, .room), (100, .partly), (200, .partly), (330, .partly), (379, .partly)] as [(Int, MeasuredVoice)])
+    func anotherOutputTakesNothingFromTheLastOne(changedAt: Int, who: MeasuredVoice) async {
+        let ears = Int32(VERSAILLES_LINUX_AUDIO_FOR_THE_EARS), changed = Int32(VERSAILLES_LINUX_AUDIO_OUTPUT_CHANGED)
+        // Loud where the canceller proves nothing: the word is read, and what played had other words.
+        let sound = sound(blocks: 380, saidIn: 300..<380, outputs: { ears + ($0 >= changedAt ? changed : 0) }, delay: { _ in nil }).0
+        let read: ParakeetHearing = { _ in
+            ParakeetReading(text: "abre janela", wordMarks: [14_400, 14_400 + 10 * PlayedSound.block, 14_400 + 20 * PlayedSound.block])
+        }
+        #expect(await sound.whoSaid("sim", at: [304, 324].map(moment), read: read) == who)
     }
 
     @Test func withNothingPlayingTheMicrophoneIsLeftAsItIs() {

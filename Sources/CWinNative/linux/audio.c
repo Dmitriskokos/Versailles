@@ -314,6 +314,9 @@ typedef struct {
     int64_t quiet_since;
     float volume;
     int loudspeaker, outputs;
+    // The usual output as it was last told, whether it says it is for the ears, and how many times either changed.
+    char usual[256];
+    int usual_is_for_the_ears, changes;
     // What played and waits for its echo, and what was heard and waits for what played.
     float left[KEPT], right[KEPT];
     int16_t heard[PATIENCE + BLOCK];
@@ -390,7 +393,17 @@ static void look_at_what_plays(Server *server, Played *played) {
     // A server that does not say may be playing anywhere.
     const int is_elsewhere = !is_told || (sounding.any && plays_elsewhere(server, &sounding, &output));
     // Of the ears until another one is chosen: with nothing playing, nobody asks.
-    if (output.found) played->outputs = output.headphones ? VERSAILLES_LINUX_AUDIO_FOR_THE_EARS : 0;
+    if (output.found) {
+        if (strcmp(played->usual, defaults.sink) != 0 || played->usual_is_for_the_ears != output.headphones) {
+            ++played->changes;
+            memcpy(played->usual, defaults.sink, sizeof played->usual);
+            played->usual_is_for_the_ears = output.headphones;
+        }
+        played->outputs = played->changes * VERSAILLES_LINUX_AUDIO_OUTPUT_CHANGED | (output.headphones ? VERSAILLES_LINUX_AUDIO_FOR_THE_EARS : 0);
+    } else if (!is_told || sounding.any) {
+        // Something plays and nobody says where.
+        played->outputs &= ~VERSAILLES_LINUX_AUDIO_FOR_THE_EARS;
+    }
     played->outputs = (played->outputs & ~VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE) | (is_elsewhere ? VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE : 0);
     const float volume = output.found && !output.muted ? (float)pa_sw_volume_to_linear(pa_cvolume_max(&output.volume)) : 0;
     if (!(volume > 0)) {

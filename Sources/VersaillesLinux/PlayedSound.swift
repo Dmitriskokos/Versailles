@@ -20,9 +20,11 @@ final class PlayedSound: @unchecked Sendable {
     /// When each block that is still in it was heard, the oldest first.
     private var inside: [UInt64] = []
     private let lock = NSLock()
-    /// The last block heard while another output played, and whether the usual one says it is for the ears.
+    /// The last block heard while another output played.
     private var elsewhereAt: UInt64?
-    private var isForTheEars = false
+    /// What the sound server says of the usual output, and since when it has said the same.
+    private var usual: Int32 = 0
+    private var usualSince: UInt64 = 0
     /// Since when this loudspeaker is compared, and the blocks of the last seconds in which the microphone gave anything.
     private var comparedSince: UInt64 = 0
     private var soundAt: [UInt64] = []
@@ -43,7 +45,8 @@ final class PlayedSound: @unchecked Sendable {
         let samples = heard.map { Float($0) / 32_768 }
         lock.withLock {
             if outputs & VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE != 0 { elsewhereAt = endedAt }
-            isForTheEars = outputs & VERSAILLES_LINUX_AUDIO_FOR_THE_EARS != 0
+            let told = outputs & ~VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE
+            if told != usual { (usual, usualSince) = (told, endedAt) }
         }
         guard loudspeaker != 0 else {
             return (finish().samples + samples, endedAt)
@@ -153,14 +156,25 @@ final class PlayedSound: @unchecked Sendable {
         case .loudspeaker: return .loudspeaker
         case .partly: return .mixed
         case .room:
-            // In an output for the ears, with nothing of what played heard before the words, a likeness within them is chance.
-            if lock.withLock({ isForTheEars }), !knowsTheDelay, heardNothing(before: times) { return .room }
+            // In an output for the ears, words that are not a copy of what played, with nothing of it heard before them, have a
+            // likeness to it by chance alone.
+            if isForTheEars(since: times.min()!) {
+                if let copy = reading.copy, copy >= Self.plainCopy { return .partly }
+                if !knowsTheDelay, reading.copy != nil, let found, found.seconds == nil, heardNothing(before: times) { return .room }
+            }
             // One word may be the played one written another way ("OK" for "Okay").
             if comparison.compared < 2, !comparison.isOneClearWord, !spoken.isEmpty { return .partly }
             // Asked over what has no words too, unlike on the Mac: this reader wrote nothing of some pieces of a film, whose own
             // words had a rhythm of 0.7 to 0.9 with it. Nobody's over music went above 0.3.
             return VoiceEvidence.isSomebody(rhythm: rhythm, knowsTheDelay: knowsTheDelay, words: comparison.compared) ? .room : .partly
         }
+    }
+
+    /// Whether the usual output says it is for the ears, and has been the same one, saying so, since before all that is looked at
+    /// for words that began at `first`.
+    private func isForTheEars(since first: UInt64) -> Bool {
+        let (told, since) = lock.withLock { (usual, usualSince) }
+        return told & VERSAILLES_LINUX_AUDIO_FOR_THE_EARS != 0 && since + Self.voiceBefore + Self.stretch <= first
     }
 
     /// Whether the microphone heard nothing of what played before the words, at any delay, with a second of sound or more there
@@ -190,6 +204,9 @@ final class PlayedSound: @unchecked Sendable {
     private static let stretch: UInt64 = 3_200_000_000
     private static let stretchesBefore = 3
     private static let elsewhereStays: UInt64 = 3_000_000_000
+    /// Half a second of the words this clearly a copy of what played is that, in decibels over chance: somebody's voice over a
+    /// video stayed under it 94 times in 100, and a copy heard within 0.3 s was mostly far over it.
+    private static let plainCopy: Float = 20
     /// A voice may begin a little before the time of its first word.
     private static let voiceBefore: UInt64 = 300_000_000
     /// Less than this is no sound of anything.
