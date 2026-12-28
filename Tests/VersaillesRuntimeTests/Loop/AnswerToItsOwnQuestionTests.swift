@@ -11,7 +11,7 @@ import VersaillesTestSupport
 struct AnswerToItsOwnQuestionTests {
     final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
-        private var sound: Bool? = false, call: Bool? = false, heard = 0, asked = 0
+        private var sound: Bool? = false, call: Bool? = false, heard = 0, asked = 0, calls = 0
         func play(_ sound: Bool?, call: Bool? = false) { lock.withLock { (self.sound, self.call) = (sound, call) } }
         /// How many looks found sound.
         var timesHeard: Int { lock.withLock { heard } }
@@ -24,7 +24,8 @@ struct AnswerToItsOwnQuestionTests {
                 return sound
             }
         }
-        func isInACall() async -> Bool? { lock.withLock { call } }
+        var callsAsked: Int { lock.withLock { calls } }
+        func isInACall() async -> Bool? { lock.withLock { calls += 1; return call } }
     }
 
     struct Silencer: SoundSilencing {
