@@ -5155,6 +5155,7 @@ public actor SessionCoordinator {
         guard var goal = asked else { return .untold }
         defer { asked = goal }
         var reading = await look(for: goal, generation: generation)
+        noteTheVideoAsAsked(goal)
         guard await isOnTheVideo(generation: generation) else { return nil }
         if reading == .untold, goal.mayHideItsButtons, canContinueGeneration(generation), let screen = currentObservation?.snapshot,
            let player = PlayerControls.playerThatSaysNothing(in: screen), await !goal.isHeard(dependencies.mediaPlayback?.isAudioPlaying()) {
@@ -5894,7 +5895,7 @@ public actor SessionCoordinator {
     private func isOnTheVideo(generation: UInt64) async -> Bool {
         guard canContinueGeneration(generation) else { return false }
         guard let video = turnOpenedVideo else { return true }
-        if video.wasSeen, currentObservation.map({ video.hasItsPlayer($0.snapshot) }) != true {
+        if video.wasSeen, !video.isAsAsked, currentObservation.map({ video.hasItsPlayer($0.snapshot) }) != true {
             await readOnceMore(generation: generation)
             guard canContinueGeneration(generation) else { return false }
         }
@@ -5903,7 +5904,7 @@ public actor SessionCoordinator {
             await finishHere(telling: video.leftMessage, generation: generation)
             return false
         }
-        guard video.wasSeen, currentObservation.map({ video.hasItsPlayer($0.snapshot) }) != true else { return true }
+        guard video.wasSeen, !video.isAsAsked, currentObservation.map({ video.hasItsPlayer($0.snapshot) }) != true else { return true }
         await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
         return false
     }
@@ -5919,6 +5920,13 @@ public actor SessionCoordinator {
             return true
         }
         return false
+    }
+
+    /// The video's own player seen as the request leaves it: one that goes away afterwards, on an ad or at its end, fails nothing.
+    private func noteTheVideoAsAsked(_ goal: PlayerGoal?) {
+        guard let goal, let video = turnOpenedVideo, let now = currentObservation?.snapshot, video.hasItsPlayer(now),
+              goal.reading(on: now, at: timeSource.now()) == .so else { return }
+        turnOpenedVideo?.isAsAsked = true
     }
 
     /// One reading may come without the player, on an ad or a page drawing itself: it is read once more before anything is given up.
@@ -6804,6 +6812,7 @@ public actor SessionCoordinator {
                             if followUp != nil, let before = screenBeforeStep, let video = OpenThenAct.Opened.choice(step.action, on: before) {
                                 turnOpenedVideo = video
                             }
+                            noteTheVideoAsAsked(playerGoal)
                             ranThisAnswer.append(step.action)
                             switch step.action {
                             case .openURL, .openApplication: opened.append(step.action)

@@ -105,4 +105,14 @@ struct VideoGateTests {
         let did = await VideoSession.say(text, page)
         #expect(did.done == ["title0", page.blinkAfter] && did.isFullScreen == isFull && did.errors.isEmpty, "\(text) \(did.done) \(did.shown)")
     }
+
+    @Test("a player that goes away after it did as asked is no failure", arguments: [
+        "abre o vídeo do gato astronauta e pausa o vídeo", "open the gato astronauta video and pause the video"
+    ])
+    func goneOnceDone(text: String) async {
+        var page = list
+        (page.spacePauses, page.blinkAfter, page.goneAfter) = (true, "key space", 1)
+        let did = await VideoSession.say(text, page, model: [Self.click("title0"), .wait(milliseconds: 1500), Action(line: "press space")!])
+        #expect(did.done == ["title0", "key space"] && !did.plays && did.errors.isEmpty, "\(text) \(did.done) \(did.shown)")
+    }
 }

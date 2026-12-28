@@ -166,6 +166,8 @@ actor VideoStand: Observer {
         /// Readings that come without the player, right after `blinkAfter` was done: an ad, or a page drawing itself.
         var blinks = 0
         var blinkAfter = "video-play"
+        /// Readings that still have the player after `blinkAfter`; none does from then on.
+        var goneAfter: Int?
     }
 
     private(set) var page: Page
@@ -340,7 +342,10 @@ actor VideoStand: Observer {
 
     private var blinked = 0
     private func reading() throws -> ObservationUpdate {
-        if page.blinks > blinked, done.last == page.blinkAfter {
+        if let stays = page.goneAfter, done.last == page.blinkAfter {
+            if blinked >= stays { return ObservationUpdate(snapshot: page.browser.page(page.pageTitle, []), generation: 1) }
+            blinked += 1
+        } else if page.blinks > blinked, done.last == page.blinkAfter {
             blinked += 1
             return ObservationUpdate(snapshot: page.browser.page(page.pageTitle, []), generation: 1)
         }

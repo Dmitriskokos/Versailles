@@ -78,6 +78,8 @@ struct OpenThenAct {
         var wasSeen = false, isActedOn = false
         /// Opened by an address, which names no video and may open anywhere: in this tab, in a new one, or in a browser that was not in front.
         var isAddress = false
+        /// Its player was seen as the request leaves it.
+        var isAsAsked = false
 
         /// Use the choice on the list, before the new page or a different tab can replace it.
         static func choice(_ action: Action, on screen: AccessibilitySnapshot) -> Self? {
