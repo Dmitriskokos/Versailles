@@ -42,6 +42,19 @@ struct LinuxCloseAndQuitTests {
         #expect(closed(gnome) == [#"{"id":1}"#, #"{"id":2}"#, #"{"id":3}"#])
     }
 
+    @Test("Sibling matching ignores the .desktop suffix on both sides")
+    func quitMatchesWithDesktopSuffix() async throws {
+        let editor = AppRef(bundleID: "org.example.Editor.desktop", name: "Editor", pid: 100)
+        let gnome = shell(windows: [
+            windowJSON(1, pid: 100, kind: 0, app: "org.example.Editor.desktop", focused: true),
+            windowJSON(2, pid: 101, kind: 0, app: "org.example.Editor"),
+            windowJSON(3, pid: 200, kind: 0, app: "org.example.Other.desktop"),
+        ])
+        let controller = LinuxApplicationController(entries: .shared, shell: GnomeShell(bus: gnome.way))
+        try await controller.perform(.quitApp, in: editor)
+        #expect(closed(gnome) == [#"{"id":1}"#, #"{"id":2}"#])
+    }
+
     @Test("Closing the window closes only the window in use and leaves the second window open")
     func closeWindowClosesOnlyOne() async throws {
         let editor = AppRef(bundleID: "org.example.Editor", name: "Editor", pid: 100)

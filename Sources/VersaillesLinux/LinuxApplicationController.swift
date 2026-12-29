@@ -176,11 +176,14 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
 
     /// Main windows belonging to `application`, including sibling processes sharing the same desktop-file identity.
     static func windows(of application: AppRef, in state: ShellState) -> [ShellWindow] {
-        let bundle = application.bundleID?.lowercased()
+        let bundle = application.bundleID.map { DesktopEntry.identifier(of: $0.lowercased()) }
         return state.windows.filter { window in
             guard window.isMain else { return false }
             if window.pid == application.pid { return true }
-            return bundle != nil && window.appRef.bundleID?.lowercased() == bundle
+            guard let bundle else { return false }
+            return [window.appRef.bundleID, window.app].compactMap { $0 }.contains {
+                DesktopEntry.identifier(of: $0.lowercased()) == bundle
+            }
         }
     }
 
