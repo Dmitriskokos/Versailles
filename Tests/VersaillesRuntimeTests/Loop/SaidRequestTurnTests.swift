@@ -170,7 +170,7 @@ struct TerminalStopTurnTests {
 
     @Test func theStopGoesOnlyInATerminal() async {
         let inTerminal = await turn("Digita Claude.", in: "com.apple.Terminal")
-        #expect(inTerminal.steps == [.typeText(text: "Claude", into: nil)])
+        #expect(inTerminal.steps == [.typeText(text: "claude", into: nil)])
         #expect(inTerminal.asked == 0)
         #expect(await turn("Digita Claude.", in: "com.apple.TextEdit").steps == [.typeText(text: "Claude.", into: nil)])
     }
