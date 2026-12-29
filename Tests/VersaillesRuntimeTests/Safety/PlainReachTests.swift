@@ -13,7 +13,7 @@ struct PlainReachTests {
         _ said: String, on screen: StepScreen, now: StepScreen? = nil, isRead: Bool = true, asks: Set<ConfirmationCategory> = [], by speaker: RequestSpeaker = .person, origin: ActionOrigin = .planner,
         injection: Double? = nil, secure: Set<ElementID> = [], gate: SafetyStepGate? = nil, turn: UUID = UUID()
     ) async -> Bool {
-        let gate = gate ?? SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)),
+        let gate = gate ?? SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)),
                                           readAround: { _ in isRead ? (now ?? screen).snapshot.renumbered() : nil }, longestSecondLook: .seconds(60), system: .mac)
         let context = StepGateContext(
             snapshot: screen.snapshot, focusedApp: screen.app, secureElementIDs: secure, screenTextInPrompt: true, injectionProbability: injection,
@@ -87,7 +87,7 @@ struct PlainReachTests {
             #expect(await !Self.runs(said, on: screen, injection: 0.6))
             #expect(await !Self.runs(said, on: screen, secure: [ElementID(rawValue: "words")]))
             for origin in [ActionOrigin.planner, .fastPath] {
-                let turn = UUID(), gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])),
+                let turn = UUID(), gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])),
                                                          readAround: { _ in screen.snapshot.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
                 #expect(await Self.runs(said, on: screen, origin: origin, gate: gate, turn: turn))
                 for app in [screen.app, StepScreen.messages, StepScreen.other] { #expect(await !Self.runs(said, on: screen.with { $0.app = app }, origin: origin, gate: gate, turn: turn), "again, in \(app.name)") }

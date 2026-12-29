@@ -58,7 +58,7 @@ struct FieldTypingSuspiciousPageTests {
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: router,
-                gate: SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore()),
+                gate: SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .approve()),
                 journal: ActionJournal(), eventBus: EventBus(), diagnostics: { lines.add($0) }),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20)), timeSource: ManualTimeSource().source)

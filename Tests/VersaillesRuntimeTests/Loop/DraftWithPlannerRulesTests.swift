@@ -290,7 +290,7 @@ struct DraftWithPlannerRulesTests {
     ) -> Session {
         let executor = FakeStepExecutor(), observer = FakeObserver(reobserveHandler: reobserve), overlay = LoopFakeOverlay()
         let gate: any StepGate = realGate
-            ? SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore())
+            ? SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore())
             : FakeStepGate()
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let coordinator = SessionCoordinator(

@@ -121,7 +121,7 @@ struct SeveralSumsTests {
 
     /// The real one, which sees every step.
     private static func gate() -> FakeStepGate {
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .mac)
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .mac)
         return FakeStepGate { await gate.evaluate(step: $0, context: $1) }
     }
 
@@ -267,7 +267,7 @@ struct SeveralSumsTests {
         let context = RoutingContext(snapshot: screen, sessionOpen: true)
         _ = await engine.speculate(transcript: partial, context: context)
         #expect(await waitUntil(timeout: .seconds(1)) { writer.calls > 0 } == !inFront)
-        #expect(InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in })
+        #expect(InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { _ in })
             .needsNoModel(LoopTestFixtures.asked("faz um monte de contas"), on: screen, context: context) == inFront)
     }
 }

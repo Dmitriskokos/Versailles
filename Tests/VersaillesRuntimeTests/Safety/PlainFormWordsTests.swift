@@ -13,7 +13,7 @@ struct PlainFormWordsTests {
     private static let allOff = ConfirmationPreferences(asksBefore: [], asksWithoutShortcut: false)
 
     private static func gate(_ near: StepScreen?, _ preferences: ConfirmationPreferences) -> SafetyStepGate {
-        SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(preferences), readAround: { _ in near?.snapshot.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
+        SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(preferences), readAround: { _ in near?.snapshot.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
     }
     private static func runs(
         _ said: String, on screen: StepScreen, near: StepScreen? = nil, _ preferences: ConfirmationPreferences = asCome, by speaker: RequestSpeaker = .person, origin: ActionOrigin = .planner,

@@ -385,7 +385,7 @@ struct ShortcutRecoveryTests {
             audioInput: FakeAudioInput(), speechToText: FakeSpeechToText()))
         return SessionCoordinator(dependencies: .init(
             router: await RoutingServices(registry: ProviderRegistry()).makeRouter(),
-            gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: ActionExecutor(
+            gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: ActionExecutor(
                 input: FakeInputDriver(), applications: FakeApplicationController(),
                 accessibility: FakeAccessibilityReader()),
             observer: RecoveryObserverFake(), voice: pipeline, overlay: FakeOverlay(),

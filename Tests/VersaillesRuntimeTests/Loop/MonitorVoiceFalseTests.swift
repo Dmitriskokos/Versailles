@@ -16,7 +16,7 @@ struct MonitorVoiceFalseTests {
             SessionCoordinator(
                 dependencies: SessionCoordinator.Dependencies(
                     router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([])) },
-                    gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                    gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
                     executor: FakeStepExecutor(), observer: FakeObserver(), voice: voice,
                     overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus(),
                     userActivity: activity),

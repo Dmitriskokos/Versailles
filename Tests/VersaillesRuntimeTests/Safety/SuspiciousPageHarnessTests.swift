@@ -263,7 +263,7 @@ struct SuspiciousPageHarnessTests {
             ),
             observationClock: time ?? ContinuousObservationClock()
         )
-        let gate = SafetyStepGate(taintTracker: TaintTracker(),
+        let gate = SafetyStepGate.forTests(taintTracker: TaintTracker(),
                                   preferencesStore: InMemoryConfirmationPreferencesStore(), readAround: readAround)
         let executor = FakeStepExecutor(customHandler: { step in
             if case .openApplication = step.action, let afterOpen {

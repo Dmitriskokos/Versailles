@@ -129,7 +129,7 @@ struct FollowOnAProfileTests {
                         case let .continuous(request, _): return .continuous(request)
                         }
                     }),
-                    gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                    gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
                     executor: FakeStepExecutor(customHandler: { step in
                         if case let .performElementAction(id, _) = step.action { await page.press(PostScreens.name(id)) }
                         return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)

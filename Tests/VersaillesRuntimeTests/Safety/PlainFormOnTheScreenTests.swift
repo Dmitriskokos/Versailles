@@ -10,7 +10,7 @@ struct PlainFormOnTheScreenTests {
     private static let pt = "envia o formulário", en = "submit the form"
 
     private static func gate(_ screen: StepScreen, now: StepScreen? = nil, isRead: Bool = true, asks: Set<ConfirmationCategory> = [.payOrBuy, .deletePermanently, .passwordManagersAndInstallers]) -> SafetyStepGate {
-        SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)),
+        SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)),
                        readAround: { _ in isRead ? (now ?? screen).snapshot.renumbered() : nil }, longestSecondLook: .seconds(60), system: .mac)
     }
 
@@ -114,7 +114,7 @@ struct PlainFormOnTheScreenTests {
 
     /// Whether each of `screens` is sent without a question, one after the other, in one request.
     private static func sends(_ said: String, _ screens: StepScreen..., origin: ActionOrigin = .planner) async -> [Bool] {
-        let shown = Shown(), turn = UUID(), gate = SafetyStepGate(
+        let shown = Shown(), turn = UUID(), gate = SafetyStepGate.forTests(
             preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), readAround: { _ in await shown.snapshot?.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
         var sent: [Bool] = []
         for screen in screens {
@@ -251,7 +251,7 @@ struct PlainFormOnTheScreenTests {
         // Stuck until the test lets it go: the proof is that evaluate comes back with the reader still stuck,
         // whatever the clock of a busy machine says. No sleep to race against.
         let release = StuckReader()
-        let gate = SafetyStepGate(
+        let gate = SafetyStepGate.forTests(
             preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), diagnostics: { lines.append($0) },
             readAround: { _ in
                 if isStuck { await release.wait() }

@@ -43,7 +43,7 @@ struct WhoSpokeTurnTests {
             let gate: any StepGate = voiceMayAnswer ? FakeStepGate { step, _ in
                 .confirm(request: ConfirmationRequest(id: UUID(), summary: "Confirmar ação?", risk: .medium, step: step,
                                                       expiresAt: Date().addingTimeInterval(3_600)), voiceConfirmationAllowed: true)
-            } : SafetyStepGate(confirmationTimeout: .seconds(3_600), preferencesStore: InMemoryConfirmationPreferencesStore())
+            } : SafetyStepGate.forTests(confirmationTimeout: .seconds(3_600), preferencesStore: InMemoryConfirmationPreferencesStore())
             coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
                 router: router, gate: gate,
                 executor: executor, observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay,

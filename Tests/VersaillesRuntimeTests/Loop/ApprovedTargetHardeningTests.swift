@@ -654,7 +654,7 @@ struct ApprovedTargetCoordinatorTests {
 
 /// A text sent to a place of its own is preceded by a click there, and the gate answers for that click too.
 extension ApprovedTargetCoordinatorTests {
-    private static let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+    private static let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
     private static let places: [ActionTarget] = [.point(archiveFrame.center), .element(ElementID(rawValue: "e1"))]
 
     /// The focus is refused, so the click is made at the element too.

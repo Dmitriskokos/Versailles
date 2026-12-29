@@ -25,7 +25,7 @@ struct SendButtonNeighborhoodTests {
         let page = WebPageFacts(url: URL(string: url))
         let extra = await SessionGateEnrichment(readClipboard: { nil }, readPage: { _ in page })
             .enrichment(for: step, snapshot: snapshot)
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         return await gate.evaluate(step: step, input: SafetyStepGateInput(
             snapshot: snapshot, focusedApp: browser, screenTextInPrompt: true, url: extra.url,
             sensitiveFlows: extra.sensitiveFlows, userRequestText: request, isWebPage: extra.isWebPage))

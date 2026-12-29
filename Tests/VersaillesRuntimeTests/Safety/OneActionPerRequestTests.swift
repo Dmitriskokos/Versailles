@@ -7,10 +7,10 @@ import VersaillesCore
 @Suite("One action per request")
 struct OneActionPerRequestTests {
     private let mail = AppRef(bundleID: "com.apple.mail", name: "Mail", pid: 41)
-    private let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+    private let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
 
     /// Buying asks at each press by itself: what a second one does shows with that line off.
-    private let runsUnasked = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(
+    private let runsUnasked = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(
         .init(asksBefore: [.deletePermanently, .passwordManagersAndInstallers])))
 
     /// Runs `titles` as clicks (or a line such as "press cmd+w") in one turn; true for each that ran unasked.

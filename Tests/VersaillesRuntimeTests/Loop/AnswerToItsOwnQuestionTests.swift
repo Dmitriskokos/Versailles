@@ -82,7 +82,7 @@ struct AnswerToItsOwnQuestionTests {
             coordinator = SessionCoordinator(
                 dependencies: .init(
                     router: router,
-                    gate: SafetyStepGate(confirmationTimeout: .seconds(3_600), preferencesStore: InMemoryConfirmationPreferencesStore()),
+                    gate: SafetyStepGate.forTests(confirmationTimeout: .seconds(3_600), preferencesStore: InMemoryConfirmationPreferencesStore()),
                     executor: executor, observer: observer, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                     diagnostics: { [notes, time] line in notes.update { $0.append("\(time.elapsed) \(line)") } },
                     stopListener: listener, mediaPlayback: playback, soundSilencer: silences ? Silencer(playback: playback, isSlow: silencing) : nil,

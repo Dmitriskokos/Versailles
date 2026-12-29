@@ -497,7 +497,7 @@ struct SessionCoordinatorTests {
     @Test("SafetyGate block speaks reason, records skipped, interrupts with .safety, then resets to idle")
     func gateBlockFlow() async {
         let blockedStep = LoopTestFixtures.step(.openURL(URL(string: "javascript:alert(1)")!), origin: .planner)
-        let safetyAdapter = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let safetyAdapter = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         let router = FakeTurnRouter { _, _ in .local(steps: [blockedStep]) }
         let eventBus = EventBus()
         let journal = ActionJournal()

@@ -26,7 +26,7 @@ struct ForwardingNeedsItsOwnRequestTests {
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream(clicks + [.control(.done)])) },
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                 journal: ActionJournal(), eventBus: EventBus(), userActivity: activity),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(120)))

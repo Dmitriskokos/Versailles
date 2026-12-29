@@ -16,7 +16,7 @@ struct WindowOfATerminalLoopTests {
 
     /// What the gate said of each step of one turn, everything being approved.
     private static func decisions(_ actions: [Action], origin: ActionOrigin) async -> [String] {
-        let decisions = Decisions(), gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let decisions = Decisions(), gate = SafetyStepGate.forTests()
         let harness = LoopTestHarness(
             observer: FakeObserver(),
             router: FakeTurnRouter { _, _ in .local(steps: actions.map { LoopTestFixtures.step($0, origin: origin) }, spokenReply: nil) },
@@ -48,5 +48,23 @@ struct WindowOfATerminalLoopTests {
             let moved = await Self.decisions([type, .press(try #require(window.keys().first)), run], origin: origin)
             #expect(moved == [still[0], "allow", still[1]], "\(window)")
         }
+    }
+
+    @Test("Corrected sudo and dot commands are judged after correction and still ask on Return",
+          arguments: ["digita a sul do ls e dá Enter", "digita a sul do LS e dá Enter", "digita rm -rf ponto e dá Enter"])
+    func correctedCommandsAskOnReturn(_ said: String) async {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let snapshot = AccessibilitySnapshot(app: Self.terminal, windowTitle: "shell", elements: [], capturedAt: now)
+        let parsed = FastPathEngine(system: .mac).evaluate(
+            transcript: Transcript(id: UUID(), text: said, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test"),
+            sessionOpen: true, snapshot: snapshot, lastActionLine: nil)
+        #expect(parsed.actions.count == 2)
+        if let first = parsed.actions.first, case let .typeText(text, _) = first {
+            #expect(text.lowercased().hasPrefix("sudo ") || text == "rm -rf .", "\(text)")
+        } else {
+            Issue.record("expected typeText first, got \(parsed.actions)")
+        }
+        let result = await Self.decisions(parsed.actions, origin: .fastPath)
+        #expect(result.count == 2 && result[1] == "ask", "\(said) -> \(parsed.actions) -> \(result)")
     }
 }

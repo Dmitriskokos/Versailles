@@ -18,7 +18,7 @@ struct CancelSomethingTurnTests {
             router = FakeTurnRouter { _, _ in isSlow ? .local(steps: [step]) : .planner(stream: makePlannedStream([.control(.done)])) }
             executor = isSlow ? FakeStepExecutor(stepDelay: .seconds(600), time: ManualTimeSource()) : FakeStepExecutor()
             coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
-                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
+                router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 stopListener: FakeStopListener()))
         }

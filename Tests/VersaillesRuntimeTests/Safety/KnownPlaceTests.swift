@@ -55,7 +55,7 @@ struct KnownPlaceTests {
         if case .press = asked.action { place.frontApplicationWasOpenedByThisRequest = true }
         var step = asked
         step.origin = origin
-        return await SafetyStepGate(preferencesStore: store, system: system).evaluate(step: step, context: place) == .allow
+        return await SafetyStepGate.forTests(preferencesStore: store, system: system).evaluate(step: step, context: place) == .allow
     }
 
     @Test("said by anybody, over sound or not", arguments: [
