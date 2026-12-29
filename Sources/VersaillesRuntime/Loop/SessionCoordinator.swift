@@ -6810,6 +6810,7 @@ public actor SessionCoordinator {
                                 step.action, scene: currentScene,
                                 focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
                                 request: transcript.text,
+                                windowOrigin: Self.windowOrigin(of: snapshot),
                                 fieldValue: guardTarget()?.value,
                                 fieldShowsError: RepeatedStepGuard.screenShowsError(snapshot),
                                 isSearchOrAddressBar: RepeatedStepGuard.isSearchOrAddressBar(
@@ -6978,7 +6979,8 @@ public actor SessionCoordinator {
                                 worked.append(RepeatedStepGuard.Worked(
                                     action: step.action, scene: turnScenes[step.id] ?? StepScene(),
                                     changedScreen: lastStepChangedScreen, pictureChange: currentObservation?.changeRatio,
-                                    round: iteration, byModel: step.origin != .fastPath, stepID: step.id
+                                    round: iteration, byModel: step.origin != .fastPath, stepID: step.id,
+                                    windowOrigin: Self.windowOrigin(of: screenBeforeStep)
                                 ))
                                 actedThisAnswer = true
                                 // An address it was let open is the one of what was asked for.
@@ -8098,6 +8100,10 @@ public actor SessionCoordinator {
     }
 
     /// Hidden first, then cut: half of a key or of a document number is no longer recognized as one.
+    private static func windowOrigin(of snapshot: AccessibilitySnapshot?) -> Point? {
+        snapshot?.elements.first { $0.role == .window }?.frame?.origin
+    }
+
     private static func typedInScene(_ text: String) -> String {
         String(PrivacyRedactor().redactText(text).text.prefix(80))
     }
