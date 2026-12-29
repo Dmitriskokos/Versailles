@@ -121,6 +121,8 @@ public final class InvocationPanelController {
     private var utteranceHasWords = false
     /// This opening is a conversation: a final ends an utterance, not the pill.
     private var conversing = false
+    /// Called by voice, with the request heard by this panel's microphone: local orders run while the person speaks.
+    private var calledByVoice = false
     private var conversationHadRequest = false
     /// An early request of a conversation is running under the pill: the session's own pill stays away.
     private var conversationPillShowsTurn = false
@@ -131,8 +133,9 @@ public final class InvocationPanelController {
     /// The app in front when the screen was last read for the words being said.
     private var screenReadApp: String?
 
-    /// A conversation is open: the pill is not key, Escape closes it and a click elsewhere does not.
-    public var isConversing: Bool { isOpen && conversing }
+    /// A conversation is open, or the person called by voice without a key held: only this computer's own commands run
+    /// before the final.
+    public var isConversing: Bool { isOpen && (conversing || calledByVoice) }
     /// The last closing ended a conversation: the person, or the silence, ended the listening.
     public private(set) var closedConversation = false
     /// The session was told this opening is for speech (`beginSpeech`), and not yet that the speech was given up.
@@ -321,6 +324,7 @@ public final class InvocationPanelController {
         live.startOver()
         conversing = conversation != nil && live.grammar != nil && !holding
             && !voiceSkippedInOnboarding && mode != .textOnly
+        calledByVoice = mode == .voiceOnly && live.speech != nil && !holding && !voiceSkippedInOnboarding
         conversationHadRequest = false
         conversationTold = nil
         utteranceHeardSound = false
@@ -346,7 +350,7 @@ public final class InvocationPanelController {
         ShortcutTrace.log("panel opened voice=\(!voiceSkippedInOnboarding && mode != .textOnly) hold=\(holding)")
         // Asked for before the pill shows, never waited for: the microphone is already opening.
         if !voiceSkippedInOnboarding, mode != .textOnly {
-            beginSpeech(handsOverPartials: (holding || conversing) && live.speech != nil)
+            beginSpeech(handsOverPartials: (holding || conversing || calledByVoice) && live.speech != nil)
         }
         pillHasKeyboard = !(holding && presentForVoice != nil)
         if holding, let presentForVoice { presentForVoice() } else { present() }
@@ -1444,6 +1448,7 @@ public final class InvocationPanelController {
         holdReleased = false
         closedConversation = conversing
         conversing = false
+        calledByVoice = false
         live.utteranceEnded = false
         conversationPillShowsTurn = false
         finishWhenListening = false
@@ -1588,7 +1593,7 @@ public final class InvocationPanelController {
 // MARK: Speech that runs before its end
 
 extension InvocationPanelController: InvocationLiveSpeechHost {
-    var actsOnPartials: Bool { holding || conversing }
+    var actsOnPartials: Bool { holding || conversing || calledByVoice }
     var finalCharacters: Int { finalVoiceTranscript?.text.count ?? 0 }
 
     func show(_ detail: String) {
@@ -1599,7 +1604,7 @@ extension InvocationPanelController: InvocationLiveSpeechHost {
     /// clause runs (field feedback, 20/12/2026: it vanished at every action). The final turn, after the
     /// release, gives the screen back as before.
     func makeWay(early: Bool) async {
-        let keepsThePill = early && (holding || (conversing && !pillHasKeyboard))
+        let keepsThePill = early && (holding || calledByVoice || (conversing && !pillHasKeyboard))
         conversationPillShowsTurn = keepsThePill && conversing
         if !keepsThePill {
             await releaseFocus()
