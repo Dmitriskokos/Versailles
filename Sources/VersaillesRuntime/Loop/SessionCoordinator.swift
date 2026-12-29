@@ -6555,7 +6555,7 @@ public actor SessionCoordinator {
             waits.see(screenWhenAnswered)
             ends.asked(round: iteration, on: screenWhenAnswered)
             // Read ahead only where the next round can be asked for early.
-            let guardedStream = PersonIntervention.guarded(stream, by: personIntervention, revision: streamRevision)
+            let (guardedStream, waitForStreamReader) = PersonIntervention.guarded(stream, by: personIntervention, revision: streamRevision)
             let answer = asksAhead ? PlannerAnswerAhead(guardedStream) : nil
             var stepsTaken = 0
             // Steps the model wrote in THIS answer that started on the screen (the request's own local steps do not
@@ -7262,10 +7262,16 @@ public actor SessionCoordinator {
                     }
                 }
             } catch is CancellationError {
+                if !sawIntervention, !personIntervention.hasChanged(since: streamRevision) {
+                    await waitForStreamReader()
+                }
                 launchDetachedTeardownIfActive(generation: generation)
                 await emitTiming(stage: .turnFinished, detail: cancellationFinishDetail(generation: generation))
                 return
             } catch VersaillesError.cancelled {
+                if !sawIntervention, !personIntervention.hasChanged(since: streamRevision) {
+                    await waitForStreamReader()
+                }
                 launchDetachedTeardownIfActive(generation: generation)
                 await emitTiming(stage: .turnFinished, detail: cancellationFinishDetail(generation: generation))
                 return
@@ -7332,12 +7338,23 @@ public actor SessionCoordinator {
             switch afterReading {
             case .wasRead: break
             case .askedAgain: continue
-            case .turnOver: return
+            case .turnOver:
+                if !sawIntervention, !personIntervention.hasChanged(since: streamRevision),
+                   Task.isCancelled || activeTurnGeneration != generation {
+                    await waitForStreamReader()
+                }
+                return
             }
 
             // Release the consumed stream promptly before starting the next iteration.
             currentStream = nil
             answer?.stop()
+            if Task.isCancelled, !sawIntervention, !personIntervention.hasChanged(since: streamRevision) {
+                await waitForStreamReader()
+                launchDetachedTeardownIfActive(generation: generation)
+                await emitTiming(stage: .turnFinished, detail: cancellationFinishDetail(generation: generation))
+                return
+            }
             if sawIntervention || personIntervention.hasChanged(since: streamRevision) {
                 closeEarlyRound(iteration, turn: generation)
                 heldAfterUnreadable.removeAll()

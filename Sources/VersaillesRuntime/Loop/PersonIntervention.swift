@@ -145,12 +145,14 @@ final class PersonIntervention: @unchecked Sendable {
     }
 
     /// Wraps a planner stream so an intervention cancels reading and stops emitting steps from the old screen.
+    /// Returns a wait hook so turn cancellation still waits for the underlying stream to unwind.
     static func guarded(
         _ stream: AsyncThrowingStream<PlannedStep, Error>,
         by intervention: PersonIntervention,
         revision mark: UInt64
-    ) -> AsyncThrowingStream<PlannedStep, Error> {
-        AsyncThrowingStream { continuation in
+    ) -> (stream: AsyncThrowingStream<PlannedStep, Error>, waitForReader: @Sendable () async -> Void) {
+        let readerBox = LockedReader()
+        let wrapped = AsyncThrowingStream<PlannedStep, Error> { continuation in
             let reader = Task {
                 do {
                     for try await item in stream {
@@ -166,11 +168,27 @@ final class PersonIntervention: @unchecked Sendable {
                     }
                 }
             }
+            readerBox.set(reader)
             let token = intervention.registerCancel(ifUnchangedSince: mark) { reader.cancel() }
             continuation.onTermination = { _ in
                 intervention.unregisterCancel(token)
                 reader.cancel()
             }
+        }
+        return (wrapped, { await readerBox.wait() })
+    }
+
+    private final class LockedReader: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: Task<Void, Never>?
+
+        func set(_ task: Task<Void, Never>) {
+            lock.withLock { self.task = task }
+        }
+
+        func wait() async {
+            let current = lock.withLock { task }
+            await current?.value
         }
     }
 
