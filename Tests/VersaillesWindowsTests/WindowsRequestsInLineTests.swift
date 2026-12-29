@@ -257,6 +257,7 @@ struct WindowsRequestsInLineTests {
                                            isRequest: { _, _ in true }, frontmostApplication: { nil }, tell: { _ in })
             voice.live = live
             voice.answers(.init(pending: { await session.pendingQuestion }, isAnswer: { await session.isAnswer($0) }))
+            // What the app does with each of them (`WindowsSessionAssembly.hear`).
             hearing = hears ? Task { [events = voice.events] in
                 for await event in events {
                     guard case let .transcript(words) = event, words.isFinal else {
@@ -362,7 +363,7 @@ struct WindowsRequestsInLineTests {
     /// A final said before the stop, still waiting for the session, is stopped with it and never runs.
     @Test func aFinalSaidBeforeTheStopIsNotTaken() async throws {
         let pause = Pause()
-        let bench = await LineBench(keepsTheMicrophone: false, hears: false)
+        let bench = await Bench(keepsTheMicrophone: false, hears: false)
         await MainActor.run { bench.live.endsUtterance = { await pause.pause() } }
         await bench.requests.hold(Self.first)
         let now = Date()
@@ -390,7 +391,7 @@ struct WindowsRequestsInLineTests {
     /// A final said before the person left, still waiting for the session, goes with the conversation and never runs.
     @Test func aFinalSaidBeforeLeavingIsNotTaken() async throws {
         let pause = Pause()
-        let bench = await LineBench(keepsTheMicrophone: false, hears: false)
+        let bench = await Bench(keepsTheMicrophone: false, hears: false)
         await MainActor.run { bench.live.endsUtterance = { await pause.pause() } }
         await bench.requests.hold(Self.first)
         let now = Date()
@@ -425,7 +426,7 @@ struct WindowsRequestsInLineTests {
     /// A final said after the stop, still waiting for the session, goes whole to the session and runs.
     @Test func aFinalSaidAfterTheStopStillRuns() async throws {
         let pause = Pause()
-        let bench = await LineBench(keepsTheMicrophone: false, hears: false)
+        let bench = await Bench(keepsTheMicrophone: false, hears: false)
         await MainActor.run { bench.live.endsUtterance = { await pause.pause() } }
         await bench.requests.hold(Self.first)
         let now = Date()
