@@ -66,6 +66,7 @@ private func makeConfirmationGate(summary: String, category: ConfirmationCategor
 
 private actor EventBox {
     var didTrigger = false
+    var didSend = false
     var continuationCount = 0
     var continuationNotes: [String?] = []
 
@@ -73,6 +74,10 @@ private actor EventBox {
         if didTrigger { return false }
         didTrigger = true
         return true
+    }
+
+    func markSent() {
+        didSend = true
     }
 
     func recordContinuation(note: String?) {
@@ -137,12 +142,13 @@ private func stepOn(
     )
 }
 
-private func settle(in time: ManualTimeSource, coordinator: SessionCoordinator, by duration: Duration = .milliseconds(700)) async {
-    let ready = await waitUntil(timeout: .seconds(2)) {
-        if time.sleeperCount >= 2 { return true }
-        return await coordinator.state == .idle
+private func settle(in time: ManualTimeSource, after box: EventBox? = nil, by duration: Duration = .milliseconds(700)) async {
+    let ready = await waitUntil(timeout: .seconds(5)) {
+        if let box, await !box.didSend { return false }
+        guard let next = time.nextWake else { return false }
+        return next - time.elapsed <= duration
     }
-    if ready, time.sleeperCount >= 2 {
+    if ready {
         time.advance(by: duration)
     }
 }
@@ -190,12 +196,13 @@ struct PersonInterventionTests {
             guard state == .acting, await box.markTriggered() else { return }
             await observer.setObservation(ObservationUpdate(snapshot: secondScreen, generation: 2))
             await harness.coordinator.handleUserInputEvent(.mouseClicked)
+            await box.markSent()
         }
 
         await harness.coordinator.start()
         let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked(requestText)) }
 
-        await settle(in: harness.time, coordinator: harness.coordinator)
+        await settle(in: harness.time, after: box)
         await turn.value
 
         #expect(await overlay.confirmationRequests.count == 2)
@@ -282,7 +289,7 @@ struct PersonInterventionTests {
         write.yield(.action(stepOn("e1", generation: 1)))
         write.finish()
 
-        await settle(in: harness.time, coordinator: harness.coordinator)
+        await settle(in: harness.time)
         await turn.value
         await holdFirst.open()
 
@@ -431,15 +438,16 @@ struct PersonInterventionTests {
             timeSource: time.source
         )
 
-        input.onFirstExecute = { [observer, coordinator] in
+        input.onFirstExecute = { [observer, coordinator, box] in
             await observer.setObservation(ObservationUpdate(snapshot: secondScreen, generation: 2))
             await coordinator.handleUserInputEvent(.keyPressed)
+            await box.markSent()
         }
 
         await coordinator.start()
         let turn = Task { await coordinator.runTurn(transcript: LoopTestFixtures.asked("escreve três linhas")) }
 
-        await settle(in: time, coordinator: coordinator)
+        await settle(in: time, after: box)
         await turn.value
 
         #expect(input.base.recordedPrimitives().count == 1)
@@ -484,7 +492,7 @@ struct PersonInterventionTests {
         if let firstQuestionID {
             await harness.coordinator.resolveConfirmation(id: firstQuestionID, approved: true)
         }
-        await settle(in: harness.time, coordinator: harness.coordinator)
+        await settle(in: harness.time)
 
         #expect(await waitUntil(timeout: .seconds(2)) { await overlay.confirmationRequests.count == 2 })
         if let secondQuestionID = await overlay.confirmationRequests.last?.id, secondQuestionID != firstQuestionID {
@@ -521,11 +529,12 @@ struct PersonInterventionTests {
             guard state == .acting, await box.markTriggered() else { return }
             await observer.setObservation(ObservationUpdate(snapshot: secondScreen, generation: 2))
             await harness.coordinator.handleUserInputEvent(.mouseClicked)
+            await box.markSent()
         }
 
         await harness.coordinator.start()
         let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("abre e fecha")) }
-        await settle(in: harness.time, coordinator: harness.coordinator)
+        await settle(in: harness.time, after: box)
         await turn.value
 
         #expect(await harness.executor.executedSteps.count == 2)
@@ -553,11 +562,12 @@ struct PersonInterventionTests {
             guard state == .acting, await box.markTriggered() else { return }
             await observer.setObservation(ObservationUpdate(snapshot: secondScreen, generation: 2))
             await harness.coordinator.handleUserInputEvent(.mouseClicked)
+            await box.markSent()
         }
 
         await harness.coordinator.start()
         let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("abre")) }
-        await settle(in: harness.time, coordinator: harness.coordinator)
+        await settle(in: harness.time, after: box)
         await turn.value
 
         #expect(await harness.executor.executedSteps.isEmpty)
@@ -620,11 +630,12 @@ struct PersonInterventionTests {
             reader.setSnapshots([otherScreen], frontmost: otherApp)
             await observer.setObservation(ObservationUpdate(snapshot: otherScreen, generation: 2))
             await coordinator.handleUserInputEvent(.mouseClicked)
+            await box.markSent()
         }
 
         await coordinator.start()
         let turn = Task { await coordinator.runTurn(transcript: LoopTestFixtures.asked("clica")) }
-        let waited = await waitUntil(timeout: .seconds(2)) { time.sleeperCount >= 2 }
+        let waited = await waitUntil(timeout: .seconds(5)) { await box.didSend && time.sleeperCount >= 2 }
         #expect(waited)
         #expect(apps.recordedActivatedApplications().isEmpty)
         #expect(input.base.recordedPrimitives().isEmpty)
