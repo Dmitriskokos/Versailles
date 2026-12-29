@@ -308,25 +308,16 @@ extension SearchSites {
             var index = 1
             while index < min(rest.count, 3), enterArticles.contains(rest[index]) { index += 1 }
             // "entra no site da <site>", "go to the page of <site>".
-            var saidSite = false
-            if index + 2 < rest.count, ["site", "website", "pagina"].contains(rest[index]),
-               ["da", "do", "de", "of"].contains(rest[index + 1]) {
-                index += 2
-                saidSite = true
-            }
+            let lead = CommandGrammar.afterSiteWords(rest, from: index)
+            index = lead.index
+            let saidSite = lead.saidSite
             let addressStart = index
             func spokenAddress() -> (request: SiteRequest, remainderStart: Int?)? {
-                var target = addressStart
-                var targetSaidSite = saidSite
-                if !targetSaidSite, target + 1 < rest.count, ["site", "website", "pagina", "page"].contains(rest[target]) {
-                    target += 1
-                    targetSaidSite = true
-                }
-                guard target < rest.count,
+                guard addressStart < rest.count,
                       let url = WebAddress.spokenURL(
-                        words: Array(rest[target...]),
-                        original: alignment.originalText(wordRange: (target + start)..<(rest.count + start)),
-                        saidSite: targetSaidSite
+                        words: Array(rest[addressStart...]),
+                        original: alignment.originalText(wordRange: (addressStart + start)..<(rest.count + start)),
+                        saidSite: saidSite
                       ) else { return nil }
                 return (SiteRequest(action: .openURL(url), remainder: nil), nil)
             }

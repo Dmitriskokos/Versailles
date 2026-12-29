@@ -1049,7 +1049,7 @@ public struct LiveSpeechCoordinator: Sendable {
             hasDeferred = true
             return LiveSpeechRequest(kind: .deferred(segment.text), detail: localizedText("Aguardando o fim da fala", "Waiting for you to finish speaking"), clause: clause.kind)
         }
-        if clause.kind == .search, siteClauseWaits(for: next) {
+        if clause.kind == .search, siteClauseWaits(for: next, clause: clause, segment: segment) {
             // The page must open in the app this request opened, or what comes next ("e coloca X") is part of
             // the same request to the site: only the whole request, read after the release from the opening on,
             // does that. Run early, this clause would open the home page in the default browser.
@@ -1390,10 +1390,14 @@ public struct LiveSpeechCoordinator: Sendable {
         return immediate(tail, clause: clause)
     }
 
-    /// A site clause waits for the final turn when the request opened an app (the page opens in it) or when the
-    /// next clause goes on with the site ("coloca X", "pesquisa X").
-    private func siteClauseWaits(for next: LiveSpeechSegment?) -> Bool {
+    /// A site clause waits for the final turn when the request opened an app (the page opens in it), when the
+    /// next clause goes on with the site ("coloca X", "pesquisa X"), or when it is a spoken/written domain that
+    /// may still grow (".com" -> ".com.br", "barra docs").
+    private func siteClauseWaits(for next: LiveSpeechSegment?, clause: Reading, segment: LiveSpeechSegment) -> Bool {
         if openedApplication != nil { return true }
+        if case .openURL? = clause.action {
+            if WebAddress.containsSpokenDomain(segment.words) || segment.text.contains(".") { return true }
+        }
         guard let word = next?.words.first else { return false }
         return SearchSites.playVerbs.contains(word) || SearchSites.searchVerbs.contains(word)
     }

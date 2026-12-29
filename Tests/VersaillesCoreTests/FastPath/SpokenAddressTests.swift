@@ -69,6 +69,20 @@ struct SpokenAddressTests {
               ("vai para example ponto com", "https://example.com"),
               ("acessa example ponto com", "https://example.com"),
               ("abre o site example ponto com", "https://example.com"),
+              ("abre o site do banco do brasil ponto com ponto br", "https://bancodobrasil.com.br"),
+              ("entra no site da magazine luiza ponto com ponto br", "https://magazineluiza.com.br"),
+              ("abre o site das casas bahia ponto com ponto br", "https://casasbahia.com.br"),
+              ("entra na página dos correios ponto com ponto br", "https://correios.com.br"),
+              ("abre o site de example ponto com", "https://example.com"),
+              ("abre o site do example.com", "https://example.com"),
+              ("entra no site do example.com", "https://example.com"),
+              ("vai pro site da magazine luiza ponto com ponto br", "https://magazineluiza.com.br"),
+              ("acessa o site do banco do brasil ponto com ponto br", "https://bancodobrasil.com.br"),
+              ("go to the website of example dot com", "https://example.com"),
+              ("open the website of example dot com", "https://example.com"),
+              ("go to the page of the example dot com", "https://example.com"),
+              ("entra no casa e video ponto com ponto br", "https://casaevideo.com.br"),
+              ("abre o casa e video ponto com ponto br", "https://casaevideo.com.br"),
               ("abre example ponto com", "https://example.com"),
               ("abre o edample ponto com", "https://edample.com"),
               ("entra no mercado livre ponto com ponto br", "https://mercadolivre.com.br"),
@@ -158,7 +172,9 @@ struct SpokenAddressTests {
         #expect(decision.route == .local && decision.actions == [.openApplication(name: "X")])
     }
 
-    @Test("Dictation, email, ports, http, spoken IPs, and room talk never open a spoken URL", arguments: [
+    @Test("Dictation, email, ports, http, spoken IPs, glued orders, and room talk never open a spoken URL", arguments: [
+        HostSystem.mac, .windows, .linux,
+    ], [
         "digita ana arroba exemplo ponto com",
         "escreve exemplo ponto com",
         "type example dot com",
@@ -173,14 +189,66 @@ struct SpokenAddressTests {
         "entra no 127 ponto 0 ponto 0 ponto 1",
         "entra no localhost dois pontos 3000",
         "entra no javascript:alert(1)",
+        "entra no meu email e abre example ponto com",
+        "abre o meu email e entra no example ponto com",
+        "entra no notas depois abre example ponto com",
+        "entra no notas agora vai para example ponto com",
+        "go to notes then open example dot com",
+        "open mail and go to example dot com",
         "eu vi isso num site ponto com ontem",
         "a gente fala disso ponto com calma",
         "that website dot com was down",
     ])
-    func nonAddressesNeverOpenURL(_ text: String) {
-        let decision = evaluate(text, on: .mac)
+    func nonAddressesNeverOpenURL(system: HostSystem, text: String) {
+        let decision = evaluate(text, on: system)
         let openedURLs = decision.actions.filter { if case .openURL = $0 { true } else { false } }
-        #expect(openedURLs.isEmpty, "\(text): \(decision)")
+        #expect(openedURLs.isEmpty, "\(system) \(text): \(decision)")
+    }
+
+    @Test("LiveSpeech does not open a partial spoken or written address before the utterance finishes",
+          arguments: [HostSystem.mac, .windows, .linux], [
+              ("abre o mercado livre ponto com", "abre o mercado livre ponto com ponto br.", "https://mercadolivre.com.br"),
+              ("entra no example ponto com", "entra no example ponto com barra docs.", "https://example.com/docs"),
+              ("abre example.com", "abre example.com.br.", "https://example.com.br"),
+              ("abre o mercado livre ponto com.", "abre o mercado livre ponto com ponto br.", "https://mercadolivre.com.br"),
+              ("abre o mercado livre ponto com, ponto br", "abre o mercado livre ponto com ponto br.", "https://mercadolivre.com.br"),
+              ("entra no example ponto com, barra docs", "entra no example ponto com barra docs.", "https://example.com/docs"),
+          ])
+    func liveSpeechWaitsForCompleteAddress(system: HostSystem, pair: (String, String, String)) {
+        let (partialText, finalText, expectedURL) = pair
+        let apps = Self.apps(for: system)
+        let catalog = SpokenAddressCatalog(apps: apps)
+        let engine = FastPathEngine(appResolver: catalog, system: system)
+        let clock = TestClock()
+        var coordinator = LiveSpeechCoordinator(
+            fastPath: engine,
+            applicationNames: { apps.map(\.displayName) },
+            now: { clock.now() }
+        )
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func heard(_ text: String, final: Bool = false) -> Transcript {
+            Transcript(id: UUID(), text: text, isFinal: final, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "apple-speech")
+        }
+        let early = coordinator.ingest(heard(partialText)) + {
+            clock.advance(.milliseconds(300))
+            return coordinator.poll()
+        }()
+        let ranEarly = early.contains {
+            switch $0.kind {
+            case .immediate, .clauseTurn, .finalTurn: true
+            default: false
+            }
+        }
+        #expect(!ranEarly, "\(system) \(partialText): \(early)")
+        let finalRequests = coordinator.ingest(heard(finalText, final: true))
+        #expect(finalRequests.count == 1, "\(system) \(finalText): \(finalRequests)")
+        guard case let .finalTurn(whole)? = finalRequests.first?.kind else {
+            Issue.record("expected finalTurn for \(system) \(finalText), got \(finalRequests)")
+            return
+        }
+        let decision = engine.evaluate(transcript: whole, sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        let urls = decision.actions.compactMap { if case let .openURL(url) = $0 { url.absoluteString } else { nil } }
+        #expect(urls == [expectedURL], "\(system) \(finalText): \(decision)")
     }
 
     @Test("Search never carries spoken ponto com / dot com inside")

@@ -987,7 +987,7 @@ public struct CommandGrammar: Sendable {
             && !words.contains(where: nonApplicationHeads.contains)
     }
 
-    private static let ofWords: Set<String> = ["da", "do", "de", "das", "dos", "of"]
+    static let ofWords: Set<String> = ["da", "do", "de", "das", "dos", "of"]
 
     /// The home page of a short name the browser's history knows as a site. Never a kind of thing ("a nota X") or a
     /// position ("o primeiro").
@@ -1222,7 +1222,17 @@ public struct CommandGrammar: Sendable {
     // MARK: - a web address
 
     /// Words that say "site" before an address: "abre o site example.com".
-    private static let siteWords: Set<String> = ["site", "website", "pagina", "page"]
+    static let siteWords: Set<String> = ["site", "website", "pagina", "page"]
+
+    /// Skips "site/website/página/page" and any preposition or article right after it ("do", "da", "de", "dos", "das",
+    /// "of", "the"), so "o site do banco do brasil" keeps "banco do brasil".
+    static func afterSiteWords(_ words: [String], from start: Int = 0) -> (index: Int, saidSite: Bool) {
+        guard start + 1 < words.count, siteWords.contains(words[start]) else { return (start, false) }
+        var index = start + 1
+        if index + 1 < words.count, ofWords.contains(words[index]) { index += 1 }
+        if index + 1 < words.count, words[index] == "the" { index += 1 }
+        return (index, true)
+    }
 
     /// "abre o site example.com", "abre example.com", "abre https://example.com/a": the page opens in the
     /// default browser, through the same `open-url` as a search, and the step passes the safety gate as any
@@ -1231,11 +1241,11 @@ public struct CommandGrammar: Sendable {
     private func addressMatch(rest: [String], original: String?, spokenOnly: Bool = false) -> CommandMatch? {
         var words = rest
         var text = original
-        var saidSite = false
-        if let first = words.first, Self.siteWords.contains(first), words.count > 1 {
-            saidSite = true
-            words.removeFirst()
-            text = text.flatMap { Self.droppingFirstToken($0) }
+        let lead = Self.afterSiteWords(words)
+        let saidSite = lead.saidSite
+        if lead.index > 0 {
+            words.removeFirst(lead.index)
+            for _ in 0..<lead.index { text = text.flatMap { Self.droppingFirstToken($0) } }
         }
         if !spokenOnly {
             // The address is one word in the original; "site do banco" is not one.

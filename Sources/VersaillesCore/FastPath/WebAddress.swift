@@ -52,7 +52,8 @@ enum WebAddress {
             if let rawHostParts, rawHostParts.joined().contains(where: ":@?#/\\".contains) { return nil }
             let nameWords = Array(hostWords[..<dotIndex])
             guard nameWords.allSatisfy({ !$0.isEmpty && $0.allSatisfy(isHostCharacter) }),
-                  !nameWords.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return nil }
+                  !nameWords.allSatisfy({ $0.allSatisfy(\.isNumber) }),
+                  !nameWords.contains(where: gluedOrderWords.contains) else { return nil }
             let label = nameWords.joined()
             guard !label.hasPrefix("-"), !label.hasSuffix("-") else { return nil }
             let tail = Array(hostWords[(dotIndex + 1)...])
@@ -118,6 +119,7 @@ enum WebAddress {
 
     private static let slashWords: Set<String> = ["barra", "slash"]
     private static let spokenForbiddenWords: Set<String> = ["arroba", "at", "porta", "port", "localhost", "http", "https"]
+    private static let gluedOrderWords: Set<String> = CalledByName.imperatives.union(SearchSites.enterVerbs).union(["depois", "then", "agora"])
     private static let spokenTLDs: [(words: [String], tld: String)] = [
         (["com", "ponto", "br"], "com.br"),
         (["com", "dot", "br"], "com.br"),
