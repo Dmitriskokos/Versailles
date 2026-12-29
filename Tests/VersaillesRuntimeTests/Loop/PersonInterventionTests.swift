@@ -904,12 +904,8 @@ struct PersonInterventionTests {
         holdWrite.yield(.action(step))
         holdWrite.yield(.control(.done))
         holdWrite.finish()
-        let settled = await waitUntil(timeout: .seconds(2)) {
-            if await harness.coordinator.state == .idle { return true }
-            guard let next = harness.time.nextWake else { return false }
-            return next - harness.time.elapsed <= .milliseconds(700)
-        }
-        if settled, let next = harness.time.nextWake, next - harness.time.elapsed <= .milliseconds(700) {
+        let finished = await waitUntil(timeout: .seconds(2)) { await harness.coordinator.state == .idle }
+        if !finished, let next = harness.time.nextWake, next - harness.time.elapsed <= .milliseconds(700) {
             harness.time.advance(by: .milliseconds(700))
         }
         await turn.value
@@ -936,12 +932,8 @@ struct PersonInterventionTests {
         holdWrite.yield(.action(step))
         holdWrite.yield(.control(.done))
         holdWrite.finish()
-        let settled = await waitUntil(timeout: .seconds(2)) {
-            if await harness.coordinator.state == .idle { return true }
-            guard let next = harness.time.nextWake else { return false }
-            return next - harness.time.elapsed <= .milliseconds(700)
-        }
-        if settled, let next = harness.time.nextWake, next - harness.time.elapsed <= .milliseconds(700) {
+        let finished = await waitUntil(timeout: .seconds(2)) { await harness.coordinator.state == .idle }
+        if !finished, let next = harness.time.nextWake, next - harness.time.elapsed <= .milliseconds(700) {
             harness.time.advance(by: .milliseconds(700))
         }
         await turn.value
@@ -1114,6 +1106,201 @@ struct PersonInterventionTests {
 
         #expect(await box.continuationCount == 1)
         #expect(await harness.executor.executedSteps.map(\.provenance?.snapshotGeneration) == [2])
+        await harness.coordinator.stop()
+    }
+
+    // MARK: - Third review pass tests (items 1-4)
+
+    @Test func playerControlsRevealContinuesAfterIntervention() async {
+        let initial = snapshot(windowTitle: "Vídeo", elements: [Screens.player])
+        let time0 = element("t", role: .staticText, title: "1:00 / 10:00", frame: Rect(x: 100, y: 580, width: 80, height: 14))
+        let revealed = snapshot(windowTitle: "Vídeo", elements: [Screens.player, Screens.bar, time0])
+        let observer = FakeObserver(snapshot: initial)
+        let overlay = LoopFakeOverlay()
+        let box = EventBox()
+        let coordinatorBox = Box<SessionCoordinator?>(nil)
+        let executor = FakeStepExecutor { executed in
+            if case .moveMouse = executed.action, await box.markTriggered(), let coordinator = coordinatorBox.value {
+                await observer.setObservation(ObservationUpdate(snapshot: revealed, generation: 2))
+                await coordinator.handleUserInputEvent(.scrollWheel)
+                await box.markSent()
+                return ActionExecutionResult(step: executed, outcome: .cancelled, duration: .zero, effectApplied: false)
+            }
+            return ActionExecutionResult(step: executed, outcome: .success, duration: .zero, effectApplied: true)
+        }
+        let router = FakeTurnRouter(routeHandler: { _, _ in
+            .planner(stream: makePlannedStream([.control(.done)]))
+        })
+        let harness = LoopTestHarness(
+            observer: observer,
+            router: router,
+            executor: executor,
+            overlay: overlay,
+            stopsOnUserInput: { false }
+        )
+        coordinatorBox.value = harness.coordinator
+        let (details, timingTask) = await collectTurnFinishDetails(from: harness.coordinator)
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("Vai pro meio.")) }
+        await settle(in: harness.time, after: box)
+        let finished = await waitUntil(timeout: .seconds(2)) { await harness.coordinator.state == .idle }
+        if !finished {
+            turn.cancel()
+        }
+        await turn.value
+        timingTask.cancel()
+
+        #expect(finished)
+        #expect(await harness.coordinator.state == .idle)
+        #expect(await router.routedContexts.count == 1)
+        #expect(details.value == ["done"])
+        await harness.coordinator.stop()
+    }
+
+    @Test func localStepFailureAfterInterventionDoesNotRepeatCompletedSteps() async {
+        let e1 = element("e1", title: "Um")
+        let e2 = element("e2", title: "Dois")
+        let e3 = element("e3", title: "Três")
+        let screen = snapshot(windowTitle: "App", elements: [e1, e2, e3])
+        let observer = FakeObserver(snapshot: screen)
+        let box = EventBox()
+        let coordinatorBox = Box<SessionCoordinator?>(nil)
+        let steps = [
+            stepOn("e1", generation: 1, origin: .fastPath),
+            stepOn("e2", generation: 1, origin: .fastPath),
+            stepOn("e3", generation: 1, origin: .fastPath),
+        ]
+        let attempted = Box<[String]>([])
+        let executor = FakeStepExecutor { executed in
+            if case let .click(.element(id), _, _) = executed.action {
+                attempted.value.append(id.rawValue)
+                if id.rawValue == "e3" {
+                    if await box.markTriggered(), let coordinator = coordinatorBox.value {
+                        await coordinator.handleUserInputEvent(.scrollWheel)
+                        await box.markSent()
+                        return ActionExecutionResult(step: executed, outcome: .cancelled, duration: .zero, effectApplied: false)
+                    }
+                    return ActionExecutionResult(
+                        step: executed,
+                        outcome: .failed(reason: "target gone"),
+                        duration: .zero,
+                        effectApplied: false,
+                        targetChanged: true
+                    )
+                }
+            }
+            return ActionExecutionResult(step: executed, outcome: .success, duration: .zero, effectApplied: true)
+        }
+        let router = FakeTurnRouter(routeHandler: { _, _ in .local(steps: steps) })
+        let harness = LoopTestHarness(
+            observer: observer,
+            router: router,
+            executor: executor,
+            stopsOnUserInput: { false }
+        )
+        coordinatorBox.value = harness.coordinator
+        let (details, timingTask) = await collectTurnFinishDetails(from: harness.coordinator)
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("clica nos três")) }
+        await settle(in: harness.time, after: box)
+        await turn.value
+        timingTask.cancel()
+
+        #expect(await router.routedContexts.count == 1)
+        #expect(attempted.value == ["e1", "e2", "e3", "e3"])
+        #expect(details.value == ["failed"])
+        await harness.coordinator.stop()
+    }
+
+    @Test func volumeStepsAreNotSkippedAfterIntervention() async {
+        let screen = snapshot(windowTitle: "App", elements: [])
+        let observer = FakeObserver(snapshot: screen)
+        let box = EventBox()
+        let coordinatorBox = Box<SessionCoordinator?>(nil)
+        let turnIndex = Box(0)
+        let turn2Succeeded = Box(0)
+        let volStep: @Sendable () -> ActionStep = {
+            ActionStep(id: UUID(), action: ScreenIntentResolver.volumeUpKey, origin: .fastPath)
+        }
+        let executor = FakeStepExecutor { executed in
+            if turnIndex.value == 2 {
+                if await box.markTriggered(), let coordinator = coordinatorBox.value {
+                    await coordinator.handleUserInputEvent(.scrollWheel)
+                    await box.markSent()
+                    return ActionExecutionResult(step: executed, outcome: .cancelled, duration: .zero, effectApplied: false)
+                }
+                turn2Succeeded.value += 1
+            }
+            return ActionExecutionResult(step: executed, outcome: .success, duration: .zero, effectApplied: true)
+        }
+        let router = FakeTurnRouter(routeHandler: { _, _ in
+            if turnIndex.value == 1 {
+                return .local(steps: [volStep(), volStep()])
+            }
+            return .local(steps: [volStep(), volStep(), volStep(), volStep()])
+        })
+        let harness = LoopTestHarness(
+            observer: observer,
+            router: router,
+            executor: executor,
+            stopsOnUserInput: { false }
+        )
+        coordinatorBox.value = harness.coordinator
+
+        await harness.coordinator.start()
+        turnIndex.value = 1
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("aumenta o volume"))
+        #expect(await harness.executor.executedSteps.count == 2)
+
+        turnIndex.value = 2
+        var second = LoopTestFixtures.asked("aumenta mais")
+        second.continuesLastAction = true
+        let turn = Task { await harness.coordinator.runTurn(transcript: second) }
+        await settle(in: harness.time, after: box)
+        await turn.value
+
+        #expect(turn2Succeeded.value == 2)
+        await harness.coordinator.stop()
+    }
+
+    @Test func continuousScrollReportsMessageAndReturnsToIdleOnIntervention() async {
+        let scrollArea = element("s1", role: .scrollArea, title: "Página", frame: Rect(x: 0, y: 0, width: 800, height: 600))
+        let screen = snapshot(windowTitle: "App", elements: [scrollArea])
+        let observer = FakeObserver(snapshot: screen)
+        let overlay = LoopFakeOverlay()
+        let box = EventBox()
+        let coordinatorBox = Box<SessionCoordinator?>(nil)
+        let request = ContinuousActionRequest(
+            action: .scroll(target: .focused, dx: 0, dy: -300),
+            stepInterval: .milliseconds(500),
+            timeLimit: .seconds(10)
+        )
+        let executor = FakeStepExecutor { executed in
+            if await box.markTriggered(), let coordinator = coordinatorBox.value {
+                await coordinator.handleUserInputEvent(.keyPressed)
+                await box.markSent()
+            }
+            return ActionExecutionResult(step: executed, outcome: .cancelled, duration: .zero, effectApplied: false)
+        }
+        let router = FakeTurnRouter(routeHandler: { _, _ in .continuous(request) })
+        let harness = LoopTestHarness(
+            observer: observer,
+            router: router,
+            executor: executor,
+            overlay: overlay,
+            stopsOnUserInput: { false }
+        )
+        coordinatorBox.value = harness.coordinator
+
+        await harness.coordinator.start()
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("continua rolando"))
+
+        #expect(await harness.coordinator.state == .idle)
+        #expect(await harness.executor.executedSteps.count == 1)
+        let errors = await overlay.states.filter { $0.0 == .error }
+        #expect(errors.contains { $0.1 == PersonIntervention.stoppedAfterInputMessage() })
         await harness.coordinator.stop()
     }
 }

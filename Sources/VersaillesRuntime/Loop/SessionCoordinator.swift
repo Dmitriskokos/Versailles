@@ -6371,13 +6371,12 @@ public actor SessionCoordinator {
         case let .intervened(effectApplied, succeeded):
             if succeeded { return true }
             launchDetachedTeardownIfActive(generation: generation)
-            if effectApplied {
-                await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
-                guard canContinueGeneration(generation) else { return false }
-                await emitTiming(stage: .turnFinished, detail: "target-changed")
-            } else {
-                await emitTiming(stage: .turnFinished, detail: "stopped")
-            }
+            await presentFailure(
+                effectApplied ? PersonIntervention.localTargetGoneMessage() : PersonIntervention.stoppedAfterInputMessage(),
+                generation: generation
+            )
+            guard canContinueGeneration(generation) else { return false }
+            await emitTiming(stage: .turnFinished, detail: effectApplied ? "target-changed" : "stopped")
             await transition(to: .idle, detail: nil, expectedGeneration: generation)
         case .stopTurnCleanly, .stopTurnLimitReached:
             launchDetachedTeardownIfActive(generation: generation)
@@ -10048,7 +10047,13 @@ public actor SessionCoordinator {
             diagnose("continuous step failed")
             await presentFailure(userMessage, generation: generation)
             return .stopped
-        case .stopTurnCleanly, .stopTurnInterrupted, .stopTurnLimitReached, .intervened:
+        case let .intervened(effectApplied, succeeded):
+            await presentFailure(
+                !succeeded && effectApplied ? PersonIntervention.localTargetGoneMessage() : PersonIntervention.stoppedAfterInputMessage(),
+                generation: generation
+            )
+            return .stopped
+        case .stopTurnCleanly, .stopTurnInterrupted, .stopTurnLimitReached:
             return .stopped
         }
     }
@@ -10120,7 +10125,13 @@ public actor SessionCoordinator {
             diagnose("continuous step failed")
             await presentFailure(userMessage, generation: generation)
             return .stopped
-        case .stopTurnCleanly, .stopTurnInterrupted, .stopTurnLimitReached, .intervened:
+        case let .intervened(effectApplied, succeeded):
+            await presentFailure(
+                !succeeded && effectApplied ? PersonIntervention.localTargetGoneMessage() : PersonIntervention.stoppedAfterInputMessage(),
+                generation: generation
+            )
+            return .stopped
+        case .stopTurnCleanly, .stopTurnInterrupted, .stopTurnLimitReached:
             return .stopped
         }
     }
@@ -11757,13 +11768,12 @@ public actor SessionCoordinator {
                     await transition(to: .idle, detail: nil, expectedGeneration: generation)
                     return .stopped
                 }
-                if effectApplied {
-                    await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
-                    guard canContinueGeneration(generation) else { return .stopped }
-                    await emitTiming(stage: .turnFinished, detail: "target-changed")
-                } else {
-                    await emitTiming(stage: .turnFinished, detail: "stopped")
-                }
+                await presentFailure(
+                    effectApplied ? PersonIntervention.localTargetGoneMessage() : PersonIntervention.stoppedAfterInputMessage(),
+                    generation: generation
+                )
+                guard canContinueGeneration(generation) else { return .stopped }
+                await emitTiming(stage: .turnFinished, detail: effectApplied ? "target-changed" : "stopped")
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return .stopped
             case let .failure(reason, _, _, _) where reason.contains(ExistingTextProtection.lineBreakReason):
