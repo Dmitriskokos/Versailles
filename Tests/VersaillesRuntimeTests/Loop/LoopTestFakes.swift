@@ -599,10 +599,22 @@ actor FakeVoiceIO: VoiceIO {
         startListeningError = error
     }
 
+    /// The next start parks on this latch until the test opens it, and then fails if `failing`: a microphone that takes its time, then gives up.
+    private var stallNextStart: (latch: LoopLatch, failing: Bool)?
+
+    func stallTheNextStart(on latch: LoopLatch, failing: Bool) {
+        stallNextStart = (latch, failing)
+    }
+
     func startListening(locale: String, format: AudioFormat) async throws {
         _ = locale
         _ = format
         startListeningCount += 1
+        if let stall = stallNextStart {
+            stallNextStart = nil
+            await stall.latch.enterAndWait()
+            if stall.failing { throw VersaillesError.providerUnavailable("no mic") }
+        }
         if let startListeningError { throw startListeningError }
     }
 

@@ -1150,10 +1150,11 @@ public actor SessionCoordinator {
         do {
             try await openMicrophone(locale: targetLocale)
         } catch is CancellationError {
-            (isHearingLate, skippedOpenQuestion) = (false, nil)
+            // A listening that gave up late is no longer the one being heard: the marks of the newer one stay as they are.
+            if activeTurnGeneration == generation { (isHearingLate, skippedOpenQuestion) = (false, nil) }
             await transition(to: .idle, detail: nil, expectedGeneration: generation)
         } catch {
-            (isHearingLate, skippedOpenQuestion) = (false, nil)
+            if activeTurnGeneration == generation { (isHearingLate, skippedOpenQuestion) = (false, nil) }
             guard canContinueGeneration(generation) else { return true }
             let specific = dependencies.voiceFailureMessage?(error)
             await publishFailure(
