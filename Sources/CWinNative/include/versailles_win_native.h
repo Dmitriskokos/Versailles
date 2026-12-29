@@ -31,6 +31,7 @@
 #include "versailles_win_speech.h"
 #include "versailles_win_time.h"
 #include "versailles_win_tray.h"
+#include "basalt_panel.h"
 #include "versailles_win_update.h"
 
 #ifdef __cplusplus
