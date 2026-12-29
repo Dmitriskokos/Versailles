@@ -289,7 +289,8 @@ struct WindowsReportSettingsTests {
 
     @Test func thePackageCarriesAValidatedReportAddressBesideTheProgram() throws {
         let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let package = try String(contentsOf: project.appendingPathComponent("scripts/package-windows.ps1"), encoding: .utf8)
+        let packageURL = project.appendingPathComponent("scripts/package-windows.ps1")
+        let package = try String(contentsOf: packageURL, encoding: .utf8)
         #expect(package.contains("[string]$ReportUrl"))
         #expect(package.contains("[switch]$ForRelease"))
         #expect(package.contains("a release package needs a report address"))
@@ -301,6 +302,33 @@ struct WindowsReportSettingsTests {
         #expect(rejected.lowerBound < builds.lowerBound)
         let installer = try String(contentsOf: project.appendingPathComponent("scripts/installer.iss"), encoding: .utf8)
         #expect(installer.contains("DeleteFile(ExpandConstant('{app}\\report_url.txt'))"))
+
+        let folder = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let common = ["-SkipBuild", "-Version", "0.0.1",
+                      "-ScratchPath", folder.appendingPathComponent("missing").path,
+                      "-StageDir", folder.appendingPathComponent("stage").path,
+                      "-OutDir", folder.appendingPathComponent("out").path]
+        // The real script refuses each bad address before it builds anything.
+        for bad in [
+            "https://user:pass@reports.example.com/failures",
+            "https://reports.example.com/failures?x=1",
+            "https://reports.example.com/failures#frag",
+            "http://reports.example.com/failures",
+        ] {
+            let result = try runPackagingScript(packageURL, arguments: common + ["-ReportUrl", bad, "-ForRelease"])
+            #expect(result.status != 0, "accepted invalid report address \(bad)")
+            #expect(result.output.contains("clean https:// URL without credentials, query or fragment"),
+                    "wrong refusal for \(bad): \(result.output)")
+        }
+        let missing = try runPackagingScript(packageURL, arguments: common + ["-ForRelease"])
+        #expect(missing.status != 0, "a release package went without a report address")
+        #expect(missing.output.contains("a release package needs a report address"), "\(missing.output)")
+        // A clean address passes validation and gets written beside the program later.
+        let valid = try runPackagingScript(packageURL, arguments: common + ["-ReportUrl", "https://reports.example.com/failures"])
+        #expect(!valid.output.contains("the report address must be a clean https:// URL"), "\(valid.output)")
+        #expect(!valid.output.contains("a release package needs a report address"), "\(valid.output)")
+        #expect(valid.output.contains("[package-windows] Report address: https://reports.example.com/failures"), "\(valid.output)")
     }
 
     @Test func reportPreviewIncludesVoiceDataWithoutAppleModel() async throws {
@@ -636,4 +664,22 @@ private final class LocalReportServer: @unchecked Sendable {
         }
         return Data()
     }
+}
+
+private func runPackagingScript(_ script: URL, arguments: [String]) throws -> (status: Int32, output: String) {
+    let powershell = URL(fileURLWithPath: #"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"#)
+    let process = Process(), pipe = Pipe()
+    process.executableURL = powershell
+    process.arguments = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script.path] + arguments
+    var environment = ProcessInfo.processInfo.environment
+    environment.removeValue(forKey: "VERSAILLES_REPORT_URL")
+    process.environment = environment
+    process.standardOutput = pipe
+    process.standardError = pipe
+    try process.run()
+    let deadline = Date().addingTimeInterval(60)
+    while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+    if process.isRunning { process.terminate() }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    return (process.terminationStatus, String(decoding: data, as: UTF8.self))
 }
