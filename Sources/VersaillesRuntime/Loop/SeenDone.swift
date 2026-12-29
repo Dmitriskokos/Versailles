@@ -87,6 +87,7 @@ public struct SeenDone: Sendable {
                 && (BroughtApplication.showsPage(now) ? !now.isPageUnread : BroughtApplication.mayBeWhole(now, since: before))
         case let .url(url):
             return KnownApplications.isBrowser(now.app.bundleID) && Self.isPage(url, on: now) && !now.isPageUnread
+                && hasExpectedBrowser(seen, before: before, now: now)
         case .text:
             return before.app.pid == now.app.pid && seen.written.map(ExistingTextProtection.isMultiline) == true && Self.hasOnePlace(now)
         case let .sum(results):
@@ -132,6 +133,37 @@ public struct SeenDone: Sendable {
         case let .openURL(url)?: return KnownApplications.isBrowser(screen.app.bundleID) && Self.isPage(url, on: screen)
         default: return true
         }
+    }
+
+    /// When the request explicitly named a browser before opening a URL, the URL must land in that browser.
+    private func hasExpectedBrowser(_ seen: Seen, before: AccessibilitySnapshot, now: AccessibilitySnapshot) -> Bool {
+        guard let named = openings.reversed().compactMap({ action -> String? in
+            if case let .openApplication(name) = action { name } else { nil }
+        }).first else { return true }
+        if let opened = seen.opened, Self.sameBrowserName(opened.name, named), KnownApplications.isBrowser(opened.bundleID) {
+            return now.app.pid == opened.pid
+        }
+        if Self.sameBrowserName(before.app.name, named), KnownApplications.isBrowser(before.app.bundleID) {
+            return now.app.pid == before.app.pid
+        }
+        if Self.isKnownBrowserName(named) {
+            return Self.sameBrowserName(now.app.name, named)
+        }
+        return true
+    }
+
+    private static func sameBrowserName(_ lhs: String, _ rhs: String) -> Bool {
+        let left = words(lhs), right = words(rhs)
+        if left == right { return true }
+        let aliases: Set<[String]> = [["chrome"], ["google", "chrome"]]
+        return aliases.contains(left) && aliases.contains(right)
+    }
+
+    private static func isKnownBrowserName(_ name: String) -> Bool {
+        let known: Set<String> = [
+            "safari", "chrome", "chromium", "firefox", "edge", "brave", "arc", "opera", "vivaldi", "zen", "epiphany", "ardia",
+        ]
+        return !Set(words(name)).isDisjoint(with: known)
     }
 
     /// Only the address that was asked, as a browser writes it. One that led to another may still be on its way.

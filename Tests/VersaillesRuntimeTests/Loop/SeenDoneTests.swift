@@ -276,6 +276,48 @@ struct SeenDoneTests {
         #expect(run.log.contains { $0.contains("every part of the request was seen done") })
     }
 
+    @Test("Opening a URL after naming a browser does not finish early when another browser opens")
+    func urlInWrongBrowserAsksModel() throws {
+        let safari = MacInFront.browser
+        let chrome = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 76)
+        let catalog = InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Safari", bundleID: "com.apple.Safari", path: "/Applications/Safari.app"),
+            InstalledApp(displayName: "Google Chrome", bundleID: "com.google.Chrome", path: "/Applications/Google Chrome.app"),
+            InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/Applications/Notes.app"),
+        ])
+        let engine = TurnRouterEngine(
+            fastPath: FastPathEngine(appResolver: catalog, system: .mac), generator: ScriptedAnswers([]),
+            planParser: StreamingPlanParser(configuration: StreamingPlanParserConfiguration(namesAhead: false)),
+            plannerSpeculationEnabled: false
+        )
+        let url = try #require(URL(string: "https://example.com"))
+        let before = MacInFront.screen(safari, "Safari", [MacInFront.element("e1", .group, "AXWebArea", nil, app: safari)])
+        var after = MacInFront.screen(chrome, "Example", [
+            MacInFront.element("e1", .group, "AXWebArea", nil, app: chrome),
+            MacInFront.element("e2", .staticText, "AXStaticText", "Example Domain", app: chrome),
+        ])
+        after.pageFingerprint = PageAddress.fingerprint(of: url)
+
+        let direct = try #require(SeenDone(LoopTestFixtures.asked("abre o Safari e abre o example.com")) { req in
+            if req.text.lowercased().hasPrefix("abre o safari") {
+                return FastPathDecision(addressed: true, stop: false, route: .planner, actions: [.openApplication(name: "Safari")],
+                                        reason: .compositeCommand, remainder: "abre o example.com")
+            }
+            return engine.fastPath.evaluate(transcript: req, sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        })
+        let urlStep = [RepeatedStepGuard.Worked(action: .openURL(url), scene: StepScene(), changedScreen: true, round: 0, byModel: true)]
+        #expect(!direct.isDone(.init(local: [.openApplication(name: "Safari")], worked: urlStep, written: nil,
+                                     opened: safari, before: before, now: after)))
+
+        let nested = try #require(engine.seenDone(LoopTestFixtures.asked("abre as Notas, abre o Safari e abre o example.com")))
+        let modelSteps = [
+            RepeatedStepGuard.Worked(action: .openApplication(name: "Safari"), scene: StepScene(), changedScreen: true, round: 0, byModel: true),
+            RepeatedStepGuard.Worked(action: .openURL(url), scene: StepScene(), changedScreen: true, round: 0, byModel: true),
+        ]
+        #expect(!nested.isDone(.init(local: [.openApplication(name: "Notas")], worked: modelSteps, written: nil,
+                                     opened: MacInFront.apps[2], before: MacInFront.editor(MacInFront.apps[2], []), now: after)))
+    }
+
     @Test("An application opening that did nothing, opened another app, a dialog, a cut tree, a bare window or is still loading asks the model",
           arguments: ["same-app", "wrong-app", "dialog", "loading", "cut", "bare"])
     func openingAppNotConfirmed(_ what: String) async {
