@@ -155,6 +155,95 @@ struct LateFinalTests {
         #expect(ticks(&machine, for: .seconds(4)).isEmpty)
     }
 
+    // MARK: A request already made before a pause: silent, unless words came after it
+
+    private func restingMachine() -> WakeListeningMachine {
+        var machine = WakeListeningMachine(
+            settings: WakeSettings(isEnabled: true, phrases: ["Versailles"], followUpEnabled: false, preferredLanguages: ["pt-BR"]),
+            clock: clock
+        )
+        _ = machine.start()
+        return machine
+    }
+
+    /// "Versailles, pausa" ran at the pause, and the voice went on after it: the sentence is read again from its first word.
+    private func requestMadeAtAPause() -> WakeListeningMachine {
+        var machine = WakeListeningMachine(
+            settings: WakeSettings(isEnabled: true, phrases: ["Versailles"], followUpEnabled: false, preferredLanguages: ["pt-BR"]),
+            clock: clock,
+            mayRunAtAPause: { request, _ in Self.knownOrders.contains(WakeText.normalize(request)) }
+        )
+        _ = machine.start()
+        machine.isKnownToBeQuiet = true
+        _ = machine.handle(.voiceStarted)
+        clock.advance(by: .milliseconds(1_500))
+        _ = machine.handle(.transcript("Versailles, pausa", isFinal: false))
+        #expect(machine.handle(.voicePaused) == [.finishRecognizer])
+        #expect(machine.handle(.transcript("Versailles, pausa", isFinal: true)).contains(call("pausa")))
+        _ = machine.handle(.requestFinished)
+        machine.voiceGoesOnWithTheSentence(true)
+        _ = machine.handle(.voiceStarted)
+        #expect(machine.handle(.voiceEnded) == [.finishRecognizer])
+        machine.readingBegan()
+        return machine
+    }
+
+    @Test func aRequestMadeAtAPauseEndsInSilenceWhenNoWordIsWrittenAfterIt() {
+        var machine = requestMadeAtAPause()
+        #expect(ticks(&machine, for: .milliseconds(4_800)).isEmpty)
+        #expect(ticks(&machine, for: .milliseconds(200)) == [.cancelRecognizer])
+        #expect(machine.state == .dormant)
+    }
+
+    @Test func aCallBegunBeforeAPauseEndsInSilenceWhenNoWordIsWrittenAfterIt() {
+        var machine = WakeListeningMachine(
+            settings: WakeSettings(isEnabled: true, phrases: ["Versailles"], followUpEnabled: false, preferredLanguages: ["pt-BR"]),
+            clock: clock,
+            mayRunAtAPause: { _, _ in false }
+        )
+        _ = machine.start()
+        machine.isKnownToBeQuiet = true
+        _ = machine.handle(.voiceStarted)
+        _ = machine.handle(.transcript("Versailles abre", isFinal: false))
+        clock.advance(by: .milliseconds(1_500))
+        #expect(machine.handle(.voicePaused) == [.finishRecognizer])
+        _ = machine.handle(.transcript("Versailles abre", isFinal: true))
+        _ = machine.handle(.voiceWentOn)
+        #expect(machine.handle(.voiceEnded) == [.finishRecognizer])
+        machine.readingBegan()
+        #expect(ticks(&machine, for: .milliseconds(4_800)).isEmpty)
+        #expect(ticks(&machine, for: .milliseconds(200)) == [.cancelRecognizer, .dismissPreparedVoiceMode])
+        #expect(machine.state == .dormant)
+    }
+
+    @Test func wordsWrittenAfterARequestMadeAtAPauseAreStillAskedAbout() {
+        var machine = requestMadeAtAPause()
+        _ = machine.handle(.transcript("Versailles, pausa e abre", isFinal: false))
+        #expect(ticks(&machine, for: .milliseconds(4_800)).isEmpty)
+        #expect(ticks(&machine, for: .milliseconds(200)) == [.cancelRecognizer, .stopListening, call(nil, isNotUnderstood: true)])
+    }
+
+    // MARK: Held audio is owed to the next reading only while it is still pending
+
+    @Test func heldAudioLeftWhenTheMachineRestsIsNotCountedForTheNextVoice() {
+        var machine = restingMachine()
+        machine.noteHeldAudio(.seconds(4))
+        _ = machine.handle(.requestStarted)
+        _ = machine.handle(.requestFinished)
+        _ = machine.handle(.voiceStarted)
+        #expect(machine.state == .recognizing)
+        #expect(machine.readingWaitLimit == .seconds(5))
+    }
+
+    @Test func heldAudioIsForgottenWithTheReadingThatWasForgotten() {
+        var machine = restingMachine()
+        machine.noteHeldAudio(.seconds(4))
+        machine.readingForgotten()
+        _ = machine.handle(.voiceStarted)
+        #expect(machine.state == .recognizing)
+        #expect(machine.readingWaitLimit == .seconds(5))
+    }
+
     // MARK: WakeListener integration — buffered audio extends pill reading notice
 
     @Test func listenerTellsThePillHowLongBufferedAudioMayTake() async throws {
