@@ -11,8 +11,8 @@ public enum KeyOnAButton {
             place.element = button
             // What is written in the field, or selected, is told by the key.
             place.surroundings = StepSurroundings()
-            // "Confirmar" says no more than the key: who may have spoken is asked by `mayDoMoreThanSend`.
-            if RiskClassifier.classifyClickLike(context: SafetyContext(target: place, now: .distantPast)).1 == [.submit] { return nil }
+            // "Confirmar" says no more than the key: who may have spoken is asked by `mayDoMoreThanSend`. Beside a total and a card, it pays.
+            if !target.tellsItCharges, RiskClassifier.classifyClickLike(context: SafetyContext(target: place, now: .distantPast)).1 == [.submit] { return nil }
         } else if let focused = target.element, presses(step.action, focused) {
             // The "OK" of a notice answers nothing.
             if target.dialogOnlyTells, DialogPurpose.ofReturn(target) == nil, saysOnlyOK(focused) { return nil }
@@ -102,7 +102,6 @@ public enum KeyOnAButton {
         // A yes has to be enough for both.
         question.requiresPhysicalConfirmation = key.requiresPhysicalConfirmation || click.requiresPhysicalConfirmation
         question.voiceConfirmationAllowed = key.voiceConfirmationAllowed && click.voiceConfirmationAllowed
-        question.voiceApproval = min(key.voiceApproval, click.voiceApproval)
         question.sessionRememberAllowed = key.sessionRememberAllowed && click.sessionRememberAllowed
         return question
     }

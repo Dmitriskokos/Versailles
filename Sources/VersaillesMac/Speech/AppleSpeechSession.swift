@@ -67,6 +67,10 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
     private let targetFormat: AVAudioFormat
     /// Upper bound for one utterance's finalize; exceeding it throws
     /// `VersaillesError.providerUnavailable` instead of hanging forever.
+    /// How long the system questions that open a session may take, in
+    /// total, before the Apple recognizer counts as unavailable. These are
+    /// local lookups that answer in milliseconds; ten seconds leaves a
+    /// slow Mac its time and matches the finalize budget.
     private let finalizeTimeout: Duration
     private let contextualStrings: [String]
 
@@ -86,10 +90,34 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
     /// Transcript updates for this session (single session-owned stream).
     public var transcripts: AsyncThrowingStream<Transcript, Error> { stream }
 
+    /// The one slot the session-opening questions ask through. A question
+    /// the system never answers is given up at the opening deadline, and
+    /// `TimeoutCallSlot` says when another may be asked, so stuck openings
+    /// never pile up thread after thread.
+    static let sessionOpenSlot = TimeoutCallSlot()
+
+    /// One opening question under the opening deadline: the time left of
+    /// the one budget counted from the init's entry, through the slot
+    /// above. Past it the question throws `FinalizeTimeout`, which the
+    /// init's callers already read as Apple speech being unavailable.
+    static func opening<T: Sendable>(
+        slot: TimeoutCallSlot, deadline: Deadline,
+        _ question: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        if deadline.spent { throw FinalizeTimeout() }
+        return try await slot.run(timeout: deadline.remaining(), clock: deadline.clock, operation: question)
+    }
+
     /// Creates the session and prepares the analyzer (kept "hot" per the spike).
     /// `contextualStrings`: words to lean toward in every utterance (the wake phrases, the person's own words).
+    /// The system questions that open a session (supported locales, best
+    /// format, prepare) share one deadline from entry: past it the init
+    /// throws `FinalizeTimeout`, which callers already read as the Apple
+    /// recognizer being unavailable (the other voice path, then the
+    /// existing message), never as a new failure.
     public init(locale: String, format: AudioFormat, providerRawID: String = "apple-speech", finalizeTimeout: Duration = .seconds(10),
-                contextualStrings: [String] = []) async throws {
+                contextualStrings: [String] = [], sessionInitTimeout: Duration = .seconds(10),
+                clock: any Clock<Duration> = SuspendingClock()) async throws {
         self.format = format
         self.localeBCP47 = AppleSpeechLocales.normalized(locale)
         self.providerRawID = providerRawID
@@ -99,12 +127,21 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
         let transcriber = SpeechTranscriber(locale: speechLocale, preset: Self.preset)
         let analyzer = SpeechAnalyzer(modules: [transcriber])
 
-        let supported = await SpeechTranscriber.supportedLocales
+        // One deadline from entry for the three system questions, through
+        // the shared slot: whichever of them never answers, the init gives
+        // up at the budget and the caller falls back as it already does
+        // when Apple speech is unavailable.
+        let deadline = Deadline(clock: clock, budget: sessionInitTimeout)
+        let supported = try await Self.opening(slot: Self.sessionOpenSlot, deadline: deadline) {
+            await SpeechTranscriber.supportedLocales
+        }
         guard supported.contains(where: { $0.identifier == speechLocale.identifier }) else {
             throw VersaillesError.unsupported("Locale \(locale) is not supported by SpeechTranscriber")
         }
 
-        let bestFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        let bestFormat = try await Self.opening(slot: Self.sessionOpenSlot, deadline: deadline) {
+            await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        }
         guard let resolved = bestFormat ?? PCMDataEncoder.avFormat(for: format) else {
             throw VersaillesError.invalidInput("Unsupported audio format for SpeechAnalyzer")
         }
@@ -115,7 +152,11 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
         state = State(heardAt: UtteranceClock(rate: target.sampleRate))
 
         do {
-            try await analyzer.prepareToAnalyze(in: target)
+            try await Self.opening(slot: Self.sessionOpenSlot, deadline: deadline) {
+                try await analyzer.prepareToAnalyze(in: target)
+            }
+        } catch is FinalizeTimeout {
+            throw FinalizeTimeout()
         } catch {
             throw VersaillesError.providerUnavailable("SpeechAnalyzer prepare failed: \(error.localizedDescription)")
         }
@@ -571,8 +612,15 @@ private final class TimeoutResumeOnce<Value: Sendable>: @unchecked Sendable {
 
 /// Runs `operation` in an unstructured race against `duration`, throwing
 /// `FinalizeTimeout` promptly when the budget expires even if `operation`
-/// does not cooperate with cancellation.
-func withTimeout<T: Sendable>(_ duration: Duration, operation: @escaping @Sendable () async throws -> T) async throws -> T {
+/// does not cooperate with cancellation. The one deadline helper of
+/// VersaillesMac: speech, picture and inventory all wait through it, never
+/// through a second copy. `clock` is the seam the tests drive; production
+/// reads the default `Task.sleep`.
+func withTimeout<T: Sendable>(
+    _ duration: Duration,
+    clock: any Clock<Duration> = SuspendingClock(),
+    operation: @escaping @Sendable () async throws -> T
+) async throws -> T {
     let gate = TimeoutResumeOnce<T>()
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
@@ -586,7 +634,7 @@ func withTimeout<T: Sendable>(_ duration: Duration, operation: @escaping @Sendab
             }
             let timerTask = Task {
                 do {
-                    try await Task.sleep(for: duration)
+                    try await clock.sleep(for: duration)
                     _ = gate.finish(.failure(FinalizeTimeout()))
                 } catch {
                     // Timer cancelled because workTask finished first.
@@ -596,5 +644,90 @@ func withTimeout<T: Sendable>(_ duration: Duration, operation: @escaping @Sendab
         }
     } onCancel: {
         gate.cancelAll()
+    }
+}
+
+
+
+/// One deadline for a whole wait, counted from when it is opened: each
+/// step is given only the time that is left, so the steps together never
+/// take longer than the budget. The budget opens once, here, on the
+/// injected clock; the steps measure what is left of it.
+struct Deadline: Sendable {
+    let clock: any Clock<Duration>
+    private let remainingNow: @Sendable () -> Duration
+
+    init(clock: any Clock<Duration>, budget: Duration) {
+        self.clock = clock
+        // `duration(to:)` needs the clock's own instant type, which an
+        // existential hides; open the existential once here and sample
+        // the elapsed time inside.
+        func opened<C: Clock<Duration>>(_ clock: C, budget: Duration) -> @Sendable () -> Duration {
+            let start = clock.now
+            return { budget - start.duration(to: clock.now) }
+        }
+        remainingNow = opened(clock, budget: budget)
+    }
+
+    /// Time left, never negative. Zero or less means the budget is spent.
+    func remaining() -> Duration { max(remainingNow(), .zero) }
+    var spent: Bool { remainingNow() <= .zero }
+}
+
+/// Gives one system call a deadline and a seat belt. Past the deadline the
+/// caller is released with `FinalizeTimeout`; a cancellation releases it with
+/// `CancellationError`. Either way the call may still be out, holding its
+/// thread, so it is counted until it comes back.
+///
+/// A call that never comes back must not close the slot until the app is
+/// opened again: `retryAfter` past a deadline, one new call is let through
+/// beside it. With two out, none is until one comes back. A cancellation asks
+/// for no wait (the person moved on, the next call starts at once) but counts.
+/// Calls already running side by side when the system goes silent are each
+/// counted: the limit is on what starts from then on.
+final class TimeoutCallSlot: @unchecked Sendable {
+    static let retryAfter: Duration = .seconds(30)
+
+    private struct State {
+        /// Given up or cancelled, and not back yet.
+        var out: Set<UUID> = []
+        /// Opened when a deadline passes.
+        var pause: Deadline?
+        /// The one call let through while another is still out.
+        var trial: UUID?
+    }
+    private let state = MacLockedState(State())
+
+    func run<T: Sendable>(
+        timeout: Duration, clock: any Clock<Duration>,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let id = UUID()
+        let admitted = state.withValue { state -> Bool in
+            guard !state.out.isEmpty else { return true }
+            guard state.out.count < 2, state.trial == nil, state.pause?.spent != false else { return false }
+            state.trial = id
+            return true
+        }
+        guard admitted else { throw FinalizeTimeout() }
+        defer { state.withValue { if $0.trial == id { $0.trial = nil } } }
+        let task = Task { try await operation() }
+        do {
+            return try await withTimeout(timeout, clock: clock) { try await task.value }
+        } catch let error as FinalizeTimeout {
+            abandon(id, task, pause: Deadline(clock: clock, budget: Self.retryAfter))
+            throw error
+        } catch let error as CancellationError {
+            abandon(id, task, pause: nil)
+            throw error
+        }
+    }
+
+    private func abandon<T: Sendable>(_ id: UUID, _ task: Task<T, any Error>, pause: Deadline?) {
+        state.withValue { state in
+            state.out.insert(id)
+            if let pause { state.pause = pause }
+        }
+        Task { _ = await task.result; state.withValue { _ = $0.out.remove(id) } }
     }
 }

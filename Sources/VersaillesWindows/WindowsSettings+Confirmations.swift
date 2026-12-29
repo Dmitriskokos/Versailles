@@ -15,6 +15,7 @@ extension WindowsSettings {
         var model = confirmations
         switch id {
         case "confirm.restore": model.restore()
+        case "confirm.stopOnInput": StopOnUserInput.set(value == "1", in: defaults)
         default:
             guard let category = ConfirmationCategory(rawValue: String(id.dropFirst("confirm.".count))) else { return .quiet }
             model.set(value == "1", for: category)
@@ -41,6 +42,8 @@ extension WindowsSettings {
                     .toggle("confirm.\(category.rawValue)", isOn, word: Shared.ask(locale: locale))]
         } + [
             .note(Shared.sectionFooter(locale: locale)),
+            .row(Shared.stopOnInputTitle(locale: locale), Shared.stopOnInputDetail(locale: locale)),
+            .toggle("confirm.stopOnInput", StopOnUserInput.isOn(in: defaults), side: .right),
             .group(Shared.blockedTitle(locale: locale), mark: .lock),
             .row("", Shared.blockedDetails(locale: locale), on: .bare),
             .note(Shared.blockedFooter(locale: locale)),

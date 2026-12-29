@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import VersaillesRuntime
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesProviders
 
 /// A screen command from the FastPath (`FastPathDecision.intent`) closes in the router without a model: the
@@ -13,10 +14,12 @@ struct ScreenIntentRoutingTests {
         let outcome: MenuCommandOutcome
         private(set) var calls: [(titles: [String], app: AppRef)] = []
 
-        init(_ outcome: MenuCommandOutcome) { self.outcome = outcome }
+        let refusal: ScreenOutOfReach?
+        init(_ outcome: MenuCommandOutcome, refusal: ScreenOutOfReach? = nil) { (self.outcome, self.refusal) = (outcome, refusal) }
 
-        func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
+        func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
             calls.append((titles, app))
+            if let refusal { throw refusal }
             return outcome
         }
 
@@ -120,6 +123,15 @@ struct ScreenIntentRoutingTests {
         #expect(await menu.lastTitles().contains("Enter Full Screen"))
     }
 
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func aMenuRefusedForTheScreenIsNotFollowedByTheKey(_ reason: ScreenOutOfReach) async {
+        var router = TurnRouterEngine()
+        router.menuCommand = RecordingMenu(.pressed, refusal: reason)
+        await #expect(throws: reason) {
+            _ = try await route(.fullScreen(enter: true), router: router, snapshot: Self.snapshot([]))
+        }
+    }
+
     @Test func aMenuItemThatIsNotThereFallsBackToTheKey() async throws {
         var router = TurnRouterEngine()
         router.menuCommand = RecordingMenu(.notPressed)
@@ -163,7 +175,7 @@ struct ScreenIntentRoutingTests {
         }
         var planned: [PlannedStep] = []
         for try await step in stream { planned.append(step) }
-        #expect(planned == [.control(.answer(PlannerAnswer(text: SpokenMessages.alreadySo(), readsScreen: false)))])
+        #expect(planned == [.control(.answer(PlannerAnswer(text: SpokenMessages.alreadySo(), readsScreen: false, byTheApp: true)))])
         #expect(SpokenMessages.alreadySo(preferredLanguages: ["pt-BR"]) == "Já está assim.")
         #expect(SpokenMessages.alreadySo(preferredLanguages: ["en-US"]) == "It is already like that.")
     }

@@ -161,6 +161,24 @@ struct StepScreen: Sendable {
     }
 }
 
+extension AccessibilitySnapshot {
+    /// The same screen as the readers of both systems bring it when they read around `control` again: only it keeps its number, and the
+    /// window has no title.
+    func renumbered(keeping control: ElementID = ElementID(rawValue: "go")) -> AccessibilitySnapshot {
+        let new = Dictionary(elements.enumerated().map { ($0.element.id, $0.element.id == control ? control : ElementID(rawValue: "near-\($0.offset + 1)")) }, uniquingKeysWith: { first, _ in first })
+        var copy = self
+        copy.windowTitle = nil
+        copy.focusedElement = nil
+        copy.elements = elements.map { element in
+            var element = element
+            element.parent = element.parent.flatMap { new[$0] }
+            element.id = new[element.id] ?? element.id
+            return element
+        }
+        return copy
+    }
+}
+
 extension Action {
     static func on(_ id: String, _ name: String = "AXPress") -> Action { .performElementAction(ElementID(rawValue: id), name: name) }
     static func pressing(_ keys: String) -> Action { Action(line: "press \(keys)")! }

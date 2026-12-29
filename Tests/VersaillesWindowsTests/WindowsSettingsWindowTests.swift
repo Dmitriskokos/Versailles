@@ -23,6 +23,8 @@ final class HiddenSettings: @unchecked Sendable {
     let host = WindowsUIHost()
     private let lock = NSLock()
     private var changes: [String] = []
+    private var begun = 0, ended = 0
+    private var answers: [(change: String, run: @Sendable () -> Void)] = []
 
     init(_ page: [SettingsLine], _ section: SettingsSection? = nil) {
         host.onAction = { [weak self] action in
@@ -35,21 +37,59 @@ final class HiddenSettings: @unchecked Sendable {
         open(page, section)
     }
 
-    private func note(_ change: String) { lock.withLock { changes.append(change) } }
+    private func note(_ change: String) {
+        let answer = lock.withLock { () -> (@Sendable () -> Void)? in
+            changes.append(change)
+            return answers.firstIndex { $0.change == change }.map { answers.remove(at: $0).run }
+        }
+        answer?()
+    }
+
+    /// What the app does the next time it hears that, before the window goes on: it is the window's thread that runs it.
+    func answer(_ change: String, _ run: @escaping @Sendable () -> Void) { lock.withLock { answers.append((change, run)) } }
+
+    /// In an answer: the window does what it was asked before the answer ends, as when a dialog is open over it.
+    func atOnce(_ ask: (WindowsUIHost) -> Void) {
+        lock.withLock { begun += 1 }
+        defer { lock.withLock { ended += 1 } }
+        ask(host)
+        var message = MSG()
+        while PeekMessageW(&message, nil, UINT(WM_APP) + 1, UINT(WM_APP) + 1, UINT(PM_REMOVE)) { DispatchMessageW(&message) }
+    }
+
+    func close() { SendMessageW(window, UINT(WM_CLOSE), 0, 0) }
+
+    /// The window finds a control again by its kind and its id: two alike on one page would be one to it, and what is typed in the second would be lost.
+    private func expectNoTwoAlike(_ page: [SettingsLine]) {
+        var seen: Set<[Substring]> = []
+        for line in SettingsLine.encode(page).split(separator: "\n") {
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+            if fields[0] == "page" { seen = [] }
+            guard ["text", "secret", "paragraph", "search", "button", "recorder"].contains(fields[0]) else { continue }
+            #expect(seen.insert(Array(fields[0...1])).inserted, "two alike: \(fields[0]) \(fields[1])")
+        }
+    }
 
     func open(_ page: [SettingsLine], _ section: SettingsSection? = nil) {
+        expectNoTwoAlike(page)
         host.openSettings(SettingsLine.encode(page), section: section, hidden: true)
         settle()
     }
 
     func update(_ page: [SettingsLine]) {
+        expectNoTwoAlike(page)
         host.updateSettings(SettingsLine.encode(page))
         settle()
     }
 
-    /// Everything asked of the window's thread is done. An answer that gave up took its whole second: ask again.
+    /// Everything asked of the window's thread is done. An answer that gave up took its whole second: ask again. And again when it may have come from
+    /// inside of `atOnce`: what the window was doing goes on after that.
     func settle() {
-        while ContinuousClock().measure({ _ = host.invocationGivesWay() }) >= .seconds(1) {}
+        while true {
+            let before = lock.withLock { (begun, ended) }
+            let took = ContinuousClock().measure { _ = host.invocationGivesWay() }
+            if took < .seconds(1), before.0 == before.1, lock.withLock({ (begun, ended) }) == before { return }
+        }
     }
 
     /// What the window told since the last time, `id=value` each, and `hotkey`. A click gives the focus, and with it the window is the
@@ -60,10 +100,18 @@ final class HiddenSettings: @unchecked Sendable {
 
     var window: HWND? { ownWindow("VersaillesSettingsWindow") }
 
-    /// The controls of the page, from top to bottom.
+    var pageWindow: HWND? { children("VersaillesSettingsPage", of: window).first }
+
+    /// What is over the page while a list is searched.
+    var popover: HWND? { pageWindow.flatMap { children("VersaillesSettingsPopover", of: $0).first } }
+
+    /// The controls of the page, from top to bottom, and after them the ones of its popover.
     func controls(_ kind: String) -> [HWND] {
-        children("VersaillesSettingsPage", of: window).first.map { children(kind, of: $0) } ?? []
+        (pageWindow.map { children(kind, of: $0) } ?? []) + (popover.map { children(kind, of: $0) } ?? [])
     }
+
+    /// All that the person can use, and what they read.
+    var everyControl: [HWND] { tabs + ["BUTTON", "EDIT", "COMBOBOX", "LISTBOX", "STATIC"].flatMap(controls) }
 
     /// The names of the sections.
     var tabs: [HWND] { children("BUTTON", of: window) }
@@ -147,6 +195,36 @@ private func sample(typed: Bool = false, on: Bool = true, status: String = "Tudo
     ]
 }
 
+/// Whether a screen reader says each change of this control by itself: 0 for never, 1 for once it is quiet. As it asks: by UI Automation.
+private func liveSetting(_ control: HWND) throws -> Int32 {
+    typealias Object = UnsafeMutableRawPointer
+    typealias Release = @convention(c) (Object) -> UInt32
+    typealias FromWindow = @convention(c) (Object, HWND?, UnsafeMutablePointer<Object?>) -> HRESULT
+    typealias Property = @convention(c) (Object, Int32, Object) -> HRESULT
+    func method<T>(_ object: Object, _ index: Int, as type: T.Type) -> T {
+        object.load(as: UnsafeRawPointer.self).load(fromByteOffset: index * MemoryLayout<UnsafeRawPointer>.stride, as: type)
+    }
+    func release(_ object: Object) { _ = method(object, 2, as: Release.self)(object) }
+
+    let com = CoInitializeEx(nil, 0) // of many threads
+    defer { if com >= 0 { CoUninitialize() } }
+    var kind = GUID(Data1: 0xff48_dba4, Data2: 0x60ef, Data3: 0x4201, Data4: (0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e)) // CUIAutomation
+    var asked = GUID(Data1: 0x30cb_e57d, Data2: 0xd9d0, Data3: 0x452a, Data4: (0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee)) // IUIAutomation
+    var made: Object?, found: Object?
+    try #require(CoCreateInstance(&kind, nil, 1, &asked, &made) >= 0) // in this process
+    let automation = try #require(made)
+    defer { release(automation) }
+    try #require(method(automation, 6, as: FromWindow.self)(automation, control, &found) >= 0) // ElementFromHandle
+    let element = try #require(found)
+    defer { release(element) }
+    let value = Object.allocate(byteCount: 24, alignment: 8) // a VARIANT: its type, and from the eighth byte on the number
+    defer { value.deallocate() }
+    value.initializeMemory(as: UInt8.self, repeating: 0, count: 24)
+    try #require(method(element, 10, as: Property.self)(element, 30135, value) >= 0) // GetCurrentPropertyValue of UIA_LiveSettingPropertyId
+    try #require(value.load(as: UInt16.self) == 3) // VT_I4
+    return value.load(fromByteOffset: 8, as: Int32.self)
+}
+
 /// The windows that changed what a screen reader is to say by itself. What Windows calls has no room to say for whom.
 private nonisolated(unsafe) var announced: [HWND?] = []
 
@@ -156,6 +234,82 @@ private nonisolated(unsafe) var announced: [HWND?] = []
         #expect(SettingsLine.encode([.list("id", value: "b", width: 9, [.init(value: "a", title: "A")])]) == "list\tid\tb\t9\nitem\ta\tA")
     }
 }
+
+private func words(_ value: String = "", more: Bool = false, mode: String = "a") -> [SettingsLine] {
+    [.page(.voice, title: "Voz"), .row("Palavras"), .text("word", value: value, width: 200), .adder("add", "Adicionar"),
+     .row(""), .chip("drop", word: "Pix", name: "Tirar Pix"), .row("Uma linha"), .handle("move", up: "Subir", down: "Descer"),
+     .option("mode", value: "a", on: mode == "a", title: "Modo A", detail: ""), .option("mode", value: "b", on: mode == "b", title: "Modo B", detail: "")]
+        + (more ? [.row("Mais uma"), .toggle("more", false)] : [])
+}
+
+/// Something the person does with a change on its way: what the app hears first, and then, when it answers with the same page made again.
+private struct Way: CustomTestStringConvertible, Sendable {
+    let testDescription: String
+    var isOfWords = false, value = ""
+    let first: String
+    var then: [String] = []
+    /// What closing the window still tells: another field was not told yet.
+    var left: [String] = []
+    let act: @Sendable (HiddenSettings) throws -> Void
+
+    func page(more: Bool = false) -> [SettingsLine] { isOfWords ? words(value, more: more) : sample(more: more) }
+
+    static let all = [
+        Way(testDescription: "leaving a field for a word of the list", isOfWords: true, first: "word=voz", then: ["drop="]) {
+            let field = $0.controls("EDIT")[0]
+            $0.enter(field)
+            $0.type("voz", in: field)
+            try $0.click("Tirar Pix")
+        },
+        Way(testDescription: "Enter", first: "text=depois", then: ["button="]) {
+            let field = $0.controls("EDIT")[0]
+            $0.enter(field)
+            $0.type("depois", in: field)
+            $0.press(VK_RETURN)
+        },
+        Way(testDescription: "another section", first: "text=depois", then: ["secret=chave"], left: ["secret=chave"]) {
+            $0.type("depois", in: $0.controls("EDIT")[0])
+            $0.type("chave", in: $0.controls("EDIT")[1])
+            SendMessageW($0.tabs[1], UINT(BM_CLICK), 0, 0)
+        },
+        Way(testDescription: "closing", first: "text=depois", then: ["secret=chave", "window.closed="], left: ["secret=chave"]) {
+            $0.type("depois", in: $0.controls("EDIT")[0])
+            $0.type("chave", in: $0.controls("EDIT")[1])
+            $0.close()
+        },
+        Way(testDescription: "an open list", first: "list=a") {
+            let list = $0.controls("COMBOBOX")[0]
+            $0.drop(list)
+            for key in [VK_UP, VK_RETURN] { SendMessageW(list, UINT(WM_KEYDOWN), WPARAM(key), 1) }
+        },
+        Way(testDescription: "a comma", isOfWords: true, first: "word=voz,") { $0.type("voz,", in: $0.controls("EDIT")[0]) },
+        Way(testDescription: "the button that adds", isOfWords: true, first: "word=voz", then: ["add="]) {
+            $0.type("voz", in: $0.controls("EDIT")[0])
+            try $0.click("Adicionar")
+        },
+        Way(testDescription: "Backspace in an empty field", isOfWords: true, value: "voz", first: "word=", then: ["add=newest"]) {
+            let field = $0.controls("EDIT")[0]
+            $0.enter(field)
+            $0.type("", in: field)
+            $0.press(VK_BACK)
+        },
+        Way(testDescription: "leaving a field for what drags a row", isOfWords: true, first: "word=voz") {
+            let field = $0.controls("EDIT")[0], handle = try $0.button("Subir")
+            $0.enter(field)
+            $0.type("voz", in: field)
+            for message in [WM_LBUTTONDOWN, WM_LBUTTONUP] { SendMessageW(handle, UINT(message), 0, 0) }
+        },
+        Way(testDescription: "an option", isOfWords: true, first: "mode=b") { try $0.click("Modo B") },
+        Way(testDescription: "a switch", first: "switch=0") { try $0.click("Um interruptor") },
+        Way(testDescription: "a button", first: "button=") { try $0.click("Fazer") },
+    ]
+}
+
+/// What another program does in the window's thread as soon as a control there gets these words: a screen reader has its own code in there.
+private nonisolated(unsafe) var whenWritten: (words: String, run: () -> Void)?
+
+/// Something that arrives while the window changes itself.
+private enum Arrival: String, CaseIterable, Sendable { case update, open, close }
 
 extension WindowsPillTests {
     @Test func aScreenReaderFindsWhatIsOnThePage() throws {
@@ -249,6 +403,38 @@ extension WindowsPillTests {
         settings.update(sample(on: false, status: "Falta espaço"))
         settings.update(sample(status: "Falta espaço", more: true))
         #expect(said().isEmpty)
+
+        // The card of the test by voice says each change too, but not while the person speaks.
+        func card(_ title: String, _ detail: String, _ surface: SettingsLine.Surface) -> [SettingsLine] {
+            [.page(.voice, title: "Primeira"), .row(title, detail, on: surface)]
+        }
+        settings.open(card("Segure o atalho", "Solte no fim.", .said))
+        _ = said()
+        settings.update(card("Ouvindo…", "Continue segurando.", .heard))
+        #expect(said().isEmpty)
+        settings.update(card("Não ouvi nada.", "Microfone em uso: USB", .said))
+        #expect(said() == ["Não ouvi nada.", "Microfone em uso: USB"])
+    }
+
+    /// A row that becomes the one of the account in the same controls is said like one that was made so, and is quiet again after.
+    @Test func aRowThatBecomesTheAccountIsSaidWithTheSameControls() throws {
+        func page(_ row: SettingsLine) -> [SettingsLine] {
+            [.page(.providers, title: "Primeira"), .row("Um provedor"), row, .button("button", "Fazer")]
+        }
+        let plain = page(.row("Sem conta", "Entre para usar", on: .joined))
+        let settings = HiddenSettings(plain)
+        defer { settings.host.stop() }
+        let controls = settings.controls("STATIC")
+        func live(_ words: String...) throws -> [Int32] {
+            try words.map { word in try liveSetting(try #require(controls.first { settings.text($0) == word }, "\(word)")) }
+        }
+        #expect(try live("Um provedor", "Sem conta", "Entre para usar") == [0, 0, 0])
+        settings.update(page(.row("Conectado", "Este computador", mark: .check, on: .joined)))
+        #expect(settings.controls("STATIC") == controls, "the same windows")
+        #expect(try live("Um provedor", "Conectado", "Este computador") == [0, 1, 1])
+        settings.update(plain)
+        #expect(settings.controls("STATIC") == controls, "the same windows")
+        #expect(try live("Sem conta", "Entre para usar") == [0, 0])
     }
 
     @Test func theKeysPressedWhileRecordingAreTheAnswer() throws {
@@ -613,6 +799,197 @@ extension WindowsPillTests {
         }
         let (dark, light) = (try brightness(.dark), try brightness(.light))
         #expect(light > dark)
+    }
+
+    @Test(arguments: Way.all) private func theAppMayCloseTheWindowInTheMiddleOfWhatItHears(_ way: Way) throws {
+        let settings = HiddenSettings(way.page())
+        defer { settings.host.stop() }
+        nonisolated(unsafe) let before = settings.everyControl
+        nonisolated(unsafe) var stayed = false
+        settings.answer(way.first) {
+            settings.close()
+            stayed = before.allSatisfy { IsWindow($0) }
+        }
+        try way.act(settings)
+        settings.settle()
+        #expect(stayed || way.testDescription == "closing", "Windows still goes back into what was pressed")
+        #expect(!before.contains { IsWindow($0) }, "and then it is gone")
+        #expect(settings.heard() == [way.first] + way.left + ["window.closed="])
+        #expect(settings.window == nil)
+        settings.open(way.page())
+        #expect(!settings.controls("EDIT").isEmpty, "and it opens again")
+    }
+
+    @Test(arguments: Way.all) private func theAppMayMakeThePageAgainInTheMiddleOfWhatItHears(_ way: Way) throws {
+        let settings = HiddenSettings(way.page())
+        defer { settings.host.stop() }
+        nonisolated(unsafe) let before = settings.controls("EDIT")
+        nonisolated(unsafe) var stayed = false
+        settings.answer(way.first) {
+            settings.atOnce { $0.updateSettings(SettingsLine.encode(way.page(more: true))) }
+            stayed = before.allSatisfy { IsWindow($0) }
+        }
+        try way.act(settings)
+        settings.settle()
+        #expect(settings.heard() == [way.first] + way.then, "each once, and what the person asked for is done")
+        #expect(stayed || way.testDescription == "closing", "Windows still goes back into what was pressed")
+        #expect(!before.contains { IsWindow($0) }, "and then it is gone")
+        if way.then.last == "window.closed=" { #expect(settings.window == nil); return }
+        #expect(settings.controls("EDIT") != before)
+        #expect(throws: Never.self) { try settings.button(way.testDescription == "another section" ? "Letra Y" : "Mais uma") }
+    }
+
+    @Test func anAnswerWithAnotherPageEndsWhatWasGoingOn() throws {
+        let other: [SettingsLine] = [.page(.general, title: "Outra"), .row("Outra"), .button("other", "Outro botão", .main)]
+        for way in Way.all.prefix(3) {
+            let settings = HiddenSettings(way.page())
+            defer { settings.host.stop() }
+            settings.answer(way.first) { settings.atOnce { $0.updateSettings(SettingsLine.encode(other)) } }
+            try way.act(settings)
+            settings.settle()
+            #expect(settings.heard() == [way.first] + way.left, "\(way.testDescription)")
+            #expect(settings.controls("BUTTON").map(settings.text) == ["Outro botão"], "\(way.testDescription)")
+        }
+    }
+
+    /// Two pages in the answer to one click: the last one is what stays, with the keyboard where the person had it.
+    @Test func ofTwoAnswersToAClickTheLastOneStays() throws {
+        let settings = HiddenSettings(words())
+        defer { settings.host.stop() }
+        settings.answer("mode=b") {
+            settings.atOnce { $0.updateSettings(SettingsLine.encode([.page(.voice, title: "Voz"), .row("Outra"), .button("other", "Outro botão")])) }
+            settings.atOnce { $0.updateSettings(SettingsLine.encode(words(more: true, mode: "b"))) }
+        }
+        try settings.click("Modo B")
+        settings.settle()
+        #expect(settings.heard() == ["mode=b"])
+        #expect(throws: Never.self) { try settings.button("Mais uma") }
+        #expect(try settings.read().filter { $0.contains("Modo") } == ["RadioButton | Modo A", "RadioButton | Modo B | chosen"])
+        settings.answer("mode=a") { settings.atOnce { $0.updateSettings(SettingsLine.encode(words(mode: "a"))) } }
+        try settings.click("Modo A")
+        settings.settle()
+        let again = try settings.button("Modo A")
+        #expect(settings.focused == again, "the keyboard is in the option that was chosen, made again")
+    }
+
+    /// Esc gives up a search and a line of its list ends it: either way the app takes both away at that moment.
+    @Test(arguments: ["Esc", "a line"]) func theAppMayTakeTheSearchAwayAsItEnds(_ how: String) throws {
+        let settings = HiddenSettings([
+            .page(.voice, title: "Voz"), .row("Um nome"),
+            .search("name", value: "b", hint: "Buscar", of: "de", none: "Nada", rows: 3, clear: "Limpar", [.init(value: "a", title: "Letra A"), .init(value: "b", title: "Letra B")]),
+        ])
+        defer { settings.host.stop() }
+        let field = try #require(settings.controls("EDIT").first), list = try #require(settings.controls("LISTBOX").first)
+        nonisolated(unsafe) let before = settings.everyControl
+        nonisolated(unsafe) var stayed = false
+        let first = how == "Esc" ? "name.close=" : "name=a"
+        settings.answer(first) {
+            settings.atOnce { $0.updateSettings(SettingsLine.encode([.page(.voice, title: "Voz"), .row("Outra"), .button("other", "Outro botão")])) }
+            stayed = before.allSatisfy { IsWindow($0) }
+        }
+        settings.enter(field)
+        if how == "Esc" { settings.press(VK_ESCAPE) } else {
+            for message in [WM_LBUTTONDOWN, WM_LBUTTONUP] { SendMessageW(list, UINT(message), 0, 16 << 16 | 20) }
+        }
+        settings.settle()
+        #expect(settings.heard() == [first])
+        #expect(stayed, "Windows still goes back into what was pressed")
+        #expect(!IsWindow(field) && !IsWindow(list), "and then it is gone")
+        #expect(settings.controls("BUTTON").map(settings.text) == ["Outro botão"])
+    }
+
+    @Test func theAppMayOpenItAgainAsSoonAsItHearsThatItClosed() throws {
+        let settings = HiddenSettings(sample())
+        defer { settings.host.stop() }
+        settings.answer("window.closed=") { settings.atOnce { $0.openSettings(SettingsLine.encode(sample()), section: nil, hidden: true) } }
+        settings.close()
+        settings.settle()
+        #expect(settings.heard() == ["window.closed="])
+        #expect(settings.controls("EDIT").count == 2)
+    }
+
+    /// What was typed could not be saved, and the app opens Settings to say so.
+    @Test func theAppMayOpenItWhileItCloses() throws {
+        let settings = HiddenSettings(sample())
+        defer { settings.host.stop() }
+        settings.type("depois", in: settings.controls("EDIT")[0])
+        settings.answer("text=depois") { settings.atOnce { $0.openSettings(SettingsLine.encode(sample(status: "Não deu")), section: nil, hidden: true) } }
+        settings.close()
+        settings.settle()
+        #expect(settings.heard() == ["text=depois"])
+        #expect(settings.controls("STATIC").map(settings.text).contains("Não deu"))
+        settings.close()
+        #expect(settings.heard() == ["window.closed="], "and then it closes as ever")
+    }
+
+    @Test(arguments: ["the same controls", "other controls", "a recorder"], Arrival.allCases)
+    private func whatArrivesWhileTheWindowChangesWaitsForIt(_ change: String, _ arrival: Arrival) throws {
+        let recorder: [SettingsLine] = [.page(.shortcut, title: "Atalho"), .row("Atalho"), .recorder("record", "Gravar", recording: "Pressione")]
+        let settings = HiddenSettings(change == "a recorder" ? recorder : sample())
+        defer { settings.host.stop() }
+        let hook = SetWindowsHookExW(WH_CALLWNDPROC, { code, w, l in
+            if code >= 0, let sent = UnsafePointer<CWPSTRUCT>(bitPattern: Int(l))?.pointee, sent.message == UINT(WM_SETTEXT), let wanted = whenWritten,
+               let words = UnsafePointer<WCHAR>(bitPattern: Int(sent.lParam)), String(decodingCString: words, as: UTF16.self) == wanted.words {
+                whenWritten = nil
+                wanted.run()
+            }
+            return CallNextHookEx(nil, code, w, l)
+        }, nil, GetWindowThreadProcessId(settings.window, nil))
+        try #require(hook != nil)
+        defer { UnhookWindowsHookEx(hook); whenWritten = nil }
+
+        let next: [SettingsLine] = [.page(.general, title: "Outra"), .row("Outra"), .button("other", "Outro botão")]
+        func arrive(at words: String) {
+            whenWritten = (words, {
+                settings.atOnce {
+                    switch arrival {
+                    case .update: $0.updateSettings(SettingsLine.encode(next))
+                    case .open: $0.openSettings(SettingsLine.encode(next), section: nil, hidden: true)
+                    case .close: $0.closeSettings()
+                    }
+                }
+            })
+        }
+        switch change {
+        case "the same controls":
+            arrive(at: "Falta espaço")
+            settings.update(sample(status: "Falta espaço"))
+        case "other controls":
+            settings.type("depois", in: settings.controls("EDIT")[0])
+            arrive(at: "depois")
+            settings.update(sample(more: true))
+        default:
+            arrive(at: "Pressione")
+            try settings.click("Gravar")
+        }
+        settings.settle()
+        settings.settle() // what waited is asked for again at the end of the change
+        #expect(whenWritten == nil, "it arrived")
+        #expect(settings.controls("BUTTON").map(settings.text) == (arrival == .close ? [] : ["Outro botão"]))
+        #expect((settings.window == nil) == (arrival == .close))
+        settings.open(sample())
+        #expect(settings.controls("EDIT").count == 2, "and it goes on as ever")
+    }
+
+    /// The thread may have COM in the way Settings does not ask for. Then it is not of the window, and closing it leaves it there.
+    @Test func closingLeavesTheComOfTheThread() throws {
+        let settings = HiddenSettings(sample())
+        defer { settings.host.stop() }
+        nonisolated(unsafe) var started: HRESULT = -1
+        nonisolated(unsafe) var kind = APTTYPE_CURRENT
+        nonisolated(unsafe) var how = APTTYPEQUALIFIER_IMPLICIT_MTA
+        settings.answer("window.closed=") { started = CoInitializeEx(nil, 0) } // of many threads: the window asks for one
+        settings.close()
+        try #require(started >= 0)
+        settings.open(sample())
+        settings.close()
+        settings.open(sample())
+        settings.answer("window.closed=") {
+            _ = CoGetApartmentType(&kind, &how)
+            CoUninitialize()
+        }
+        settings.close()
+        #expect(kind == APTTYPE_MTA && how == APTTYPEQUALIFIER_NONE)
     }
 
     @Test func closingLeavesNothingBehind() throws {

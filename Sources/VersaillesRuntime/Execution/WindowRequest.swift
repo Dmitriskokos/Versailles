@@ -26,6 +26,12 @@ enum WindowRequest {
         placement(of: app, request, applications: applications, on: system) != nil
     }
 
+    /// Whether `request` begins by placing a window it does not name: "ele na direita e o Mail na esquerda". Read from those words alone: what
+    /// follows is read by who knows the open applications, and the wait for the one opened before does not hang on that.
+    static func placesUnnamedFirst(_ request: String, on system: HostSystem) -> Bool {
+        Reader(request, system, nil).startsUnnamed
+    }
+
     /// The step that does it, when that is all.
     static func placement(of app: AppRef, _ request: String, applications: (any FastPathApplicationResolving)?, on system: HostSystem) -> KeyCombo? {
         guard let applications else { return nil }
@@ -101,8 +107,10 @@ enum WindowRequest {
 
         /// "o Safari", "essa janela", "a janela do Notas": all that is left before `end`. Nil when it is neither an
         /// application nor a window.
-        private mutating func subject(upTo end: Int, _ applications: CitedApplicationFinder, isAskedToOpen: Bool = false) -> Subject? {
+        private mutating func subject(upTo end: Int, _ applications: CitedApplicationFinder, openedWith verb: String? = nil) -> Subject? {
             defer { start = end }
+            // All that was said of it: "o app do meu Ventan" does not open what "Ventan" opens.
+            let object = written[start..<end].joined(separator: " ")
             var isWindow = false
             while start < end, articles.contains(plain[start]) || windows.contains(plain[start]) {
                 isWindow = isWindow || windows.contains(plain[start])
@@ -115,7 +123,30 @@ enum WindowRequest {
             let name = plain[start..<nameEnd].joined(separator: " ")
             if CommandGrammar.browserObjects.contains(name),
                let browser = applications.browser(front: CommandGrammar.defaultBrowserObjects.contains(name) ? nil : front) { return .application(browser) }
-            return applications.application(named: written[start..<nameEnd].joined(separator: " "), isAskedToOpen: isAskedToOpen).map(Subject.application)
+            let asWritten = written[start..<nameEnd].joined(separator: " ")
+            return (applications.application(named: asWritten, isAskedToOpen: verb != nil)
+                ?? verb.flatMap { applications.application(openedBy: $0 + " " + object, on: system) }).map(Subject.application)
+        }
+
+        /// From here to `end` no name is said: nothing after a verb that drags, or "ele" and "it" after one that moves.
+        private func isUnnamed(upTo end: Int) -> Bool {
+            switch end - start {
+            case 0: dragging.contains(plain[start - 1]) && saysWhereTo(end)
+            case 1: moving.contains(plain[start - 1]) && itAgain.contains(plain[start])
+            default: false
+            }
+        }
+
+        /// "Para a direita", "to the right": where it is dragged to. "O da direita" is the thing, and "da esquerda" where it comes from.
+        private func saysWhereTo(_ index: Int) -> Bool {
+            ["para", "pra", "pro"].contains(plain[index]) || written[index].lowercased() == "à" || plain[index...].starts(with: ["to", "the"])
+        }
+
+        var startsUnnamed: Bool {
+            var rest = self
+            rest.skip(courtesy)
+            guard rest.skip(placing), let said = WindowPlace.said(in: plain, from: rest.start) else { return false }
+            return said.isLed && !said.mayBeOverTheRest && rest.isUnnamed(upTo: said.words.lowerBound)
         }
 
         func hides(_ applications: CitedApplicationFinder) -> [Order]? {
@@ -158,7 +189,8 @@ enum WindowRequest {
 
         /// "Safari na esquerda e Notas na direita": every part of the request has to be one of these.
         func places(_ applications: CitedApplicationFinder) -> [Order]? {
-            var rest = self, orders: [Order] = [], opens = false, keeps = false
+            // `opens`: the verb, as written, when it is one that opens.
+            var rest = self, orders: [Order] = [], opens: String?, keeps = false
             // "Safari embaixo?" asks about what somebody sees. "Põe o Safari embaixo?" is an order said with the voice going up.
             var isOrder = !isAskedBack
             rest.skip(courtesy)
@@ -166,18 +198,20 @@ enum WindowRequest {
                 let hasVerb = rest.skip(placing)
                 if hasVerb {
                     isOrder = true
-                    opens = opening.contains(plain[rest.start - 1])
+                    opens = opening.contains(plain[rest.start - 1]) ? written[rest.start - 1] : nil
                     keeps = keeping.contains(plain[rest.start - 1])
                 }
                 guard let said = WindowPlace.said(in: plain, from: rest.start), let keys = said.place.keys(on: system) else { return nil }
                 var end = said.words.lowerBound
-                if opens, said.isLed, let second = rest.secondOrder(endingAt: end) {
+                if opens != nil, said.isLed, let second = rest.secondOrder(endingAt: end) {
                     (end, keeps) = (second.afterTheName, keeping.contains(second.verb))
                 }
+                // "Coloca ele na direita", "arrasta pra esquerda": the window in front. "Put it at the top" may be a line of a list.
+                let isFront = hasVerb && said.isLed && !said.mayBeOverTheRest && rest.isUnnamed(upTo: end)
                 // "Snap Safari left", but not "Safari left", which may be news. "Keep the window on the top" is over all others.
-                guard isOrder || [.left, .right].contains(said.place), said.isLed || hasVerb, end > rest.start, !(keeps && said.mayBeOverTheRest),
-                      opens || [.left, .right].contains(said.place) || !namesThings(rest.start..<end),
-                      let subject = rest.subject(upTo: end, applications, isAskedToOpen: opens) else { return nil }
+                guard isOrder || [.left, .right].contains(said.place), said.isLed || hasVerb, isFront || end > rest.start, !(keeps && said.mayBeOverTheRest),
+                      isFront || opens != nil || [.left, .right].contains(said.place) || !namesThings(rest.start..<end),
+                      let subject = isFront ? .front : rest.subject(upTo: end, applications, openedWith: opens) else { return nil }
                 orders.append(Order(application: subject.application, keys: keys))
                 guard rest.goPast(said) else { return nil }
                 while isOrder, let isDenied = rest.takesBack() {
@@ -252,6 +286,12 @@ enum WindowRequest {
         "arraste", "arrastar", "abre", "abra", "abrir", "put", "place", "snap", "send", "tile", "drag", "open", "keep", "set",
     ]
     private static let opening: Set<String> = ["abre", "abra", "abrir", "open"]
+    private static let dragging: Set<String> = ["arrasta", "arraste", "arrastar", "drag"]
+    /// The ones that only move a window, said of "ele": "abre ele" and "passa ele" may be of something on the screen.
+    private static let moving: Set<String> = dragging.union([
+        "coloca", "coloque", "colocar", "poe", "ponha", "por", "bota", "bote", "botar", "joga", "jogue", "jogar", "deixa", "deixe", "deixar",
+        "manda", "mande", "mandar", "move", "mova", "mover", "put",
+    ])
     private static let itAgain: Set<String> = ["ele", "ela", "it"]
     private static let keeping: Set<String> = ["deixa", "deixe", "deixar", "keep"]
     private static let articles: Set<String> = ["o", "a", "os", "as", "do", "da", "essa", "esta", "esse", "este", "minha", "meu", "the", "this", "my", "of"]
@@ -284,7 +324,7 @@ extension WindowPlace {
     /// window, and moving it does not. False when both failed, and nil when the person took the window on its way: it is left to them, and nothing was done.
     /// With a question of the system in front no menu is pressed (`mayPlaceWindow`), and whether the window may still be moved is for `moveWindow` to say.
     /// A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
-    func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool? {
+    func place(_ app: AppRef, by menu: any MenuCommandPressing) async throws -> Bool? {
         let mayPress = await menu.mayPlaceWindow(of: app), movesFirst = await menu.movesWindowsFirst(of: app)
         if movesFirst {
             guard let isThere = await menu.moveWindow(of: app, to: self) else { return nil }
@@ -294,14 +334,27 @@ extension WindowPlace {
             }
         }
         guard !Task.isCancelled, mayPress || movesFirst else { return false }
-        if mayPress, await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
+        if mayPress, try await press(app, by: menu) {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }
+        if mayPress, await menu.lastPlacementFailure() == .taken { return nil }
         guard let isThere = movesFirst || Task.isCancelled ? false : await menu.moveWindow(of: app, to: self) else { return nil }
         guard !Task.isCancelled else { return isThere }
         let isKept = await menu.keepWindow(of: app, at: self, isThere: isThere)
         return isThere || isKept
+    }
+
+    /// On Linux the shell moves the window with no key, and it alone knows of it from the first moment: the program takes from tenths of a second
+    /// to a whole one to tell a reader of its window, its focus and its page, which none of that touches, and the person sees the window stand where
+    /// it opened meanwhile.
+    public static func isMovedByTheSystem(_ action: Action, on system: HostSystem = .current) -> Bool {
+        if system == .linux, case let .press(combo) = action { WindowPlace(combo) != nil } else { false }
+    }
+
+    /// The item of the Window menu for this place. False when nothing was pressed.
+    public func press(_ app: AppRef, by menu: any MenuCommandPressing) async throws -> Bool {
+        try await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed
     }
 
     /// An item that was pressed may do nothing, and a window may stop on its way: one that is not there is moved by itself. False when that failed too, and nil

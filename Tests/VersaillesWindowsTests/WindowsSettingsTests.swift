@@ -88,7 +88,7 @@ extension SettingsLine {
     var id: String? {
         switch self {
         case let .toggle(id, _, _, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _, _, _), let .adder(id, _), let .chip(id, _, _, _), let .secret(id, _, _),
-             let .button(id, _, _, _), let .icon(id, _, _, _), let .recorder(id, _, _, _, _), let .tabs(id, _, _), let .handle(id, _, _), let .paragraph(id, _, _, _), let .search(id, _, _, _, _, _, _): id
+             let .button(id, _, _, _), let .icon(id, _, _, _), let .recorder(id, _, _, _, _), let .tabs(id, _, _), let .handle(id, _, _), let .paragraph(id, _, _, _), let .search(id, _, _, _, _, _, _, _): id
         default: nil
         }
     }
@@ -144,6 +144,7 @@ extension SettingsLine {
             "theme": { PillThemeSettings.load(from: $0.defaults).theme.rawValue },
             "privacy.history": { PrivacySettings.isUsingBrowserHistory(in: $0.defaults) ? "1" : "0" },
             "privacy.log": { $0.defaults.bool(forKey: FailureLogStore.defaultsKey) ? "1" : "0" },
+            "confirm.stopOnInput": { StopOnUserInput.isOn(in: $0.defaults) ? "1" : "0" },
         ]
         for category in ConfirmationCategory.visible {
             if category == .sendOrPublish {
@@ -204,7 +205,8 @@ extension SettingsLine {
             }
             if case let .toggle(_, on, _, _, _) = line { await bench.settings.take("\(id)\t\(on ? "1" : "0")") }
         }
-        #expect(changed == Set(Self.read.keys), "the table has what the window has")
+        let offered = Self.read.keys.filter { $0 != "sound.reduceNoise" || !WindowsSettings.missing.contains(.noiseReduction) }
+        #expect(changed == Set(offered), "the table has what the window has")
     }
 
     /// Foundation keeps a change in memory here until it is told to write it: the app opened again as if nothing had been chosen.
@@ -260,7 +262,7 @@ extension SettingsLine {
         await bench.settings.show(welcome: false)
         let lines = await bench.settings.lines
         #expect(lines.filter { $0 == .status(.plain, "Concedida") }.count == 2)
-        #expect(lines.contains(.row("", "Chip de exemplo · 32 GB · Windows 11", on: .bare)))
+        #expect(lines.contains(.row("", "Chip de exemplo · x86_64 · 32 GB · Windows 11", on: .bare)))
         #expect(lines.contains(.row("Versailles 9.8.7")))
         microphone.note("the person blocked it")
         await bench.settings.take("window.activated\t")
@@ -428,7 +430,7 @@ extension SettingsLine {
             text.contains("Recomendamos a Parakeet v3") && text.contains("menos de meio segundo")
                 && text.contains("1,8–3,9") && text.contains("demora mais")
         } else { false } })
-        #expect(!lines.contains { if case let .row(_, detail, _, _) = $0 { detail.contains("Só valem na voz pela internet") } else { false } })
+        #expect(lines.contains { if case let .row(_, detail, _, _) = $0 { detail.contains(Here.says("Valem na voz deste computador e na pela internet.")) } else { false } })
         await bench.take("voice.alwaysReady\t1")
         #expect(VoiceModelResidency.keepVoiceModelLoaded(in: bench.defaults))
         #expect(notified.take() == ["residency"])
@@ -596,7 +598,7 @@ extension SettingsLine {
         let tooLong = String(repeating: "a", count: PersonalWords.maximumLength + 1)
         await bench.take("words\t\(tooLong)")
         #expect(await bench.settings.lines.contains(.text("words", value: tooLong, width: 200, hint: "Outra palavra")))
-        #expect(await bench.settings.lines.contains(.status(.bad, "Comprida demais: use até 60 letras.")))
+        #expect(await bench.settings.lines.contains(.status(.bad, "Comprida demais: use até 60 caracteres.")))
 
         // Removing a word updates the list and rebuilds the session.
         await bench.take("words.remove:Fulana\t")
@@ -737,7 +739,7 @@ extension SettingsLine {
         let (bench, _) = try Self.bench(saved: "6,\(Here.keyF9)", taken: ["6,\(Here.keyF9)"])
         defer { bench.end() }
         await bench.settings.start()
-        #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], "Outro programa já usa Ctrl+Shift+F9. Tente outra combinação.", true))
+        #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], "Talvez outro programa já use Ctrl+Shift+F9. Tente outra combinação.", true))
         #expect(bench.defaults.string(forKey: WindowsShortcut.defaultsKey) == "6,\(Here.keyF9)", "for when that program is gone")
         await bench.take("shortcut.restore\t")
         #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], nil, false))
@@ -758,8 +760,8 @@ extension SettingsLine {
 
     @Test(arguments: [
         ("2,\(Here.keyC)", Here.says("Essa combinação é do Windows ou dos programas. Use duas entre Ctrl, Alt e Shift com outra tecla, ou só uma de F1 a F11.")),
-        ("6,\(Here.keyF9)", "Outro programa já usa Ctrl+Shift+F9. Tente outra combinação."),
-        ("6,0", "Outro programa já usa essa combinação com Ctrl+Shift. Tente outra."),
+        ("6,\(Here.keyF9)", "Talvez outro programa já use Ctrl+Shift+F9. Tente outra combinação."),
+        ("6,0", "Talvez outro programa já use essa combinação com Ctrl+Shift. Tente outra."),
     ]) func aRefusedOneChangesNothingAndTheReasonIsThereUntilTheNextAnswer(_ pressed: String, _ why: String) async throws {
         let (bench, _) = try Self.bench(taken: ["6,\(Here.keyF9)"])
         defer { bench.end() }
@@ -803,9 +805,9 @@ extension SettingsLine {
         defer { bench.end() }
         await bench.settings.start()
         #expect(await Self.page(bench) == (nil, nil, false))
-        #expect(await bench.settings.lines.contains(.row("Nenhum", "Outros programas já usam os de fábrica. Grave um seu.")))
+        #expect(await bench.settings.lines.contains(.row("Nenhum", "Os de fábrica podem estar em uso. Grave um seu.")))
         await bench.take("shortcut.record\t6,\(Here.keyF9)", "shortcut.restore\t")
-        #expect(await Self.page(bench) == (["Ctrl", "Shift", "F9"], "Outro programa já usa Ctrl+Alt+Espaço. Tente outra combinação.", true), "the recorded one stays")
+        #expect(await Self.page(bench) == (["Ctrl", "Shift", "F9"], "Talvez outro programa já use Ctrl+Alt+Espaço. Tente outra combinação.", true), "the recorded one stays")
     }
 }
 
@@ -993,12 +995,15 @@ extension SettingsLine {
         await bench.settings.provider.activeTask?.value
 
         let openLines = await Self.providerLines(bench)
-        let search = openLines.first { if case .search("provider.edit.modelSearch", _, _, _, _, _, _) = $0 { true } else { false } }
-        guard case let .search(_, value, hint, ofWord, noneWord, _, choices) = search else {
+        let search = openLines.first { if case .search("provider.edit.modelSearch", _, _, _, _, _, _, _) = $0 { true } else { false } }
+        guard case let .search(_, value, hint, ofWord, noneWord, _, clear, choices) = search else {
             Issue.record("expected .search control after listing models")
             return
         }
-        #expect(value == "claude-haiku-5-5" && hint == "Buscar modelos" && ofWord == "de" && noneWord == "Nenhum modelo encontrado.")
+        #expect(value == "claude-haiku-5-5" && hint == "Buscar modelos" && ofWord == "de" && noneWord == "Nenhum modelo encontrado." && clear == "Limpar busca")
+        #if os(Windows) // It comes right after the button that asked for it, which is where it opens.
+        #expect(openLines.firstIndex { $0.id == "provider.edit.modelSearch" } == openLines.firstIndex { $0.id == "provider.edit.models" }.map { $0 + 1 })
+        #endif
         #expect(choices.map(\.value) == ["claude-haiku-5-5", "claude-opus-5", "claude-sonnet-5"])
 
         // Selecting a model fills the model field and closes the search.
@@ -1021,17 +1026,57 @@ extension SettingsLine {
         // Inside Jev editor.
         await bench.take("provider.edit:jev\t")
         let jevLines = await Self.providerLines(bench)
-        #expect(jevLines.contains(.row("Onde pegar a chave", "https://console.typesafe.ai/keys")))
+        #expect(jevLines.contains(.button("provider.keyPage:jev", "Conseguir uma chave", .link)))
         await bench.take("provider.keyPage:jev\t", "provider.back\t")
         #expect(bench.asked.take() == ["url https://console.typesafe.ai/keys"])
 
         // Inside Anthropic editor (Haiku 5.5).
         await bench.take("provider.edit:anthropic\t")
         let antLines = await Self.providerLines(bench)
-        #expect(antLines.contains(.text("provider.edit.model", value: "claude-haiku-5-5", width: 260, hint: "Nome do modelo")))
-        #expect(antLines.contains(.row("Onde pegar a chave", "https://platform.claude.com/settings/keys")))
+        #expect(antLines.contains(.text("provider.edit.model", value: "claude-haiku-5-5", width: 260, hint: "Modelo", name: "Modelo")))
+        #expect(antLines.contains(.button("provider.keyPage:anthropic", "Conseguir uma chave", .link)))
         await bench.take("provider.keyPage:anthropic\t")
         #expect(bench.asked.take() == ["url https://platform.claude.com/settings/keys"])
+    }
+
+    /// As on the Mac: the way back, the name and the switch at the top of the one card, and what the page says of all providers still around it.
+    @Test(arguments: ["pt-BR", "en-US"]) func theEditorOfAProviderIsOneCard(_ language: String) async throws {
+        func say(_ pt: String, _ en: String) -> String { language == "pt-BR" ? pt : en }
+        let secrets = InMemorySecretStore()
+        try await secrets.setSecret(Secret("jev-key-exemplo-1234"), for: SecretRef(name: "provider.jev.apiKey"))
+        let bench = try Bench(languages: [language], saved: [.jev(), .anthropic(), .claudeCodeSubscription()], secrets: secrets)
+        defer { bench.end() }
+        await bench.settings.show(welcome: false)
+        await bench.take("provider.edit:jev\t")
+        let lines = await Self.providerLines(bench)
+        let top = try #require(lines.firstIndex(of: .row("Jev 1.16")))
+        #expect(Array(lines[top...].prefix(12)) == [
+            .row("Jev 1.16"), .button("provider.back", say("Lista", "List"), .back), .toggle("provider.edit.enabled", true, word: say("Ativo", "Enabled")),
+            .row("", on: .flow), .status(.key, say("Chave salva", "Key saved")),
+            .row("", "https://api.typesafe.ai/v1", on: .joined),
+            .row("", on: .joined), .secret("provider.edit.key", typed: false, hint: say("Nova chave de API", "New API key")),
+            .row("", Here.says(say("A chave fica no Gerenciador de Credenciais do Windows. Deixe em branco para manter a atual.",
+                                   "The key is kept in the Windows Credential Manager. Leave this blank to keep the current one.")), on: .joined),
+            .row("", on: .flow), .button("provider.keyPage:jev", say("Conseguir uma chave", "Get a key"), .link),
+            .row("", on: .joined),
+        ])
+        #expect(lines.first == lines.first { $0.id == "provider.tab" })
+        let whereItGoes = SettingsLine.row("", say("Provedores de decisão e geração podem receber seu comando, textos e imagens da tela.",
+                                                   "Decision and text providers may receive your command, text and images from your screen."), on: .bare)
+        #expect(lines.contains(whereItGoes))
+
+        // No row of any of the forms begins another card.
+        for way in ["provider.edit:jev", "provider.edit:anthropic", "provider.edit:claude-code"] + ["quebraGalho", "openCode", "openAI", "chatGPT", "claudeCode"].map({ "provider.addKind:\($0)" }) {
+            await bench.take("provider.back\t", "\(way)\t")
+            let form = await Self.providerLines(bench)
+            let back = try #require(form.firstIndex { $0.id == "provider.back" }, "\(way)")
+            #expect(!form[back...].prefix { $0 != whereItGoes }.contains {
+                switch $0 {
+                case .row(_, _, _, .card), .row(_, _, _, .bare), .row(_, _, _, .line), .note, .group: true
+                default: false
+                }
+            }, "\(way)")
+        }
     }
 
     @Test func decisionWarningDisappearsOnceADecisionKeyIsSaved() async throws {
@@ -1157,7 +1202,7 @@ extension SettingsLine {
 
         // Both uses saved: the editor says the key is shared.
         await bench.take("provider.edit:opencode\t")
-        #expect(await Self.providerLines(bench).contains(.note("A mesma chave também serve para decidir.")))
+        #expect(await Self.providerLines(bench).contains(.row("", "A mesma chave também serve para decidir.", on: .joined)))
     }
 
     @Test func openCodeKeyCanBeTestedBeforeSaving() async throws {
@@ -1168,8 +1213,12 @@ extension SettingsLine {
 
         var lines = await Self.providerLines(bench)
         #expect(lines.contains(.button("provider.new.testKey", "Testar chave", enabled: false)))
-        #expect(lines.contains(.row("Plano do OpenCode", "O Versailles descobre ao testar ou salvar a chave.")))
-        #expect(lines.contains { if case let .row(title, detail, _, _) = $0 { title == "Chave de API" && detail.contains("opencode.ai") } else { false } })
+        #if os(Windows)
+        #expect(lines.contains(.row("Pago com", "O Versailles descobre ao testar ou salvar a chave.", on: .inline)))
+        #else // Linux draws these pages itself, and keeps them as they were.
+        #expect(lines.contains(.row("Plano do OpenCode", "O Versailles descobre ao testar ou salvar a chave.", on: .joined)))
+        #endif
+        #expect(lines.contains { if case .secret("provider.new.key", _, "Chave de API") = $0 { true } else { false } } && lines.contains(.status(.small, "A chave só vai para opencode.ai.")))
 
         await bench.take("provider.new.key\topencode-chave-exemplo-1234", "provider.new.testKey\t")
         lines = await Self.providerLines(bench)
@@ -1215,10 +1264,15 @@ extension SettingsLine {
         var lines = await Self.providerLines(bench)
         let notSignedIn = try #require(ClaudeCodeSubscriptionModel.message(for: .notSignedIn, preferredLanguages: ["pt-BR"]))
         #expect(lines.contains(.status(.bad, notSignedIn)))
+        #if os(Windows)
+        #expect(lines.contains(.tabs("provider.edit.claudeModel", value: entry.model,
+                                     ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) })))
+        #else // Linux draws these pages itself, and keeps them as they were.
         #expect(lines.contains(.list("provider.edit.claudeModel", value: entry.model, width: 200,
                                      ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) })))
+        #endif
         #expect(lines.contains(.button("provider.edit.claudeNotice", "Ver aviso de novo", .link)))
-        #expect(lines.contains(.note("O teste usa o limite do seu plano.")))
+        #expect(lines.contains(.row("", "O teste usa o limite do seu plano.", on: .joined)))
 
         await bench.take("provider.edit.claudeNotice\t")
         #expect(asked.take() == ["notice"])
@@ -1255,7 +1309,11 @@ extension SettingsLine {
         let notInstalled = try #require(ClaudeCodeSubscriptionModel.message(for: .notInstalled, preferredLanguages: ["pt-BR"]))
         #expect(lines.contains(.status(.bad, notInstalled)))
         #expect(lines.contains(.button("provider.new.claudeNotice", "Ver aviso", .link)))
+        #if os(Windows)
+        #expect(lines.contains { if case let .tabs(id, _, choices) = $0 { id == "provider.new.claudeModel" && choices.map(\.title) == ["Haiku 5.5", "Sonnet 5.5", "Opus 5.5"] } else { false } })
+        #else // Linux draws these pages itself, and keeps them as they were.
         #expect(lines.contains { if case let .list(id, _, _, choices) = $0 { id == "provider.new.claudeModel" && choices.map(\.title) == ["Haiku 5.5", "Sonnet 5.5", "Opus 5.5"] } else { false } })
+        #endif
 
         await bench.take("provider.new.claudeNotice\t")
         #expect(asked.take() == ["notice"])
@@ -1282,7 +1340,7 @@ extension SettingsLine {
         #expect(try await bench.key("provider.meu-servidor.apiKey") == "meu-segredo-1234")
 
         // Add QuebraGalho for both decision and writing with one key.
-        await bench.take("provider.add\t", "provider.addKind:quebraGalho\t",
+        await bench.take("provider.add\t", "provider.addKind:quebraGalho\t", "provider.quebragalho.useKey\t",
                          "provider.new.key\tqg-segredo-5678", "provider.new.save\t")
         let all = try bench.store.load().providers
         #expect(all.contains { $0.id.rawValue == "jev" } && all.contains { $0.id.rawValue == "anthropic" })
@@ -1351,8 +1409,8 @@ extension SettingsLine {
         await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
 
         let warning = language == "pt-BR"
-            ? Here.says("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.")
-            : Here.says("Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
+            ? Here.says("O Windows não confirmou que guardou a chave. Salve de novo.")
+            : Here.says("Windows could not confirm that it stored the key. Save again.")
         let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
         #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
         #expect(try bench.store.load().providers == before)
@@ -1381,8 +1439,8 @@ extension SettingsLine {
         await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
 
         let warning = language == "pt-BR"
-            ? Here.says("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.")
-            : Here.says("Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
+            ? Here.says("O Windows não confirmou que guardou a chave. Salve de novo.")
+            : Here.says("Windows could not confirm that it stored the key. Save again.")
         let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
         #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
         #expect(try bench.store.load().providers == before)
@@ -1427,7 +1485,7 @@ extension SettingsLine {
         await bench.settings.show(welcome: false)
         await bench.take("provider.edit:anthropic\t", "provider.edit.model\tclaude-outro",
                          "provider.edit.key\tchave-inventada-1234", "provider.edit.save\t")
-        #expect(await Self.providerLines(bench).contains(.status(.bad, Here.says("O Windows não guardou a chave, e nada foi alterado."))))
+        #expect(await Self.providerLines(bench).contains(.status(.bad, Here.says("O Windows não confirmou que guardou a chave. Salve de novo."))))
         #expect(try bench.store.load().providers == before)
         #expect(!bench.asked.take().contains("session"))
     }
@@ -1556,6 +1614,22 @@ extension SettingsLine {
         #expect(await [2, 3].contains(secrets.reads / once))
         await assembly.sessionPartsChanged().value
         #expect(await [3, 4].contains(secrets.reads / once), "and a later one does it again")
+        await assembly.stop()
+    }
+
+    /// What changes in Settings, as the voice model, builds the session again: the one before leaves memory with its recognizer.
+    @Test(.timeLimit(.minutes(1))) func aSessionReplacedLeavesMemory() async throws {
+        final class Before: @unchecked Sendable { weak var session: SessionCoordinator? }
+        let bench = try Bench(saved: [.quebraGalho()]), before = Before()
+        defer { bench.end() }
+        let assembly = WindowsSessionAssembly(secrets: bench.secrets, configurationStore: bench.store, voicesFolder: folderWithNoVoices())
+        await assembly.start()
+        before.session = assembly.currentSession()
+        #expect(before.session != nil)
+        await assembly.sessionPartsChanged().value
+        // What followed it lets go as it ends.
+        while before.session != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(before.session == nil, "the one before is gone")
         await assembly.stop()
     }
 

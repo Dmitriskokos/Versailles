@@ -4,7 +4,7 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 @testable import VersaillesMac
-import VersaillesRuntime
+@testable import VersaillesRuntime
 
 /// After a spoken yes that does not count, the question says how to answer it.
 @Suite("The question on the pill says how to answer it")
@@ -54,7 +54,8 @@ struct ConfirmationHintTests {
     }
 
     nonisolated private static let invitations = [["pt-BR"], ["en-US"]].flatMap {
-        [SpokenMessages.answerByVoice(preferredLanguages: $0), SpokenMessages.answerByVoice(after: "Versailles", preferredLanguages: $0),
+        [SpokenMessages.answerByVoice(saying: "sim", preferredLanguages: $0),
+         SpokenMessages.answerByVoice(saying: "pode apagar", preferredLanguages: $0),
          SpokenMessages.answerWithTheShortcut("Option+Espaço", saying: "pode apagar", preferredLanguages: $0)]
     }
 
@@ -70,12 +71,27 @@ struct ConfirmationHintTests {
         }
     }
 
-    @Test("a question that needs more than one line stays as it was drawn", arguments: [
+    @Test("a question that needs more than one line says how to answer it too, under what is in sight of it", arguments: [
         "Clicar no botão “Enviar para todos os contatos da lista” em Mail, na janela “Rascunhos”?", "Enviar?\nPara Ana",
     ])
-    func noRoomForTheInvitation(question: String) throws {
+    func theInvitationUnderALongQuestion(question: String) throws {
+        let plain = try render(nil, question: question)
         for invitation in Self.invitations {
-            #expect(try render(nil, invitation: invitation, question: question).tiffRepresentation == render(nil, question: question).tiffRepresentation)
+            let inviting = try render(nil, invitation: invitation, question: question)
+            #expect(ink(inviting).upper > 0 && inviting.tiffRepresentation != plain.tiffRepresentation, "\(invitation)")
+            #expect(try inviting.tiffRepresentation != render(nil, invitation: "x", question: question).tiffRepresentation, "it is the line that is drawn")
+        }
+    }
+
+    /// The longest line there was, which the picture of `theLineGoesUnderTheQuestion` shows whole.
+    @Test("why an answer did not count fits in the line, with the longest words", arguments: ["pt-BR", "en-US"])
+    func theReasonFits(language: String) {
+        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width }
+        let longest = width("Clique no botão ou segure Option+Espaço e diga “pode mandar”")
+        for reason in AnswerSetAside.allCases {
+            let line = reason.line(saying: language == "pt-BR" ? "pode apagar" : "yes, delete",
+                                   shortcut: language == "pt-BR" ? "Option+Espaço" : "Option+Space", preferredLanguages: [language])
+            #expect(width(line) <= longest, "\(line)")
         }
     }
 
@@ -133,6 +149,146 @@ struct ConfirmationHintTests {
             asking.cancel()
             _ = await asking.value
         }
+    }
+
+    /// Every line that goes under a question, with the shortcut the Mac starts with.
+    nonisolated private static let everyLine = [("pt-BR", "sim", "Option+Espaço"), ("en-US", "yes", "Option+Space")]
+        .flatMap { language, words, shortcut in
+            AnswerSetAside.allCases.map { $0.line(saying: words, shortcut: shortcut, preferredLanguages: [language]) } + [
+                SpokenMessages.howToConfirm(shortcut: nil, saying: words, preferredLanguages: [language]),
+                SpokenMessages.answerByVoice(saying: words, preferredLanguages: [language]),
+                SpokenMessages.answerWithTheShortcut(shortcut, saying: words, preferredLanguages: [language]),
+            ]
+        }
+
+    /// How far the line under the question goes, and how tall its letters are.
+    private func lineInk(_ rep: NSBitmapImageRep, width: CGFloat) -> (right: CGFloat, height: CGFloat) {
+        let scale = CGFloat(rep.pixelsWide) / width
+        var right = 0, top = rep.pixelsHigh, bottom = 0
+        for y in Int(21 * scale)..<rep.pixelsHigh {
+            for x in 0..<Int((width - 205) * scale) where (rep.colorAt(x: x, y: y)?.brightnessComponent ?? 0) > 0.3 {
+                right = max(right, x)
+                top = min(top, y)
+                bottom = max(bottom, y)
+            }
+        }
+        return (CGFloat(right) / scale, CGFloat(max(0, bottom - top)) / scale)
+    }
+
+    @Test("the line under a question is whole, at its own size, in the pill as wide as it makes it", arguments: [
+        "Enviar?", "Posso apagar?", "Apagar o arquivo?", "Apagar a pasta Documentos e os 1.200 arquivos que tem dentro?",
+    ])
+    func theWholeLine(question: String) throws {
+        for line in Self.everyLine {
+            let pill = DobraLayout.questionWidth(question, line: line, least: AgentState.awaitingConfirmation.pillWidth)
+            #expect(pill <= 640)
+            // The buttons take the pill less its mark, as `installButtons` places them.
+            let shown = lineInk(try render(line, question: question, width: pill - 68), width: pill - 68)
+            let free = lineInk(try render(line, question: question, width: 900), width: 900)
+            #expect(abs(shown.right - free.right) <= 1 && abs(shown.height - free.height) <= 1, "cut under “\(question)”: \(line)")
+        }
+    }
+
+    @Test("past the widest pill, the line loses its middle and the word to say stays")
+    func theWordStays() throws {
+        let shortcut = "Control+Option+Shift+Command+Control+Option+Shift+Command+PageDown"
+        let drawn = try ["sim", "não"].map { word in
+            let line = SpokenMessages.answerWithTheShortcut(shortcut, saying: word, preferredLanguages: ["pt-BR"])
+            // Too long even at 80% of its size, in the 362 points the widest pill has for it.
+            #expect((line as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width * 0.8 > 362)
+            #expect(DobraLayout.questionWidth("Enviar?", line: line, least: 360) == 640)
+            return try render(line, question: "Enviar?", width: 640 - 68).tiffRepresentation
+        }
+        #expect(drawn[0] != drawn[1])
+    }
+
+    /// A click on a button of the question as the person makes it, with the moments it went down and came up.
+    private func click(_ accepted: Bool, of own: OwnOverlay, downAt: TimeInterval, upAt: TimeInterval) throws {
+        let panel = try #require(own.interactive)
+        let host = try #require(panel.contentView as? NSHostingView<DobraButtons>)
+        host.layoutSubtreeIfNeeded()
+        let point = CGPoint(x: host.bounds.maxX - (accepted ? 50 : 155), y: host.bounds.midY)
+        let button = try #require(host.hitTest(point) as? ConfirmationClick.ClickView)
+        button.isFromPerson = { _ in true }
+        for (type, moment) in [(NSEvent.EventType.leftMouseDown, downAt), (.leftMouseUp, upAt)] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: moment,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { button.mouseDown(with: event) } else { button.mouseUp(with: event) }
+        }
+    }
+
+    private func question() -> ConfirmationRequest {
+        ConfirmationRequest(id: UUID(), summary: "Enviar?", risk: .medium,
+                            step: ActionStep(id: UUID(), action: .wait(milliseconds: 1), origin: .planner),
+                            expiresAt: .distantFuture)
+    }
+
+    private static let longLine = "Clique no botão ou segure Option+Espaço e diga “sim”"
+
+    @Test("a line that arrives with the question on the screen widens the pill to it, keeping its buttons, and neither takes a press that began in the meantime",
+          DesktopSession.screen, .timeLimit(.minutes(5)), arguments: [true, false])
+    func thePillGrowsWithTheLine(button: Bool) async throws {
+        func needed(_ line: String) -> CGFloat {
+            ceil((line as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width) + 278
+        }
+        let invitation = "Diga “sim” ou “cancelar”"
+        let own = OwnOverlay()
+        let overlay = own { NotchOverlay(reduceMotion: { false }) }
+        let question = question()
+        let asking = Task { await overlay.requestConfirmation(question) }
+        await waitWhile(every: .milliseconds(10)) { !overlay.isAsking }
+        #expect(overlay.presentedWidth == 360)
+        // Before the buttons are there.
+        await overlay.inviteSpokenAnswer(invitation, to: question.id)
+        #expect((overlay.presentedWidth ?? 0) >= needed(invitation))
+        await waitWhile(every: .milliseconds(10)) { overlay.presentedButtonsWidth == nil }
+        let before = ProcessInfo.processInfo.systemUptime
+        await overlay.showConfirmationHint(Self.longLine)
+        let after = ProcessInfo.processInfo.systemUptime
+        let grown = try #require(overlay.presentedWidth)
+        #expect(grown >= needed(Self.longLine))
+        #expect(overlay.presentedButtonsWidth != nil, "the buttons stay")
+        await overlay.showConfirmationHint("Para isto, clique no botão")
+        #expect(overlay.presentedWidth == grown)
+        await waitWhile(every: .milliseconds(10)) { overlay.presentedButtonsWidth != grown - 68 }
+        // Down before the pill grew, and down while it waits: however late the button comes up.
+        for wentDown in [before - 1, before + 0.2] {
+            try click(button, of: own, downAt: wentDown, upAt: after + 2)
+        }
+        // Were one of those taken, it would be the answer and not this one.
+        try click(!button, of: own, downAt: after + 1, upAt: after + 1.1)
+        #expect(await asking.value == !button)
+    }
+
+    @MainActor private final class Screen { var number = 0 }
+
+    @Test("a line that arrives after the person went to another screen shows the pill there as a new one",
+          DesktopSession.screen, .timeLimit(.minutes(5)))
+    func thePillGrowsOnAnotherScreen() async throws {
+        let screens = [0, 1440].map {
+            DobraLayout(screen: CGRect(x: $0, y: 0, width: 1440, height: 900), topInset: 0, menuHeight: 24, left: nil, right: nil)
+        }
+        let screen = Screen(), own = OwnOverlay()
+        let overlay = own { NotchOverlay(reduceMotion: { true }, screenLayout: { screens[screen.number] }) }
+        // AppKit rounds the frame of a window to whole points.
+        func isOn(_ number: Int) -> Bool { abs((overlay.presentedPillFrame?.midX ?? -1) - screens[number].anchor.x) <= 1 }
+        let question = question()
+        let asking = Task { await overlay.requestConfirmation(question) }
+        await waitWhile(every: .milliseconds(10)) { overlay.presentedButtonsWidth == nil }
+        screen.number = 1
+        await overlay.showConfirmationHint(Self.longLine)
+        #expect(isOn(1))
+        #expect(overlay.presentedButtonsWidth == nil, "the buttons come as they do on a new pill")
+        // Back to the first screen with the other app: the pill follows.
+        screen.number = 0
+        for _ in 0..<200 where !isOn(0) {
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(isOn(0))
+        asking.cancel()
+        _ = await asking.value
     }
 
     @Test func theOverlaysInFrontPassItOn() async {

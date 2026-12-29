@@ -431,10 +431,10 @@ struct AppShellShortcutRecorderTests {
         h.recorder.start(window: nil, held: [])
         _ = h.recorder.consume(try keyDown(Key.v, [.control, .option]))
         await h.recorder.settle()
-        #expect(h.recorder.warning == appText("Esse atalho já está em uso por outro app", "Another app is already using that shortcut"))
+        #expect(h.recorder.warning == appText("Esse atalho pode estar em uso por outro app", "Another app may be using that shortcut"))
         #expect(h.log == ["suspend", "resume", "apply"])
         #expect(h.recorder.phase == .idle)
-        #expect(h.spoken.last == appText("Esse atalho já está em uso por outro app", "Another app is already using that shortcut"))
+        #expect(h.spoken.last == appText("Esse atalho pode estar em uso por outro app", "Another app may be using that shortcut"))
     }
 
     @Test func otherApplyFailuresGetTheirOwnMessage() async throws {
@@ -638,7 +638,7 @@ struct AppShellGlobalShortcutSuspensionTests {
         recorder.start(window: nil, held: [])
         _ = recorder.consume(try keyDown(0x28, [.control, .option, .command]))   // K
         await recorder.settle()
-        #expect(recorder.warning == appText("Esse atalho já está em uso por outro app", "Another app is already using that shortcut"))
+        #expect(recorder.warning == appText("Esse atalho pode estar em uso por outro app", "Another app may be using that shortcut"))
         #expect(global.value == "Ctrl+Opt+Cmd+J" && !global.isSuspended)
     }
 

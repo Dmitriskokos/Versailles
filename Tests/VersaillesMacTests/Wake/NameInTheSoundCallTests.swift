@@ -6,6 +6,8 @@ import VersaillesProviders
 @testable import VersaillesRuntime
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif canImport(VersaillesLinux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
@@ -210,7 +212,8 @@ struct NameInTheSoundCallTests {
         bench.takes.value = .seconds(5)
         await bench.turnOn()
         async let done: Void = controller.called(call("Nessa abre o Safari", request: "abre o Safari"))
-        await pollWhile { bench.reads.value == 0 || bench.clock.pending(atLeast: .milliseconds(600)) < 2 }
+        // With the time moved before anybody waits on it, the call would wait for ever.
+        await waitWhile { bench.reads.value == 0 || bench.clock.pending(atLeast: .milliseconds(600)) < 2 }
         bench.clock.advance(by: .milliseconds(750))
         await done
         #expect(bench.opened.map(\.request) == ["abre o Safari"])
@@ -272,8 +275,7 @@ struct NameInTheSoundCallTests {
     private func hears(_ mention: WakeActivation, readings: Int = 1) async {
         let before = bench.reads.value
         controller.mentioned(mention)
-        await pollWhile { bench.reads.value < before + readings }
-        try? await Task.sleep(for: .milliseconds(30))
+        await pollWhile { bench.reads.value < before + readings || controller.readingAgain > 0 }
     }
 
     @Test("through the listening: the pill stays and asks again; for talk it closes as always", arguments: [
@@ -289,8 +291,7 @@ struct NameInTheSoundCallTests {
         session.hear("Versailles", isFinal: false)
         await pollWhile { bench.shown.isEmpty }
         session.hear(first)
-        await pollWhile { bench.reads.value == 0 || bench.ended == 0 }
-        try? await Task.sleep(for: .milliseconds(30))
+        await pollWhile { bench.reads.value == 0 || bench.ended == 0 || controller.readingAgain > 0 }
         #expect(bench.opened.map(\.isNotUnderstood) == (asksAgain ? [true] : []))
         // What comes next counts as after the name that only the sound had: never more.
         #expect(bench.opened.allSatisfy { $0.request == nil && $0.phrase == nil && $0.origin == .openMicrophone && $0.isByTheSound && !$0.isMention && $0.sound == nil })

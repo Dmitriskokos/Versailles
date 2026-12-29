@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesRuntime
@@ -192,6 +193,10 @@ actor FakeObserver: Observer {
         reobserveError = error
     }
 
+    /// From here on a reading asked for by itself (`readNow`) is refused; the wait after a step is not.
+    private var readNowError: (any Error)?
+    func refuseReadNow(_ error: any Error) { readNowError = error }
+
     /// The sign `firstChange` gives once the latch opens; nil: this observer cannot watch.
     private var changeAnswer: (sign: ScreenChangeSign?, hold: LoopLatch)?
     private(set) var watched: [ElementID?] = []
@@ -310,6 +315,7 @@ actor FakeObserver: Observer {
 
     func reobserve(after action: Action) async throws -> ObservationUpdate {
         reobserveActions.append(action)
+        if let readNowError, action == .wait(milliseconds: 0) { throw readNowError }
         if let reobserveHold {
             await reobserveHold.enterAndWait()
             try Task.checkCancellation()
@@ -433,6 +439,9 @@ extension FakeStepExecutor: ChangingText {
 actor FakeStepExecutor: StepExecutor {
     /// A text being typed over another: a turn that is cancelled then is waited for to its end.
     nonisolated let changing = Box(false)
+    /// Why the screen cannot be reached, when a test puts one there.
+    nonisolated let unreachable = Box<ScreenOutOfReach?>(nil)
+    nonisolated var outOfReach: ScreenOutOfReach? { unreachable.value }
     private(set) var executedSteps: [ActionStep] = []
     private(set) var maxConcurrentExecutions = 0
     private(set) var currentConcurrentExecutions = 0
@@ -465,6 +474,12 @@ actor FakeStepExecutor: StepExecutor {
     func forgetWindows() async { forgottenWindows += 1 }
 
     private(set) var scrollPoints: [Point?] = []
+
+    /// The steps whose points were looked at while the gate checked them, before anything ran.
+    private(set) var notedBeforeRunning: [UUID] = []
+    func noteWindows(under step: ActionStep) async {
+        if !executedSteps.contains(where: { $0.id == step.id }) { notedBeforeRunning.append(step.id) }
+    }
 
     func executeStep(
         _ step: ActionStep, approvedTarget: ScreenElement?, approvedDropTarget: ScreenElement?, approvedApplication: AppRef?,
@@ -548,10 +563,12 @@ actor FakeVoiceIO: VoiceIO {
     private(set) var spokenTexts: [String] = []
     private(set) var stopSpeakingCount = 0
     private var speakDelay: Duration
+    nonisolated let isListening: Bool
     /// The clock the reading's delay runs on: a test's own, so a slow machine cannot end the reading early.
     private let waitClock: TextModelWaitClock
 
-    init(speakDelay: Duration = .zero, waitClock: TextModelWaitClock = .continuous) {
+    init(speakDelay: Duration = .zero, isListening: Bool = true, waitClock: TextModelWaitClock = .continuous) {
+        self.isListening = isListening
         self.waitClock = waitClock
         let (stream, continuation) = AsyncStream.makeStream(
             of: VoiceEvent.self,
@@ -646,12 +663,34 @@ actor LoopFakeOverlay: Overlay {
     private(set) var invitations: [(text: String?, question: UUID)] = []
     func inviteSpokenAnswer(_ text: String?, to question: UUID) async { invitations.append((text, question)) }
 
+    private(set) var moreTime: [UUID] = []
+    func giveMoreTime(to question: UUID, until deadline: Date) async { moreTime.append(question) }
+
     func highlight(_ rect: Rect, style: HighlightStyle) async {
         highlights.append((rect, style))
     }
 
     func showPointerIntent(at point: Point) async {
         pointerIntents.append(point)
+    }
+
+    /// Waited for between a question being asked and its being on the screen.
+    private final class BeforeDrawing: @unchecked Sendable {
+        private let lock = NSLock()
+        private var hook: (@Sendable () async -> Void)?
+        var wait: (@Sendable () async -> Void)? {
+            get { lock.withLock { hook } }
+            set { lock.withLock { hook = newValue } }
+        }
+    }
+    private let beforeDrawing = BeforeDrawing()
+    nonisolated func onDraw(_ hook: @escaping @Sendable () async -> Void) { beforeDrawing.wait = hook }
+
+    /// Not on this actor: with nothing to wait for, a question is on the screen as soon as it is drawn, as with no such method.
+    nonisolated func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
+        if let wait = beforeDrawing.wait { await wait() }
+        onScreen()
+        return await requestConfirmation(request)
     }
 
     func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
@@ -813,12 +852,15 @@ struct LoopTestHarness {
         ),
         diagnostics: (@Sendable (String) -> Void)? = nil,
         mediaPlayback: (any MediaPlaybackProbing)? = nil,
+        applications: (any ApplicationController)? = nil,
         newItemMenuProbe: (any NewItemMenuProbing)? = nil,
         recentRequest: RecentRequest = RecentRequest(),
         gateContextEnrichmentProvider: (any StepGateContextEnrichmentProvider)? = nil,
         clipboardChanges: (@Sendable () -> Int)? = nil,
+        frontWaiter: (any FrontApplicationWaiting)? = nil,
         system: HostSystem = .mac,
-        journal: ActionJournal = ActionJournal()
+        journal: ActionJournal = ActionJournal(),
+        stopsOnUserInput: @escaping @Sendable () -> Bool = { true }
     ) {
         let (activityStream, activityContinuation) = AsyncStream.makeStream(
             of: UserInputEvent.self,
@@ -835,28 +877,42 @@ struct LoopTestHarness {
         self.journal = journal
         self.eventBus = eventBus
         self.activityContinuation = activityContinuation
+        var dependencies = SessionCoordinator.Dependencies(
+            router: router,
+            gate: gate,
+            executor: executor,
+            observer: observer,
+            voice: voice,
+            overlay: overlay,
+            journal: journal,
+            eventBus: eventBus,
+            userActivity: activityStream,
+            gateContextEnrichmentProvider: gateContextEnrichmentProvider,
+            diagnostics: diagnostics,
+            frontWaiter: frontWaiter,
+            newItemMenuProbe: newItemMenuProbe,
+            mediaPlayback: mediaPlayback,
+            recentRequest: recentRequest,
+            hostTime: { time.host },
+            applications: applications,
+            clipboardChanges: clipboardChanges
+        )
+        dependencies.stopsOnUserInput = stopsOnUserInput
         self.coordinator = SessionCoordinator(
-            dependencies: SessionCoordinator.Dependencies(
-                router: router,
-                gate: gate,
-                executor: executor,
-                observer: observer,
-                voice: voice,
-                overlay: overlay,
-                journal: journal,
-                eventBus: eventBus,
-                userActivity: activityStream,
-                gateContextEnrichmentProvider: gateContextEnrichmentProvider,
-                diagnostics: diagnostics,
-                newItemMenuProbe: newItemMenuProbe,
-                mediaPlayback: mediaPlayback,
-                recentRequest: recentRequest,
-                clipboardChanges: clipboardChanges
-            ),
+            dependencies: dependencies,
             configuration: configuration,
             system: system,
             timeSource: time.source
         )
+    }
+
+    /// `words`, said with the shortcut held a second after the question can be read.
+    func answer(_ words: String) async {
+        _ = await waitUntil { await !overlay.confirmationRequests.isEmpty }
+        time.advance(by: .seconds(1))
+        var said = LoopTestFixtures.transcript(words)
+        (said.origin, said.heardSince) = (.shortcut, time.host)
+        await coordinator.handleTranscript(said)
     }
 }
 
@@ -936,20 +992,33 @@ final class ManualTimeSource: @unchecked Sendable {
     private var offset = Duration.zero
     private var sleepers: [Sleeper] = []
     private var nextID = 0
+    private var isWatched = false
+
+    private let test = Test.current?.name ?? "a test"
+
+    /// How long, by the real clock, no test moves its time or sleeps on it before the run is taken to stand still. A test whose wait gave up, on a
+    /// busy machine, moves its time no more, and what sleeps on it would keep the whole run for ever. Time then runs by itself: the test fails and
+    /// ends. While other tests go on nobody is told, because a test that is over may leave somebody asleep.
+    static let forgotten: Duration = .seconds(600)
+    private static let lastMove = Box(ContinuousClock.now)
+    private static let isStill = Box(false)
 
     var source: TextModelWaitClock {
         TextModelWaitClock(
             now: { [self] in lock.withLock { origin.advanced(by: offset) } },
-            sleep: { [self] deadline in try await sleep(until: origin.duration(to: deadline)) }
+            sleep: { [self] deadline in try await sleep(until: origin.duration(to: deadline)) }, leaps: true
         )
     }
 
     var elapsed: Duration { lock.withLock { offset } }
+    /// The same moment on the clock of `Transcript.wordTimes`, which began long before.
+    var host: UInt64 { 1_000_000_000_000 + UInt64(elapsed / .nanoseconds(1)) }
     var sleeperCount: Int { lock.withLock { sleepers.count } }
     /// When the earliest sleeper wakes, counted as `elapsed`.
     var nextWake: Duration? { lock.withLock { sleepers.map(\.wake).min() } }
 
     private func sleep(until wake: Duration) async throws {
+        Self.lastMove.value = .now
         let id = lock.withLock { () -> Int in nextID += 1; return nextID }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -961,7 +1030,7 @@ final class ManualTimeSource: @unchecked Sendable {
                     sleepers.append(Sleeper(id: id, wake: wake, continuation: continuation))
                     return nil
                 }
-                if let answer { continuation.resume(with: answer) }
+                if let answer { continuation.resume(with: answer) } else { watch() }
             }
         } onCancel: {
             let cancelled = lock.withLock { () -> Sleeper? in
@@ -972,12 +1041,45 @@ final class ManualTimeSource: @unchecked Sendable {
         }
     }
 
+    private static var standsStill: Bool {
+        if lastMove.value.duration(to: .now) >= forgotten { isStill.value = true }
+        return isStill.value
+    }
+
+    /// One watch at a time, on whoever has slept the longest.
+    private func watch() {
+        let oldest = lock.withLock { () -> Int? in
+            guard !isWatched, let oldest = sleepers.first?.id else { return nil }
+            isWatched = true
+            return oldest
+        }
+        guard let oldest else { return }
+        Task {
+            while isAsleep(oldest), !Self.standsStill { try? await Task.sleep(for: min(Self.forgotten, .seconds(15))) }
+            if isAsleep(oldest) {
+                Issue.record("\(test) moved its time no more, and somebody was left asleep at \(elapsed) of it")
+                while true {
+                    advanceToNextWake()
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+            }
+            lock.withLock { isWatched = false }
+            watch()
+        }
+    }
+
+    private func isAsleep(_ id: Int) -> Bool { lock.withLock { sleepers.contains { $0.id == id } } }
+
     /// Moves time forward and wakes nobody: the time has passed and what waits for it has not run yet, as on a busy
     /// computer or one just woken. `advance(by: .zero)` then wakes it.
-    func jump(by duration: Duration) { lock.withLock { offset += duration } }
+    func jump(by duration: Duration) {
+        Self.lastMove.value = .now
+        lock.withLock { offset += duration }
+    }
 
     /// Moves time forward and wakes everything that is due.
     func advance(by duration: Duration) {
+        Self.lastMove.value = .now
         let due = lock.withLock { () -> [Sleeper] in
             offset += duration
             let due = sleepers.filter { $0.wake <= offset }
@@ -996,9 +1098,15 @@ final class ManualTimeSource: @unchecked Sendable {
         return true
     }
 
-    /// Waits (by yielding, not by the clock) until `count` tasks are asleep on this time.
+    /// Waits (by yielding, not by the clock) until `count` tasks are asleep on this time, or the run stands still.
     func waitForSleepers(_ count: Int = 1) async {
-        while sleeperCount < count { await Task.yield() }
+        while sleeperCount < count {
+            if Self.standsStill {
+                Issue.record("\(test) waited for \(count) asleep on its time, and there were \(sleeperCount)")
+                return
+            }
+            await Task.yield()
+        }
     }
 
     /// Lets the turn watchdog fire: waits until it is asleep, then moves time past its limit.

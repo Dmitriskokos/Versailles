@@ -42,6 +42,23 @@ public protocol AudioOutput: Sendable {
     var isPlaying: Bool { get async }
 }
 
+/// Takes the sound of the computer away while a question waits: what the microphone hears then was said in the room.
+public enum SoundSilence: Hashable, Sendable {
+    case silent
+    /// Left alone: somebody is on a call.
+    case inACall
+    /// The output has no volume to lower, or the system does not say what plays.
+    case impossible
+}
+
+public protocol SoundSilencing: Sendable {
+    /// Returns once nothing comes out of it, or with the sound as it was. Asked again for the same `question`, it is for an output
+    /// that came into use since: one raised again meanwhile is as the person wants it.
+    func silence(for question: UUID) async -> SoundSilence
+    /// The sound back as it was; nothing when it was not taken for `question`.
+    func giveBack(after question: UUID) async
+}
+
 /// How loud one output of the machine is.
 public struct SoundLevel: Hashable, Sendable {
     public var output: String
@@ -65,8 +82,39 @@ public protocol SoundLevelKeeping: Sendable {
     func restore(_ level: SoundLevel, from left: SoundLevel) async -> Bool
 }
 
+/// A player of the person that is open, when the request is to go on with it.
+public enum OpenPlayer: Sendable, Equatable {
+    /// Open, and the system cannot say what it does.
+    case open
+    /// Open, and says by itself that it is stopped.
+    case stopped
+    case playing
+}
+
+/// What became of telling a stopped player to play.
+public enum PlayResult: Sendable, Equatable {
+    case started
+    /// One plays already, so none was told.
+    case alreadyPlaying
+    /// No known player still reports a stopped state.
+    case unavailable
+    /// The request to a stopped player failed. A global key could reach a different player.
+    case failed
+}
+
+/// The players that say by themselves what they do, and are told to play with no key, as those of Linux do (MPRIS).
+public protocol PlayerTelling: Sendable {
+    /// Of the known players that answer. Nil when none does.
+    func openPlayer() async -> OpenPlayer?
+    /// Tells a stopped one to play.
+    func play() async -> PlayResult
+}
+
 /// Whether the machine is playing sound that is not the assistant's.
 public protocol MediaPlaybackProbing: Sendable {
+    /// False only where the system never tells what plays, as macOS before 14.2. Everywhere else a nil below is a reading that did not
+    /// come, which proves nothing: not even that there was nothing to read.
+    var saysWhatPlays: Bool { get }
     /// Whether there is something to pause, the sign asked for before the system's play/pause key, which toggles: calls
     /// and games do not count. Nil when the system cannot say.
     func isAudioPlaying() async -> Bool?
@@ -74,4 +122,20 @@ public protocol MediaPlaybackProbing: Sendable {
     /// have come out of this machine. Not what is known to be silent: a muted output, or an open one measured to play
     /// nothing. Nil when the system cannot say.
     func isAnySoundPlaying() async -> Bool?
+    /// Whether what plays is somebody on a call, who hears what is asked here and may answer it. Nil when the system
+    /// cannot say.
+    func isInACall() async -> Bool?
+}
+
+public extension MediaPlaybackProbing {
+    var saysWhatPlays: Bool { true }
+    func isInACall() async -> Bool? { nil }
+
+    /// The rule of every system. `playing`: whether each program that plays is on a call, nil for one that may be, as a browser that does
+    /// not say what its page is. With no other program at the microphone it is a video, unless a page of a meeting is open
+    /// (`showsAMeeting`), where the person may only be listening. Of what may be a call only what is heard in the room could answer here.
+    /// One in a page nobody knows for a meeting passes for a video: it is sound of this computer all the same, which approves nothing.
+    static func isInACall(_ playing: [Bool?], isMicrophoneFree: () -> Bool, isAudible: () -> Bool?, showsAMeeting: () -> Bool) -> Bool? {
+        playing.contains(true) ? true : playing.contains(nil) && (!isMicrophoneFree() || showsAMeeting()) && isAudible() != false ? nil : false
+    }
 }

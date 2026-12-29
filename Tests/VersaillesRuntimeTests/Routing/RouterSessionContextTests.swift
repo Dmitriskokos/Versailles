@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import VersaillesCore
+import VersaillesPlatform
 @testable import VersaillesRuntime
 
 @Suite("Router session context")
@@ -23,6 +24,9 @@ struct RouterSessionContextTests {
         full.writesInAnItem = true
         full.earlier = [.init(said: "abre o Safari", outcome: .did(["open \"Safari\""]))]
         full.plannerHint = "App fact"
+        full.videoPlayback = .playing
+        full.mediaKeyPause = MediaKeyPause(programs: [7]) { _ in true }
+        full.openPlayer = .open
         full.openedByThisRequest = AppRef(bundleID: "com.example.sums", name: "Calc", pid: 1)
 
         let blank = Mirror(reflecting: RouterSessionContext(RoutingContext())).children

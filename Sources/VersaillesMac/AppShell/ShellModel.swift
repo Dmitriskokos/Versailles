@@ -44,7 +44,8 @@ public final class ShellModel {
     private let appleSpeechAssets: AppleSpeechAssets
     /// Set once the Apple model for the voice language was seen installed, so the shortcut does not ask the system every time.
     private var appleModelVerified = false
-    private let hasNetwork: @Sendable () async -> Bool
+    /// Shared by every session: a network that comes and goes is remembered from one to the next.
+    private let network: NetworkLoss
     /// The language the recognizer is asked for (the same one `prewarmVoice` and the invocation use).
     private var voiceLanguage: String { speechLanguage.locale() }
     private(set) var speechLanguage: SpeechLanguage
@@ -119,7 +120,7 @@ public final class ShellModel {
         self.runDemo = runDemo
         self.onMute = onMute
         self.appleSpeechAssets = appleSpeechAssets
-        self.hasNetwork = hasNetwork ?? { await NetworkPath.isUp() }
+        network = NetworkLoss(isUp: hasNetwork ?? { await NetworkPath.isUp() })
         // Not `bool(forKey:)`: whoever never chose hears no spoken replies.
         silent = defaults.object(forKey: "Versailles.silent") as? Bool ?? true
         lowersSoundChoice = ListeningVolume.choice(in: defaults)
@@ -455,7 +456,7 @@ public final class ShellModel {
             return
         }
         let result = await runDemo(flow.demoCommand())
-        if let message = DemoFailurePresentation.message(for: result) {
+        if let message = DemoFailurePresentation.message(for: result, inSetup: state.currentStep != .completed) {
             notice = message
             return
         }
@@ -521,7 +522,7 @@ public final class ShellModel {
         while busy {
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
         }
-        let entries = quebraGalho.replacements(in: configuration)
+        let entries = quebraGalho.state.replacements(in: configuration)
         guard !entries.isEmpty else { return }
         busy = true
         defer { busy = false }
@@ -531,7 +532,7 @@ public final class ShellModel {
             notice = appText("O QuebraGalho não libera o modelo que estava escolhido. Agora em uso: \(names).",
                              "QuebraGalho doesn't allow the model that was chosen. Now in use: \(names).")
         } catch {
-            notice = appText("Não foi possível salvar os modelos do QuebraGalho.", "Couldn’t save the QuebraGalho models.")
+            notice = appText("Não foi possível salvar os modelos do QuebraGalho. Tente de novo.", "Couldn’t save the QuebraGalho models. Try again.")
         }
     }
 
@@ -544,7 +545,7 @@ public final class ShellModel {
         await refreshConnectionStatuses()
         await inspectProviders()
         do { try await flow.persist() }
-        catch { notice = appText("Não foi possível atualizar a conexão do QuebraGalho.", "Couldn’t update the QuebraGalho connection.") }
+        catch { notice = appText("Não foi possível atualizar a conexão do QuebraGalho. Tente de novo.", "Couldn’t update the QuebraGalho connection. Try again.") }
     }
 
     private func chatGPTAccountChanged() async {
@@ -555,7 +556,7 @@ public final class ShellModel {
         await refreshConnectionStatuses()
         await inspectProviders()
         do { try await flow.persist() }
-        catch { notice = appText("Não foi possível atualizar o estado da conexão do ChatGPT.", "Couldn't update the ChatGPT connection status.") }
+        catch { notice = appText("Não foi possível atualizar o estado da conexão do ChatGPT. Tente de novo.", "Couldn't update the ChatGPT connection status. Try again.") }
     }
 
     func availableModels(_ entry: ConfiguredProvider, key: Secret?) async -> [String] {
@@ -739,10 +740,6 @@ public final class ShellModel {
         guard let selected = state.selectedSpeechEngine, !state.skippedSteps.contains(.voice) else {
             throw VoiceProblem.noVoiceChosen
         }
-        // A voice in the cloud is deaf and mute with no network, and "liga o Wi-Fi" is said right then.
-        if selected == .cloudBYOK, !(await hasNetwork()), let here = await recognizerOnThisMac() {
-            return (here, nil)
-        }
         var entries = configuration.providers.filter {
             if $0.effectiveKind == .speechToText {
                 return selected != .parakeetLocal && $0.type == (selected == .appleSpeech ? .apple : .openAISpeech)
@@ -769,7 +766,14 @@ public final class ShellModel {
         guard let speech = await registry.speechToTextProvider() else {
             throw cloudProblem(for: selected, entries: entries, build: build)
         }
-        return (speech, await registry.textToSpeechProvider())
+        // A voice in the cloud is deaf and mute with no network, and "liga o Wi-Fi" is said right then. The one on this Mac
+        // takes over sentence by sentence, so the microphone stays open and the chosen voice comes back with the network.
+        let synthesis: (any TextToSpeechProvider)? = await registry.textToSpeechProvider().map {
+            OfflineTextToSpeech($0, here: AppleTextToSpeechProvider(), network: network)
+        }
+        guard selected == .cloudBYOK else { return (speech, synthesis) }
+        let here: OfflineSpeechToText.Here = { [weak self] in await self?.recognizerOnThisMac() }
+        return (OfflineSpeechToText(speech, here: here, network: network), synthesis)
     }
 
     /// What can hear on this Mac in place of a voice in the cloud. Nil: none is ready, and nothing is downloaded now.

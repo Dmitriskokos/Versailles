@@ -8,9 +8,9 @@ import VersaillesRuntime
 struct WindowsPillWordsTests {
     @Test(arguments: ["pt-BR", "en-US"])
     func eachReasonOfTheScreenIsReadToItsEnd(language: String) {
-        let sentences = [ScreenOutOfReach.locked, .systemWindow, .unknownScreen].map { $0.message(preferredLanguages: [language]) }
-            + [ScreenOutOfReach.awayMessage(preferredLanguages: [language]),
-               InputFailureText.windowsAsksForPassword(preferredLanguages: [language])]
+        // Every reason, so that one added later is measured too. A window that asks for a password is `systemWindow`.
+        let sentences = ScreenOutOfReach.allCases.map { $0.message(preferredLanguages: [language]) }
+            + [ScreenOutOfReach.awayMessage(preferredLanguages: [language])]
         for sentence in sentences {
             var room: Int32 = 0
             let width = versailles_win_ui_pill_line_width(sentence, &room)

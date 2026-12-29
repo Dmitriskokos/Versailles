@@ -82,9 +82,29 @@ struct MeasuredSilenceTests {
         #expect(filter.voiceOrigin(ofWordsAt: words, from: microphone) == .silence)
         let line = try #require(mac.log.value.last)
         #expect(line.hasPrefix("voice origin=silence margin=unknown rhythm=unknown timed=true by=quiet loudest=-inf dB gap="))
-        let player = PlayedSpeech { _ in Issue.record("there is nothing to compare with"); return nil }
+        let player = PlayedSpeech.ofTheTest { _ in Issue.record("there is nothing to compare with"); return nil }
         #expect(await filter.whoSaid("abre as Notas", at: words, from: microphone, comparingWith: player) == .silence)
         #expect(mac.log.value.last == line)
+        lane.close()
+    }
+
+    /// The capture of Windows is of the usual output alone: nothing in it says nothing of another loudspeaker.
+    @Test("a capture that is silent proves silence only for the outputs it hears", arguments: [
+        (true, true, VoiceOrigin.silence), (true, false, .unknown), (false, false, .silence),
+    ])
+    func anotherOutputPlays(playsElsewhere: Bool, hearsEveryOutput: Bool, origin: VoiceOrigin) async {
+        let filter = MusicFilter(environment: mac.environment(cleansAtRest: true, hearsEveryOutput: hearsEveryOutput))
+        let lane = filter.lane(for: .request, emit: { _, _ in })
+        go(5, filter, lane, captures: false)
+        let open = await pageOpens(filter, lane)
+        go(4.6, filter, lane)
+        pageCloses(filter)
+        go(1, filter, lane)
+        mac.playsElsewhere.value = playsElsewhere
+        let words = times(from: open + 0.5, to: open + 2)
+        #expect(filter.voiceOrigin(ofWordsAt: words, from: .request) == origin)
+        #expect(await filter.whoSaid("abre as Notas", at: words, from: .request, comparingWith: PlayedSpeech.ofTheTest { _ in .init(text: "", times: []) })
+            == origin.measured)
         lane.close()
     }
 

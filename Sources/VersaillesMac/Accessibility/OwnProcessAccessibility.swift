@@ -76,6 +76,27 @@ enum OwnProcessAccessibility {
         return nil
     }
 
+    /// The window a click at `point` would reach, of any application, by the rules of `foreignWindowTakingTheMouse`.
+    /// What is being dragged follows the pointer and takes no click.
+    static func windowTakingTheMouse(
+        at point: Point,
+        in windowsFrontToBack: [WindowInfo],
+        screens: [Rect],
+        mouseTarget: Int? = nil,
+        ownPID: pid_t = processID
+    ) -> WindowInfo? {
+        let dragged = Int(CGWindowLevelForKey(.draggingWindow))
+        var atPoint = windowsFrontToBack.filter { $0.frame.contains(point) && $0.layer != dragged }
+        if let mouseTarget, let hit = atPoint.firstIndex(where: { $0.windowNumber == mouseTarget }) {
+            atPoint.removeFirst(hit)
+        }
+        return atPoint.first { window in
+            if window.ownerPID == ownPID { return mouseTarget != nil && window.windowNumber == mouseTarget }
+            if window.ownerName == "Window Server" { return false }
+            return !(window.ownerName == "Dock" && screens.contains(window.frame))
+        }
+    }
+
     /// The number of the window that a mouse-down at `point` (global top-left points) would hit, from the
     /// window server's hit test, which skips the windows that let the mouse through. Nil when nothing is
     /// there or there is no screen.
@@ -141,8 +162,7 @@ enum OwnProcessAccessibility {
     /// The on-screen windows, front to back, from the window server. Owner pid, bounds and alpha are
     /// available without the Screen Recording permission; window titles, which need it, are not read.
     static func onScreenWindowsFrontToBack() -> [WindowInfo]? {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+        guard let list = WindowList.onScreen() else {
             return nil
         }
         return list.compactMap { entry in
@@ -164,7 +184,7 @@ enum OwnProcessAccessibility {
     }
 
     /// The visible windows of this process, from AppKit, converted to global top-left points. Used only
-    /// when the window-server list is unavailable, so a hit test never waits on the main thread otherwise.
+    /// when the window-server list is unavailable.
     ///
     /// - Parameter clickableOnly: leaves out windows that let the mouse through, such as the drawn cursor.
     @MainActor

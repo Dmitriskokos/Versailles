@@ -61,12 +61,14 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
     private struct SnapshotJSON: Decodable {
         var truncated: Bool
         var offscreenLeftOut: Bool
+        var pageLeftOut: Bool?
         var focusedId: String?
         var elements: [ElementJSON]
 
         enum CodingKeys: String, CodingKey {
             case truncated, elements
             case offscreenLeftOut = "offscreen_left_out"
+            case pageLeftOut = "page_left_out"
             case focusedId = "focused_id"
         }
     }
@@ -93,12 +95,21 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
             : [ProcessInfo.processInfo.processIdentifier])
     }
 
+    convenience init(checkReach: @escaping @Sendable () throws -> Void) {
+        self.init(includeConsoleHostsAsOwn: true, ownProcessIDs: Self.computeOwnProcessIDs(), checkReach: checkReach)
+    }
+
+    /// Asked right before each change made through accessibility, which needs no key and no click to reach a program.
+    let checkReach: @Sendable () throws -> Void
+
     /// The longest a look around a control may take. A page in Edge takes 0.1 s, and up to 0.7 s on a computer that is busy with
     /// something else; with no answer the person is asked, which takes longer.
     let longestLookAround: Duration
 
     /// `ownProcessIDs` none: a test reads windows of its own. It gives a longer `longestLookAround` too, not to depend on the computer.
-    init(includeConsoleHostsAsOwn: Bool, ownProcessIDs: Set<Int32>, longestLookAround: Duration = .seconds(1)) {
+    init(includeConsoleHostsAsOwn: Bool, ownProcessIDs: Set<Int32>, longestLookAround: Duration = .seconds(1),
+         checkReach: @escaping @Sendable () throws -> Void = { if let reason = ScreenOutOfReach.now() { throw reason } }) {
+        self.checkReach = checkReach
         self.includeConsoleHostsAsOwn = includeConsoleHostsAsOwn
         self.ownProcessIDs = ownProcessIDs
         self.longestLookAround = longestLookAround
@@ -247,6 +258,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
             focusedElement: decoded.focusedId.map(ElementID.init(rawValue:))
         )
         snapshot.offscreenLeftOut = decoded.offscreenLeftOut
+        snapshot.pageLeftOut = decoded.pageLeftOut
         snapshot.pageFingerprint = Self.page(in: decoded.elements)
         snapshot.windowIdentity = rootWindow.map { UInt64($0.handle) }
         return snapshot
@@ -386,8 +398,23 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
         throw ApprovedElementError.covered(approved.id)
     }
 
+    /// Runs a native action with the screen asked before the element is looked for, and again once it was found.
+    func inReach(_ act: (versailles_uia_gate, UnsafeMutableRawPointer) -> Int32) throws -> Int32 {
+        try checkReach()
+        var refused: (any Error)?
+        var mayAct: () -> Bool = { [checkReach] in
+            do { try checkReach() } catch { refused = error; return false }
+            return true
+        }
+        let answer = withUnsafeMutablePointer(to: &mayAct) { asked in
+            act({ context in context!.assumingMemoryBound(to: (() -> Bool).self).pointee() ? 1 : 0 }, UnsafeMutableRawPointer(asked))
+        }
+        if let refused { throw refused }
+        return answer
+    }
+
     public func perform(_ actionName: String, on element: ElementID) async throws {
-        switch versailles_uia_perform(element.rawValue, actionName) {
+        switch try inReach({ versailles_uia_perform(element.rawValue, actionName, $0, $1) }) {
         case 0:
             return
         case 3:
@@ -401,7 +428,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
         // The control of Windows itself ends its lines with two letters, and shows one alone as nothing.
         let isPlain = value.utf8.contains(0x0A) && Self.decode(versailles_uia_element_by_runtime_id(element.rawValue))?.className == "Edit"
         let value = isPlain ? ProgramLines.plain(value).replacingOccurrences(of: "\n", with: "\r\n") : value
-        switch versailles_uia_set_value(element.rawValue, value) {
+        switch try inReach({ versailles_uia_set_value(element.rawValue, value, $0, $1) }) {
         case 0:
             return
         case 3:
@@ -412,7 +439,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
     }
 
     public func select(_ element: ElementID) async throws {
-        switch versailles_uia_perform(element.rawValue, "AXSelect") {
+        switch try inReach({ versailles_uia_perform(element.rawValue, "AXSelect", $0, $1) }) {
         case 0: return
         case 3: throw AccessibilityActionError.unconfirmed(element, action: "AXSelect")
         default: throw VersaillesError.unsupported("This element cannot be selected")
@@ -459,6 +486,22 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
         return window.frame
     }
 
+    public func windowReached(at point: Point) async -> WindowReached? {
+        guard point.x.isFinite, point.y.isFinite, abs(point.x) < 1e9, abs(point.y) < 1e9 else { return nil }
+        // Our own pill lets the click through. What is being dragged does too, so it is never the answer.
+        versailles_win_ui_let_input_through()
+        guard let hit = WindowFromPoint(POINT(x: LONG(point.x), y: LONG(point.y))), let root = GetAncestor(hit, UINT(GA_ROOT))
+        else { return .nothing }
+        var pid: DWORD = 0
+        GetWindowThreadProcessId(root, &pid)
+        var bounds = RECT()
+        guard GetWindowRect(root, &bounds) else { return nil }
+        return WindowReached(
+            id: UInt64(UInt(bitPattern: handleValue(root))), pid: Int32(bitPattern: pid),
+            frame: Rect(x: Double(bounds.left), y: Double(bounds.top),
+                        width: Double(bounds.right - bounds.left), height: Double(bounds.bottom - bounds.top)))
+    }
+
     public func deletesForGood(in app: AppRef) async -> Bool {
         guard KnownApplications.isExplorer(app.bundleID), let window = foregroundWindow(), window.pid == app.pid else { return false }
         return versailles_win_explorer_has_no_bin(UnsafeMutableRawPointer(window.handle)) != 0
@@ -487,7 +530,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
     public func observationInstallMilliseconds(of app: AppRef) -> Int? { watches.milliseconds(of: app.pid) }
 
     public func focus(_ element: ElementID) async throws {
-        switch versailles_uia_set_focus(element.rawValue) {
+        switch try inReach({ versailles_uia_set_focus(element.rawValue, $0, $1) }) {
         case 0:
             return
         case 1:

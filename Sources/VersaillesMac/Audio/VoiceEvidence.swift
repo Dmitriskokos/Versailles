@@ -38,7 +38,7 @@ enum VoiceOrigin: String, Sendable {
 ///   some milliseconds: their correlation has a peak. A voice in the room has none.
 /// - **Its own rhythm.** What is left of a loudspeaker rises and falls with the reference, even distorted.
 ///
-/// The audio stays in memory: the last ``seconds``, up to twice that before the oldest is dropped, and half a second
+/// The audio stays in memory: the last ``seconds``, up to twice that before the oldest is dropped, and ``secondsAtRest``
 /// while ``keepsAudio(_:)`` says no. Any thread.
 final class VoiceEvidence: @unchecked Sendable {
     struct Reading: Equatable {
@@ -47,6 +47,8 @@ final class VoiceEvidence: @unchecked Sendable {
         var margin: Float?
         /// The third one, at its worst: 1 is the rhythm of the reference.
         var rhythm: Float?
+        /// The second one, at its worst: the clearest copy of the reference in a stretch of the words, in decibels over chance.
+        var copy: Float?
         /// Asked when the rest proves nobody near: whether there was anything else to hear (``PlayedSilence``).
         var quiet: PlayedSilence.Verdict?
         static let unknown = Reading(origin: .unknown)
@@ -65,13 +67,41 @@ final class VoiceEvidence: @unchecked Sendable {
     static let rhythmOfWhatPlayed: Float = 0.4
     /// The same for sound that comes out late, which is heard whole: 0.8 or more by itself, less under somebody's voice.
     static let rhythmOfLateSound: Float = 0.7
+    /// The same where what is left is this many decibels under the limit of the first two tests: more of it may be the loudspeaker's.
+    static let rhythmOfWhatIsWeak: Float = 0.35
+    static let weak: Float = -4
+    /// So far under it there is hardly a voice left to have said anything.
+    static let hardlyThere: Float = -11
+    /// The same where nothing could be read of what played: there is nothing to compare the words with. A song leaves less than this.
+    static let rhythmOfWhatNobodyRead: Float = 0.6
+    /// More words than the first second of a sound has: before the canceller knows the room, fewer may all be misread.
+    static let wordsAsASoundBegins = 5
     /// Whether `words` that this Mac did not play are of somebody near, by how much they follow what it played. A rhythm nobody
     /// knows proves nobody, and one word has to follow it less than a sentence does.
-    static func isSomebody(rhythm: Float?, knowsTheDelay: Bool, words: Int) -> Bool {
-        guard let rhythm else { return false }
+    static func isSomebody(rhythm: Float?, margin: Float? = nil, knowsTheDelay: Bool, knowsTheRoom: Bool = true, words: Int,
+                           nothingRead: Bool = false) -> Bool {
+        guard let rhythm, knowsTheRoom || words >= wordsAsASoundBegins else { return false }
+        if knowsTheDelay, let margin, margin < hardlyThere { return false }
+        // A voice goes its own way, not the opposite one: the delay that was found is a wrong one.
+        if !knowsTheDelay, rhythm < -rhythmOfWhatPlayed { return false }
+        if nothingRead { return rhythm < rhythmOfWhatNobodyRead }
+        if knowsTheDelay, let margin, margin < weak { return rhythm < rhythmOfWhatIsWeak }
         return rhythm < (knowsTheDelay || words < 2 ? rhythmOfWhatPlayed : rhythmOfLateSound)
     }
+    /// The doubt the other way round, for a request made with the shortcut held: whoever holds the key is nearly always who speaks,
+    /// and refusing them costs far more than letting a sentence of a video by. So the delay and the room have to be known, every word
+    /// with a meaning, two at least, among the played ones, and what is left far under a voice and with the rhythm of the sound.
+    /// Where a person was heard over a video, one or another of these was missing.
+    static func isSurelyWhatPlayed(_ comparison: PlayedWords.Comparison, margin: Float?, rhythm: Float?, knowsTheDelay: Bool) -> Bool {
+        guard knowsTheDelay, let margin, let rhythm else { return false }
+        return comparison.content >= 2 && comparison.found == comparison.content
+            && margin <= farUnderAVoice && rhythm >= rhythmOfWhatSurelyPlayed
+    }
+    static let farUnderAVoice: Float = -9
+    static let rhythmOfWhatSurelyPlayed: Float = 0.8
     static let seconds = 20.0
+    /// For the name and a request in one breath. With 4 s hardly any long one could be judged, and more than this changes nothing.
+    static let secondsAtRest = 5.0
 
     private static let block = EchoCanceller.blockSize
     private static let capacity = Int(seconds * EchoCanceller.sampleRate) / block
@@ -92,9 +122,10 @@ final class VoiceEvidence: @unchecked Sendable {
     private static let shortestWord = 12
     private static let shortestVoice = 6
     private static let longestVoice = 12
-    /// 3 s, and what the copy in the last blocks takes: 0.6 s.
+    /// 3 s.
     private static let forgottenAfter = 188
-    private static let recent = 40
+    /// Blocks kept while the audio is not needed.
+    private let recent: Int
     /// Silence asked for before the words, 0.4 s: an echo comes up to 0.3 s after what was played.
     private static let silenceBefore = 25
     /// The same where nobody knows how late the sound comes out: 3 s.
@@ -119,8 +150,11 @@ final class VoiceEvidence: @unchecked Sendable {
         var followsSilence: Bool
         /// On the clock of the chunks sent out; nil until it goes out.
         var end: Double?
+        /// Its sound was here and is gone: what is left of the others does not answer for it.
+        var isGone = false
 
         mutating func forget() {
+            isGone = isGone || !rest.isEmpty || !left.isEmpty
             rest = []
             isKnown = false
             left = []
@@ -137,7 +171,10 @@ final class VoiceEvidence: @unchecked Sendable {
     private var unkept = forgottenAfter
     private var nextFollowsSilence = false
 
-    init(keepsAudio: Bool = true) { keeps = keepsAudio }
+    init(keepsAudio: Bool = true, secondsAtRest: Double = VoiceEvidence.secondsAtRest) {
+        keeps = keepsAudio
+        recent = Int(secondsAtRest * EchoCanceller.sampleRate) / Self.block
+    }
 
     // MARK: - From the microphone
 
@@ -149,12 +186,13 @@ final class VoiceEvidence: @unchecked Sendable {
             let isKnown = isKnown && reference != nil
             if !keeps {
                 unkept += 1
-                let old = blocks.count - Self.recent
+                let old = blocks.count - recent
                 if old > 0, unkept >= Self.forgottenAfter {
                     for index in (unkept == Self.forgottenAfter ? 0 : old - 1)..<old { blocks[index].forget() }
                 }
             }
-            // Half at a time: taking the first one off moves all the others.
+            // The sound goes one block at a time, the numbers half at a time: taking the first one off moves all the others.
+            if blocks.count > Self.capacity { blocks[blocks.count - Self.capacity - 1].forget() }
             if blocks.count >= 2 * Self.capacity { blocks.removeFirst(blocks.count - Self.capacity) }
             blocks.append(Block(rest: reference == nil ? [] : rest, isKnown: isKnown,
                                 left: reference?.left ?? [], right: reference?.right ?? [],
@@ -168,10 +206,13 @@ final class VoiceEvidence: @unchecked Sendable {
     /// The Mac was silent until now: nothing is missing before the next block.
     func nothingPlayedBefore() { lock.withLock { nextFollowsSilence = true } }
 
-    /// Whether what the Mac plays was heard within 0.3 s when the words were. True too with nothing here.
-    func knowsTheDelay(ofWordsAt times: [UInt64]) -> Bool {
-        guard let latest = times.max() else { return true }
-        return sentOut.last { ($0.end ?? 0) - Self.nanosPerBlock <= Double(latest) }?.knowsTheDelay ?? true
+    /// Whether what the Mac plays was heard within 0.3 s when the words were, by this microphone or by the one open before it. With
+    /// nothing of that moment, nobody knows.
+    func knowsTheDelay(ofWordsAt times: [UInt64], after before: VoiceEvidence? = nil) -> Bool {
+        guard let latest = times.max() else { return false }
+        let own = sentOut
+        func last(_ blocks: [Block]) -> Block? { blocks.last { ($0.end ?? 0) - Self.nanosPerBlock <= Double(latest) } }
+        return (last(own) ?? before.flatMap { last($0.leading(to: own.first)) })?.knowsTheDelay ?? false
     }
 
     /// The next `count` blocks went out, the last one ending at `end`, on the clock of `AudioChunk.hostTimeNanos`.
@@ -210,6 +251,11 @@ final class VoiceEvidence: @unchecked Sendable {
         }
     }
 
+    /// Forgets what was heard before `moment`, in seconds of the clock of the words.
+    func forget(until moment: Double) {
+        lock.withLock { blocks.removeFirst(blocks.prefix(blocks.count - waiting).prefix { ($0.end ?? 0) <= moment * 1e9 }.count) }
+    }
+
     private var sentOut: [Block] { lock.withLock { Array(blocks.prefix(blocks.count - waiting)) } }
 
     /// Its blocks up to the first one of the microphone that came after it; none when there is a hole between them, or
@@ -241,6 +287,7 @@ final class VoiceEvidence: @unchecked Sendable {
         guard let words = part(from: Double(earliest), to: Double(latest)),
               let first = all[words.lowerBound].end, first - Self.nanosPerBlock <= Double(earliest) + Self.gapAllowed,
               let last = all[words.upperBound - 1].end, last >= Double(latest) - Self.gapAllowed,
+              !all[words].contains(where: \.isGone),
               Double(all[words].count { $0.left.isEmpty }) <= Self.missingAllowed * Double(words.count),
               var wide = part(from: Double(earliest) - lead * 1e9, to: Double(latest) + trail * 1e9) else { return nil }
         if needsTheLead {
@@ -276,7 +323,14 @@ final class VoiceEvidence: @unchecked Sendable {
         let own = sentOut, all = (before.map { $0.leading(to: own.first) } ?? []) + own
         guard let first = all.firstIndex(where: { ($0.end ?? 0) > Double(earliest) }) else { return nil }
         let words = all[first...].prefix { ($0.end ?? .infinity) - Self.nanosPerBlock < Double(latest) }.prefix(Self.longestDelay)
+        // With a part of the words missing, or of what played before them, a delay may be found in what is left: a wrong one.
+        let earlier = all[max(0, first - Self.longestDelay)...first], silent = earlier.lastIndex(where: \.followsSilence)
+        let missing = earlier[(silent ?? earlier.startIndex)...].count { $0.left.isEmpty && !$0.playsNothing }
+            + (silent == nil ? max(0, Self.longestDelay - earlier.count) : 0)
+        guard Double(words.count { $0.rest.isEmpty }) <= Self.missingAllowed * Double(words.count),
+              Double(missing) <= Self.missingAllowed * Double(Self.longestDelay) else { return nil }
         let size = Self.size * Self.longer, start = Self.longestDelay * Self.block
+        guard !words.contains(where: \.isGone) else { return nil }
         var rest = [Float](repeating: 0, count: size), reference = rest
         for index in words.indices where !all[index].rest.isEmpty {
             let place = start + (index - first) * Self.block
@@ -288,12 +342,7 @@ final class VoiceEvidence: @unchecked Sendable {
         }
         guard rest.contains(where: { abs($0) > Self.quietest }), reference.contains(where: { $0 != 0 }), let inverse = Self.longInverse,
               let a = Self.flat(reference, longer: Self.longer), let b = Self.flat(rest, longer: Self.longer) else { return nil }
-        let real = vDSP.add(vDSP.multiply(a.real, b.real), vDSP.multiply(a.imaginary, b.imaginary))
-        let imaginary = vDSP.subtract(vDSP.multiply(a.real, b.imaginary), vDSP.multiply(a.imaginary, b.real))
-        var outReal = [Float](repeating: 0, count: size), outImaginary = outReal
-        vDSP_DFT_Execute(inverse, real, imaginary, &outReal, &outImaginary)
-        let lags = 0..<start
-        let power = vDSP.add(vDSP.square(outReal[lags]), vDSP.square(outImaginary[lags]))
+        let power = Self.correlation(a, b, inverse: inverse, lags: 0..<start)
         let peak = vDSP.indexOfMaximum(power), mean = vDSP.mean(power)
         guard mean > 0 else { return nil }
         guard 10 * log10(peak.1 / mean) >= Self.delayFound else { return (nil, 0) }
@@ -309,12 +358,72 @@ final class VoiceEvidence: @unchecked Sendable {
         return (Double(peak.0) / EchoCanceller.sampleRate, rhythm)
     }
 
+    /// Whether any of what played since `from` is in what the microphone had from then to the last word, at any delay that
+    /// fits there, in each channel and in their sum. Nil when it cannot be told: not all of that time is kept, or less than
+    /// a second of it before the words had a sound to be heard.
+    func hearsWhatPlayed(ofWordsAt times: [UInt64], since from: Double) -> Bool? {
+        guard let earliest = times.min(), let latest = times.max() else { return nil }
+        let own = sentOut
+        guard let first = own.firstIndex(where: { ($0.end ?? 0) > from }),
+              let start = own[first].end, start - Self.nanosPerBlock <= from + Self.gapAllowed else { return nil }
+        let all = Array(own[first...].prefix { ($0.end ?? .infinity) - Self.nanosPerBlock < Double(latest) })
+        guard let end = all.last?.end, end >= Double(latest) - Self.gapAllowed,
+              abs(end - start - Double(all.count - 1) * Self.nanosPerBlock) < Self.gapAllowed,
+              all.count + Self.searched <= Self.widest * Self.size / Self.block, !all.contains(where: \.isGone),
+              Double(all.count { $0.left.isEmpty && !$0.playsNothing }) <= Self.missingAllowed * Double(all.count) else { return nil }
+        // A voice may begin a little before the time of its word.
+        let words = all.firstIndex { ($0.end ?? 0) > Double(earliest) - 0.3e9 } ?? all.count
+        guard all[..<words].count(where: { block in block.left.contains { $0 != 0 } || block.right.contains { $0 != 0 } })
+                >= Int(EchoCanceller.sampleRate) / Self.block else { return nil }
+        let size = Self.size * Self.widest
+        var left = [Float](repeating: 0, count: size), right = left
+        for (index, block) in all.enumerated() where !block.left.isEmpty {
+            left.replaceSubrange(index * Self.block ..< (index + 1) * Self.block, with: block.left)
+            right.replaceSubrange(index * Self.block ..< (index + 1) * Self.block, with: block.right)
+        }
+        // The sum of two channels that differ may have nothing of what one of them has.
+        let references = (left == right ? [left] : [left, right, vDSP.add(left, right)]).compactMap { Self.flat($0, longer: Self.widest) }
+        guard !references.isEmpty, let inverse = Self.widestInverse else { return nil }
+        // The words by themselves, where a short copy shows best, and then what was heard before them.
+        for part in [words..<all.count, 0..<words] {
+            for upper in stride(from: part.upperBound, to: part.lowerBound, by: -Self.searched) {
+                let segment = max(part.lowerBound, upper - Self.searched)..<upper
+                var rest = [Float](repeating: 0, count: size)
+                for index in segment where !all[index].rest.isEmpty {
+                    rest.replaceSubrange(index * Self.block ..< (index + 1) * Self.block, with: all[index].rest)
+                }
+                guard rest.contains(where: { abs($0) > Self.quietest }) else { continue }
+                guard let heard = Self.flat(rest, longer: Self.widest) else { return nil }
+                for reference in references {
+                    // No later than the words: nothing comes out before it is played.
+                    let power = Self.correlation(reference, heard, inverse: inverse, lags: 0 ..< upper * Self.block)
+                    let mean = vDSP.mean(power)
+                    if mean > 0, 10 * log10(vDSP.indexOfMaximum(power).1 / mean) >= Self.traceFound { return true }
+                }
+            }
+        }
+        return false
+    }
+
     /// Judges the whole of the words, by when each one started and when the last one ended (`Transcript.wordTimes`). One
     /// word that may be the loudspeaker's is enough to say so: a person who says "abre" over a video that goes on with
     /// "a porta" asked for nothing.
     ///
-    /// `before`: what the microphone open before this one left, for words that began in it.
-    func reading(ofWordsAt times: [UInt64], after before: VoiceEvidence? = nil) -> Reading {
+    /// `before`: what the microphone open before this one left, for words that began in it. `began`: when the first word did, if later
+    /// than its time, which has the pause before it too: somebody's cough there would answer for it. Judged without the pause as well, it
+    /// can only prove less.
+    func reading(ofWordsAt times: [UInt64], since began: UInt64? = nil, after before: VoiceEvidence? = nil) -> Reading {
+        var whole = judged(times, after: before)
+        guard let first = times.first, let began, began > first, whole.origin != .silence else { return whole }
+        let words = judged([began] + times.dropFirst(), after: before)
+        if words.origin != whole.origin { whole.origin = whole.origin == .loudspeaker || words.origin == .loudspeaker ? .loudspeaker : .unknown }
+        whole.margin = whole.margin.map { min($0, words.margin ?? $0) }
+        whole.rhythm = whole.rhythm.map { max($0, words.rhythm ?? $0) }
+        whole.copy = whole.copy.map { max($0, words.copy ?? $0) }
+        return whole
+    }
+
+    private func judged(_ times: [UInt64], after before: VoiceEvidence?) -> Reading {
         guard times.count > 1, let earliest = times.min(), let latest = times.dropLast().max() else { return .unknown }
         let own = sentOut
         let all = (before.map { $0.leading(to: own.first) } ?? []) + own
@@ -351,7 +460,9 @@ final class VoiceEvidence: @unchecked Sendable {
         let from = max(0, (words.first?.start ?? 0) - Self.lead)
         let to = min(max((words.last?.start ?? 0) + Self.trail, from + Self.stretch), all.count)
         let missing = all[from..<to].count { !$0.isKnown }
-        guard Double(missing) <= Self.missingAllowed * Double(to - from), isWhole(from..<to) else { return .unknown }
+        guard Double(missing) <= Self.missingAllowed * Double(to - from), isWhole(from..<to),
+              // With the reference before them too: a voice of the loudspeaker in what is gone would go unseen.
+              !all[max(0, from - Self.past)..<to].contains(where: \.isGone) else { return .unknown }
 
         var starts = [from]
         while let last = starts.last, last + Self.stretch < to {
@@ -380,7 +491,7 @@ final class VoiceEvidence: @unchecked Sendable {
             rhythm = max(rhythm, Self.rhythm(of: some.lazy.map { all[stretches[$0]] }))
         }
         guard margin.isFinite, rhythm.isFinite else { return .unknown }
-        return Reading(origin: margin > 0 && rhythm < Self.rhythm ? .room : .loudspeaker, margin: margin, rhythm: rhythm)
+        return Reading(origin: margin > 0 && rhythm < Self.rhythm ? .room : .loudspeaker, margin: margin, rhythm: rhythm, copy: copies.max())
     }
 
     /// Of the louder half: a word has silences in it.
@@ -439,9 +550,29 @@ final class VoiceEvidence: @unchecked Sendable {
     /// Decibels over the mean of all the lags. Chance gives 10 to 12 in so many.
     private static let delayFound: Float = 17
 
+    /// The same for ``hearsWhatPlayed(ofWordsAt:since:)``, sixteen times as long, 16 s: all it looks in and, at most ``searched``
+    /// blocks of the microphone at a time, what it looks for.
+    private static let widest = 16
+    nonisolated(unsafe) private static let widestForward = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(size * widest), .FORWARD)
+    nonisolated(unsafe) private static let widestInverse = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(size * widest), .INVERSE)
+    /// 5 s.
+    private static let searched = 312
+    /// Decibels over the mean for one of what played to be taken as found there, in so many lags of a voice: what chance gives
+    /// reaches 17, and a copy a second late or more was 19 or more, mostly over 27.
+    private static let traceFound: Float = 18
+
     private struct Spectrum {
         var real: [Float]
         var imaginary: [Float]
+    }
+
+    /// How strong the correlation of `b` with `a` is at each of `lags` samples after it.
+    private static func correlation(_ a: Spectrum, _ b: Spectrum, inverse: OpaquePointer, lags: Range<Int>) -> [Float] {
+        let real = vDSP.add(vDSP.multiply(a.real, b.real), vDSP.multiply(a.imaginary, b.imaginary))
+        let imaginary = vDSP.subtract(vDSP.multiply(a.real, b.imaginary), vDSP.multiply(a.imaginary, b.real))
+        var outReal = [Float](repeating: 0, count: a.real.count), outImaginary = outReal
+        vDSP_DFT_Execute(inverse, real, imaginary, &outReal, &outImaginary)
+        return vDSP.add(vDSP.square(outReal[lags]), vDSP.square(outImaginary[lags]))
     }
 
     /// How clearly what is left is the reference some milliseconds later: the peak of their correlation, in decibels
@@ -491,7 +622,7 @@ final class VoiceEvidence: @unchecked Sendable {
 
     /// The spectrum with every part of the band as strong as the others, so that a vowel does not hide the rest.
     private static func flat(_ samples: [Float], longer: Int = 1) -> Spectrum? {
-        guard let forward = longer == 1 ? forward : longForward else { return nil }
+        guard let forward = longer == 1 ? forward : longer == widest ? widestForward : longForward else { return nil }
         let size = size * longer, band = band.lowerBound * longer..<band.upperBound * longer, smoothing = smoothing * longer
         let silence = [Float](repeating: 0, count: size)
         var real = silence, imaginary = silence

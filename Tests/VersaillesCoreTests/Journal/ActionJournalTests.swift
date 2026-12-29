@@ -221,14 +221,27 @@ struct ActionJournalTests {
             try search("4111-1111-1111-1111"), try search("caf%E9+4111%201111%201111%201111"),
             .typeText(text: number, into: nil), .setValue(ElementID(rawValue: "e1"), value: number),
         ]
+        // Fixed identifiers and date: a drawn UUID or the seconds of the day can themselves contain "1111".
+        // The entry id the journal assigns cannot be chosen, so its exact value is taken out of the checked
+        // text; the card number is still searched whole, in every surface.
+        let stepID = try #require(UUID(uuidString: "12345678-1234-4234-9234-123456789012"))
+        let recordedAt = Date(timeIntervalSinceReferenceDate: 700_000_000)
         for action in actions {
             let entry = await ActionJournal().record(
-                step: makeJournalStep(action), outcome: .failed(reason: "nothing called \(number)"), duration: .zero)
+                step: ActionStep(id: stepID, action: action, origin: .planner),
+                outcome: .failed(reason: "nothing called \(number)"), duration: .zero, recordedAt: recordedAt)
             var dumped = ""
             dump(entry, to: &dumped)
             let json = String(decoding: try JSONEncoder().encode(entry), as: UTF8.self)
+            func checked(_ surface: String) -> String {
+                surface
+                    .replacingOccurrences(of: entry.id.uuidString, with: "")
+                    .replacingOccurrences(of: entry.id.uuidString.lowercased(), with: "")
+                    .replacingOccurrences(of: stepID.uuidString, with: "")
+                    .replacingOccurrences(of: stepID.uuidString.lowercased(), with: "")
+            }
             for surface in [try #require(entry.redactedLine), entry.redactedSummary, dumped, json] {
-                #expect(!surface.contains("1111"), "\(surface)")
+                #expect(!checked(surface).contains("1111"), "\(surface)")
             }
             #expect(entry.outcome == .failed(reason: "nothing called <redacted:credit-card>"))
         }
@@ -296,6 +309,37 @@ struct ActionJournalTests {
         #expect(await journal.undoAction(for: e1.id) == nil)
         #expect(retained.contains(where: { $0.id == e3.id }))
         _ = e2
+    }
+
+    /// A place taken from a picture has some 15 decimals, and about one in twelve has the digits of a card: the record once hid where the click was.
+    @Test func aPlaceIsWrittenOnWholePointsAndNeverTakenForACard() throws {
+        let place = Point(x: 26.18181818181818, y: 845.8333333333333), whole = "26,846"
+        let privacy = PrivacyRedactor()
+        func line(_ action: Action) -> String? { ActionJournal.sanitizedActionLine(for: action).map { privacy.redactText($0).text } }
+        #expect(line(.click(target: .point(place), button: .left, count: 1)) == "click \(whole)")
+        #expect(line(.moveMouse(to: place)) == "move \(whole)")
+        #expect(line(.drag(from: place, to: Point(x: 1_100.4, y: 12.090909090909092))) == "drag \(whole) 1100,12")
+        #expect(line(.scroll(target: .point(place), dx: 0, dy: -26.18181818181818)) == "scroll \(whole) 0,-26")
+        #expect(line(.typeText(text: "oi", into: .point(place))) == "type (2 chars) \(whole)")
+        // Only what is written down is rounded: the action keeps its place.
+        #expect(try Action.moveMouse(to: place).line == "move 26.18181818181818,845.8333333333333")
+
+        for column in 0..<1_100 {
+            for scale in [950.0 / 1_100, 1_440.0 / 1_100, 1_920.0 / 1_100, 23.0 / 24] {
+                let x = Double(column) * scale, y = Double(1_099 - column) * scale
+                for action in [Action.click(target: .point(Point(x: x, y: y)), button: .left, count: 1), .drag(from: Point(x: x, y: y), to: Point(x: y, y: x))] {
+                    #expect(line(action)?.contains("redacted") == false, "\(x),\(y)")
+                }
+            }
+        }
+    }
+
+    /// What hides a card is as it was, in the line of an action too.
+    @Test func aCardInTheLineOfAnActionIsStillHidden() throws {
+        for card in ["4111 1111 1111 1111", "4111-1111-1111-1111", "4111.1111.1111.1111", "4111111111111111"] {
+            let line = try #require(ActionJournal.sanitizedActionLine(for: .openApplication(name: card)))
+            #expect(PrivacyRedactor().redactText(line).text == #"open "<redacted:credit-card>""#)
+        }
     }
 
     @Test func sensitivePortugueseTextAndCardNeverAppearInSummaryDescriptionDumpOrJSON() async throws {

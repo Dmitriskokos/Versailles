@@ -72,7 +72,9 @@ private final class OpenWindow: Sendable {
                 gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: ActionExecutor(input: input, applications: FakeApplicationController(), accessibility: reader),
                 observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: journal, eventBus: EventBus()),
-            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(50)))
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(50)),
+            // The turn's time limit stands still: on a starved machine a turn outlasts it by the real clock.
+            timeSource: ManualTimeSource().source)
     }
 
     /// The keys that reached the screen, and how many times the person was asked.
@@ -177,6 +179,30 @@ struct DeletingOwnSelectionTests {
         }
         #expect(lands(focus: "Editor", field: 3) && !lands(focus: "Mensagem", field: 3) && !lands(focus: "Lista", field: 3))
         #expect(lands(focus: "Lista") && !lands(focus: "Editor"))
+    }
+
+    /// GNOME gives the focus to a line, not to its list, and the arrows with Ctrl leave it on another one than the selected.
+    @Test("the line with the focus stands for its list", arguments: ["Contrato", "Recibo", "célula"])
+    func aLineWithTheFocus(_ focus: String) throws {
+        func lands(selected: Set<String>, isCut: Bool = false) throws -> DeletingKeyGuard.Landing? {
+            var snapshot = LiveTreeAccessibilityReader(app: LoopTestFixtures.sampleApp, nodes: nodes(selected: selected), focusedKey: focus).capture()
+            snapshot.truncated = isCut
+            return DeletingKeyGuard.landing(of: try KeyCombo(key: "forward-delete"), asked: "apaga esse arquivo", selectedIn: nil, isFirst: true,
+                                            on: ObservationUpdate(snapshot: snapshot, generation: 1), of: .linux)
+        }
+        let landing = try #require(try lands(selected: ["Contrato"]))
+        #expect(landing.item.title == "Contrato" && landing.holder.title == (focus == "célula" ? "PDF" : focus))
+        // The same for an item that the request chose itself.
+        func chosen(_ index: Int, focus: String) -> DeletingKeyGuard.Landing? {
+            let snapshot = LiveTreeAccessibilityReader(app: LoopTestFixtures.sampleApp, nodes: nodes(selected: ["Contrato"]), focusedKey: focus).capture()
+            return DeletingKeyGuard.landing(for: snapshot.elements[index], in: snapshot, on: .linux)
+        }
+        #expect(chosen(1, focus: focus)?.item.title == "Contrato")
+        #expect(chosen(1, focus: "Editor") == nil, "the focus is out of the list")
+        #expect(focus == "Recibo" || chosen(2, focus: focus) == nil, "it is not the one selected")
+        #expect(try lands(selected: []) == nil)
+        #expect(try lands(selected: ["Contrato", "Recibo"]) == nil)
+        #expect(try lands(selected: ["Contrato"], isCut: true) == nil)
     }
 
     @Test func theItemChosenStillDecides() async {

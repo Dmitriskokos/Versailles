@@ -34,7 +34,7 @@ struct ActionStyleSettingsView: View {
         VStack(alignment: .leading, spacing: 18) {
             section(
                 title: appText("Como escrever", "How to Type"),
-                footnote: appText("Textos acima de 800 caracteres e apps que bloqueiam a inserção entram de uma vez pelo teclado.", "Text longer than 800 characters, and apps that block insertion, get the text all at once from the keyboard.")
+                footnote: appText("Acima de 800 caracteres, o texto entra de uma vez. Se o app não aceitar, vai pelo teclado.", "Text over 800 characters is inserted at once. If an app won't take it, the keyboard is used.")
             ) {
                 ForEach(TypingMode.allCases, id: \.self) { mode in
                     optionRow(
@@ -51,7 +51,7 @@ struct ActionStyleSettingsView: View {
 
             section(
                 title: appText("Onde agir", "Where to Act"),
-                footnote: appText("Se a ação precisar de teclado ou mouse, o app vem para a frente. Mexer no mouse ou teclado pausa o Versailles.", "If an action needs the keyboard or mouse, the app comes to the front. Using the mouse or keyboard pauses Versailles.")
+                footnote: appText("Se a ação precisar de teclado ou mouse, o app vem para a frente. Mexer no mouse ou teclado interrompe o pedido.", "If an action needs the keyboard or mouse, the app comes to the front. Using the mouse or keyboard stops the request.")
             ) {
                 ForEach(ActionVisibility.allCases, id: \.self) { visibility in
                     optionRow(
@@ -160,7 +160,7 @@ extension TypingMode {
     var settingsSummaryPtBR: String {
         switch self {
         case .fastTyping: appText("Escreve na tela em ritmo rápido para você acompanhar o texto aparecendo.", "Types on screen at a fast pace so you can watch the text appear.")
-        case .paste: appText("Insere o texto de uma vez sem digitar nem alterar sua área de transferência.", "Inserts the text all at once, without typing or changing your clipboard.")
+        case .paste: appText("Insere o texto de uma vez, sem alterar sua área de transferência.", "Inserts the text all at once, without changing your clipboard.")
         }
     }
 

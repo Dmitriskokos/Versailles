@@ -20,13 +20,15 @@ struct ButtonNamesThatCommitTests {
         ("Sign", "Assinar"), ("Sign document", "Assinar documento"), ("Sign contract", "Assinar contrato"), ("Sign here", "Assinar aqui"), ("Adopt and sign", "Adotar e assinar"), ("Click to sign", "Clique para assinar"),
         ("Adicionar membro", "Convidar"), ("Adicionar novos membros", "Convidar"), ("Adicionar administrador", "Convidar"), ("Adicionar colaboradora", "Convidar"), ("Tornar administrador", "Convidar"),
         ("Add member", "Invite"), ("Add team members", "Invite"), ("Add collaborator", "Invite"), ("Make admin", "Invite"), ("Make this person an admin", "Invite"),
-        ("Dar lance", "Comprar"), ("Fazer oferta", "Comprar"), ("Faça uma oferta", "Comprar"), ("Place bid", "Buy"), ("Place your bid", "Buy"), ("Make offer", "Buy"), ("Make an offer", "Buy"),
+        ("Dar lance", "Comprar agora"), ("Fazer oferta", "Comprar agora"), ("Faça uma oferta", "Comprar agora"), ("Place bid", "Buy now"), ("Place your bid", "Buy now"), ("Make offer", "Buy now"), ("Make an offer", "Buy now"),
     ])
     func likeTheKnownOne(_ name: String, _ known: String) {
         for speaker in [RequestSpeaker.person, .anyone, .loudspeaker] {
             for (origin, before, asks) in [(ActionOrigin.fastPath, Self.choices[0], true), (.planner, Self.choices[0], false), (.planner, Self.choices[1], true), (.fastPath, Self.choices[2], false)] {
+                // "Assinar" alone is also how one subscribes, which spends money. "Sign" is not.
+                if before.contains(.payOrBuy), known.contains(/(?i)assinar$|assinar aqui/) { continue }
                 let mine = Self.judge(name, by: speaker, origin: origin, before: before, asks: asks), other = Self.judge(known, by: speaker, origin: origin, before: before, asks: asks)
-                #expect(mine.verdict == other.verdict && mine.risk == other.risk && mine.reasons == other.reasons && mine.voiceApproval == other.voiceApproval, "\(speaker) \(origin) \(before.count) \(asks)")
+                #expect(mine.verdict == other.verdict && mine.risk == other.risk && mine.reasons == other.reasons && mine.voiceConfirmationAllowed == other.voiceConfirmationAllowed, "\(speaker) \(origin) \(before.count) \(asks)")
             }
         }
         #expect(Self.judge(name, by: .person, origin: .untrusted).verdict == .block, "what a page wrote is refused")

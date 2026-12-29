@@ -349,7 +349,7 @@ struct SessionCoordinatorTests {
         }
         let router = FakeTurnRouter { _, _ in .local(steps: [step]) }
         let overlay = LoopFakeOverlay(confirmationBehavior: .hang)
-        let harness = LoopTestHarness(router: router, gate: gate, overlay: overlay)
+        let harness = LoopTestHarness(router: router, gate: gate, overlay: overlay, mediaPlayback: FakeMediaPlayback())
         let collector = await EventCollector(bus: harness.eventBus)
 
         let turnTask = Task {
@@ -359,9 +359,7 @@ struct SessionCoordinatorTests {
         let awaiting = await waitUntil { await harness.coordinator.hasPendingConfirmation }
         #expect(awaiting)
 
-        var yes = LoopTestFixtures.transcript("sim")
-        yes.origin = .shortcut
-        await harness.coordinator.handleTranscript(yes)
+        await harness.answer("sim")
         await turnTask.value
         _ = await waitUntil(timeout: .seconds(10).ceilingOnCI) {
             await collector.stateChanges() == [.thinking, .awaitingConfirmation, .acting, .idle]
@@ -629,6 +627,165 @@ struct SessionCoordinatorTests {
         #expect(await collector.interrupts().isEmpty)
         #expect(await harness.executor.executedSteps.isEmpty)
 
+        await collector.stop()
+        await harness.coordinator.stop()
+    }
+
+    /// One action, and then a next round that the test writes by hand: the model is still at it until then.
+    private static func harnessWithARoundUnderWay(_ first: ActionStep, stopsOnUserInput: @escaping @Sendable () -> Bool = { true })
+        -> (LoopTestHarness, AsyncThrowingStream<PlannedStep, Error>.Continuation)
+    {
+        let (next, write) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in .planner(stream: AsyncThrowingStream { $0.yield(.action(first)); $0.finish() }) },
+            continueHandler: { _, _ in next }
+        )
+        return (LoopTestHarness(router: router, stopsOnUserInput: stopsOnUserInput), write)
+    }
+
+    @Test("With the stop turned off, the mouse and the keys stop nothing between actions, and turned on in the middle they do",
+          .timeLimit(.minutes(5)))
+    func turnedOffTheHandStopsNothingUntilTurnedOn() async {
+        let first = LoopTestFixtures.step(.wait(milliseconds: 5))
+        let choice = PersonsChoice(false)
+        let (harness, write) = Self.harnessWithARoundUnderWay(first) { choice.isOn }
+        let collector = await EventCollector(bus: harness.eventBus)
+
+        await harness.coordinator.start()
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("executa passos"))
+        let thinking = await waitUntil {
+            let done = await harness.executor.executedSteps.count == 1
+            let state = await harness.coordinator.state
+            return done && state == .thinking
+        }
+        #expect(thinking)
+
+        for event: UserInputEvent in [.mouseMoved, .mouseClicked, .keyPressed] {
+            await harness.coordinator.handleUserInputEvent(event)
+        }
+        #expect(await collector.interrupts().isEmpty)
+        #expect(await harness.coordinator.state == .thinking)
+
+        choice.isOn = true
+        await harness.coordinator.handleUserInputEvent(.mouseMoved)
+        #expect(await waitUntil { await !collector.interrupts().isEmpty })
+        #expect(await collector.interrupts() == [.userMouse])
+
+        write.finish()
+        await collector.stop()
+        await harness.coordinator.stop()
+    }
+
+    @Test("What is under a point is noted while the step is checked, before it runs", .timeLimit(.minutes(5)))
+    func theWindowsUnderAPointAreNotedBeforeTheStepRuns() async {
+        let step = LoopTestFixtures.step(.click(target: .point(Point(x: 100, y: 100)), button: .left, count: 1))
+        let harness = LoopTestHarness(router: FakeTurnRouter { _, _ in .local(steps: [step]) })
+
+        await harness.coordinator.start()
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("clica ali"))
+        #expect(await waitUntil { await !harness.executor.executedSteps.isEmpty })
+
+        #expect(await harness.executor.notedBeforeRunning == [step.id])
+        await harness.coordinator.stop()
+    }
+
+    @Test("With the stop turned off, Esc twice still stops the request", .timeLimit(.minutes(5)))
+    func turnedOffEscapeStillStops() async {
+        let (harness, write) = Self.harnessWithARoundUnderWay(LoopTestFixtures.step(.wait(milliseconds: 5))) { false }
+        let collector = await EventCollector(bus: harness.eventBus)
+
+        await harness.coordinator.start()
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("executa passos"))
+        #expect(await waitUntil {
+            let done = await harness.executor.executedSteps.count == 1
+            let state = await harness.coordinator.state
+            return done && state == .thinking
+        })
+
+        let base = Date(timeIntervalSince1970: 10_000)
+        await harness.coordinator.handleUserInputEvent(.escapePressed(base))
+        await harness.coordinator.handleUserInputEvent(.escapePressed(base.addingTimeInterval(0.4)))
+        #expect(await waitUntil { await !collector.interrupts().isEmpty })
+        #expect(await collector.interrupts() == [.escapeKey])
+
+        write.finish()
+        await collector.stop()
+        await harness.coordinator.stop()
+    }
+
+    @Test("Mouse move while the next action is thought up stops the request", .timeLimit(.minutes(5)))
+    func mouseInterruptsThinkingAfterAnAction() async {
+        let first = LoopTestFixtures.step(.wait(milliseconds: 5)), second = LoopTestFixtures.step(.wait(milliseconds: 6))
+        let (harness, write) = Self.harnessWithARoundUnderWay(first)
+        let collector = await EventCollector(bus: harness.eventBus)
+
+        await harness.coordinator.start()
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("executa passos"))
+        let thinking = await waitUntil {
+            let done = await harness.executor.executedSteps.count == 1
+            let state = await harness.coordinator.state
+            return done && state == .thinking
+        }
+        #expect(thinking)
+
+        await harness.coordinator.handleUserInputEvent(.mouseMoved)
+        write.yield(.action(second))
+        write.finish()
+
+        // Either way ends the wait: the stop, or the second action going out.
+        _ = await waitUntil {
+            let interrupts = await collector.interrupts()
+            let steps = await harness.executor.executedSteps.count
+            return !interrupts.isEmpty || steps == 2
+        }
+        #expect(await collector.interrupts() == [.userMouse])
+        #expect(await harness.executor.executedSteps.map(\.id) == [first.id])
+
+        await collector.stop()
+        await harness.coordinator.stop()
+    }
+
+    @Test("Mouse move while the answer after an action is told does not stop it", .timeLimit(.minutes(5)))
+    func mouseDoesNotInterruptTheAnswerAfterAnAction() async {
+        let (harness, write) = Self.harnessWithARoundUnderWay(LoopTestFixtures.step(.wait(milliseconds: 5)))
+        let collector = await EventCollector(bus: harness.eventBus)
+
+        await harness.coordinator.start()
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("executa e me diz"))
+        write.yield(.answering(PlannerAnswer(text: "Deu certo.", readsScreen: false)))
+        let telling = await waitUntil { await !harness.overlay.answers.isEmpty }
+        #expect(telling)
+
+        await harness.coordinator.handleUserInputEvent(.mouseMoved)
+
+        #expect(await collector.interrupts().isEmpty)
+        #expect(await harness.coordinator.state == .thinking)
+
+        write.finish()
+        await collector.stop()
+        await harness.coordinator.stop()
+    }
+
+    @Test(arguments: [UserInputEvent.mouseMoved, .mouseClicked, .keyPressed])
+    func anAnswerInTheSameRoundAsTheActionIsNotInterrupted(event: UserInputEvent) async {
+        let (stream, write) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let harness = LoopTestHarness(router: FakeTurnRouter { _, _ in .planner(stream: stream) })
+        let collector = await EventCollector(bus: harness.eventBus)
+        await harness.coordinator.start()
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("executa e me diz"))
+        write.yield(.action(LoopTestFixtures.step(.wait(milliseconds: 5))))
+        let answer = PlannerAnswer(text: "Deu certo.", readsScreen: false)
+        write.yield(.answering(answer))
+        #expect(await waitUntil { await !harness.overlay.answers.isEmpty })
+        await harness.coordinator.handleUserInputEvent(event)
+        write.yield(.control(.answer(answer)))
+        write.finish()
+        #expect(await waitUntil {
+            let state = await harness.coordinator.state
+            return state == .idle || state == .interrupted
+        })
+        #expect(await harness.overlay.answers.last?.isComplete == true)
+        #expect(await collector.interrupts().isEmpty)
         await collector.stop()
         await harness.coordinator.stop()
     }

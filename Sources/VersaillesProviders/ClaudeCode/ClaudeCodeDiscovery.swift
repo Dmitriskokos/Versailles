@@ -122,6 +122,19 @@ public struct ClaudeCodeDiscovery: Sendable {
 
     /// The first `claude` found, or nil.
     public func locate() async -> URL? {
+        if let found = usualPlace() { return found }
+#if os(Windows)
+        return nil
+#else
+        return await loginShellLocation()
+#endif
+    }
+
+    /// Whether `claude` is where files alone show it: cheap enough to ask with a request, since nothing is run.
+    public var isInAUsualPlace: Bool { usualPlace() != nil }
+
+    /// The usual install folders and, on Windows, the PATH.
+    private func usualPlace() -> URL? {
 #if os(Windows)
         // `HOME` is Git Bash's and may be a POSIX path.
         let home = ClaudeCodeEnvironment.value("USERPROFILE", in: environment) ?? NSHomeDirectory()
@@ -137,7 +150,7 @@ public struct ClaudeCodeDiscovery: Sendable {
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"\\ ")) + #"\claude.exe"# }
             .first(where: isExecutable).map { URL(fileURLWithPath: $0) }
 #else
-        return await loginShellLocation()
+        return nil
 #endif
     }
 

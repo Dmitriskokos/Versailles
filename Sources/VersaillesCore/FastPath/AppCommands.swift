@@ -75,6 +75,21 @@ extension CommandGrammar {
         "essa", "este", "esta",
     ]
 
+    /// The one installed application that closing `name` means, by the rule of `closeCommand`. Nil when none, or more than one, answers to it.
+    /// By ear too, whatever the verb: the caller takes it only for the program in front. Of two that sound alike, neither is sure.
+    package func applicationSaidToClose(_ name: String) -> FastPathApplication? {
+        // What `closeCommand` takes for a thing of the screen is no application here either.
+        guard let head = name.split(separator: " ").first.map(String.init),
+              !Self.screenThings.contains(head), !Self.tabWords.contains(head), !Self.windowWords.contains(head) else { return nil }
+        // A word that also names a thing in sight ("a foto", "o mapa") is the program only by its whole name, as said.
+        if RequestIntent.surfaceWords.contains(name) || Self.ordinaryWords.contains(name) || OpenMicrophoneFilter.screenThings.contains(name) {
+            return appResolver?.application(wholeNamed: name)
+        }
+        if case let .one(app) = namedApplication(name, byEar: false) { return app }
+        guard appResolver?.similarApplications(to: name).count == 1, case let .one(app) = namedApplication(name, byEar: true) else { return nil }
+        return app
+    }
+
     /// "fecha a calculadora", "sai do Safari", "quit X": the app comes to the front and gets Cmd+Q; one that is
     /// not running is only reported, never opened. "fecha a janela" and "fecha essa aba" are Cmd+W. Nil when the
     /// words are none of these, and the request goes on as before.
@@ -306,6 +321,10 @@ extension CommandGrammar {
         }
         guard let name else { return nil }
         let spoken = Self.withoutPossessive(Array(name)).joined(separator: " ")
+        // The file manager of Linux has no such shortcuts: the folder itself is what opens, by its name.
+        if system == .linux {
+            return isAskedBack ? .noMatch(.openEndedTask) : config.systemFolders[spoken].map { .local([.openApplication(name: $0)]) } ?? .noMatch(.openEndedTask)
+        }
         if !isAskedBack, let address = config.systemFolders[spoken].flatMap(URL.init(string:)) { return .local([.openURL(address)]) }
         guard let folder = Self.folderShortcuts.first(where: { $0.names.contains(spoken) }),
               let combo = try? KeyCombo(key: folder.key, modifiers: folder.modifiers) else {

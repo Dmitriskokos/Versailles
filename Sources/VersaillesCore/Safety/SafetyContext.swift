@@ -77,6 +77,15 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var wasOpenedByThisRequest = false
     /// The last Cmd+C of this same request was in `app`. The loop says so, never the model, and it is not encoded.
     public var wasCopiedFromByThisRequest = false
+    /// The person asked to close this very application, by a name that finds it. The loop says so, never the model.
+    public var isNamedToClose = false
+    /// A drag that only moves the window in front (`SafetyStepGate`, from the reading of the screen).
+    public var dragMovesTheFrontWindow = false
+    /// What the gate saw typed into this terminal and not yet run, and whether this request was let type it with no question.
+    public var shellLine: String?
+    public var shellLineIsFromThisRequest = false
+    /// Something was pasted into that line that nobody read.
+    public var shellLineIsUnread = false
     /// A password manager or a terminal was in front a moment ago: what it showed may be on its way somewhere.
     public var followsSensitiveApplication = false
     /// The target is part of the page itself, not of the browser around it. Also when nobody could tell the two apart.
@@ -99,8 +108,27 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var leadsToAnotherPage = false
     /// The screen shows a card or what is charged by the month beside a button that follows somebody. Only `PurchaseClick` looks at it.
     public var showsAPayment = false
+    /// The page may charge at the press, and the name of the target does not say otherwise (`PaymentReading`). Only looked for with "Comprar ou pagar" on.
+    public var tellsItCharges = false
+    /// The target only leaves a cart with nothing on it to pay with (`CartPage`). Only looked for with "Comprar ou pagar" on, and only `PurchaseClick`
+    /// looks at it.
+    public var onlyLeavesTheCart = false
+    /// The dialog around the target speaks of paying only in what the person is writing there. Only `PurchaseClick` looks at it.
+    public var paysOnlyInTheDraft = false
+    /// The grammar independently resolved the same single step forward on this screen.
+    public var isTheForwardStep = false
     /// What is around the target may make sending pay, erase or accept something (`SendingPlace`). True when nobody looked.
     public var mayDoMoreThanSend = true
+    /// The plain form that the target sends, by a reading made right before the press. Nil when it is no such form or nobody looked, and
+    /// then it asks. It is not encoded, so it is nil again in a context read back.
+    public var plainForm: PlainForm?
+    /// Something is written in a field of the page, which "Cadastre-se" and "Concluir" send (`PlainForm.signsUp`). Always true on a page where
+    /// the person chose to be asked before all that is sent, and false when nobody looked and where they chose not to be asked.
+    public var isInAFilledForm = false
+    /// The words send the form to somebody whom the screen does not name. The gate looks for the name.
+    public var goesToSomebodyNotHere = false
+    /// The same, for a window that shares, attaches or clears just what was said.
+    public var plainReach: PlainReach?
     /// What the screen shows around the target. Text of the screen is in it, so it is not encoded.
     public var surroundings = StepSurroundings()
     /// The system whose keys and applications the rules go by: the one of this build, which is why it is not encoded either.
@@ -207,6 +235,8 @@ public struct ClipboardAssessment: Sendable, Hashable, Codable {
     public var containsPaymentOrIdentityData: Bool
     /// The text has a line break, which some conversations take for the key that sends. True when nobody looked.
     public var hasLineBreak: Bool
+    /// One line of a shell that loses nothing and installs nothing. False when nobody looked.
+    public var isHarmlessLine: Bool
 
     public init(
         isEmpty: Bool,
@@ -215,8 +245,10 @@ public struct ClipboardAssessment: Sendable, Hashable, Codable {
         containsSensitiveData: Bool = false,
         containsShellSyntax: Bool = false,
         containsPaymentOrIdentityData: Bool = false,
-        hasLineBreak: Bool = true
+        hasLineBreak: Bool = true,
+        isHarmlessLine: Bool = false
     ) {
+        self.isHarmlessLine = isHarmlessLine
         self.hasLineBreak = hasLineBreak
         self.containsPaymentOrIdentityData = containsPaymentOrIdentityData
         self.isEmpty = isEmpty
@@ -228,7 +260,7 @@ public struct ClipboardAssessment: Sendable, Hashable, Codable {
 
     private enum CodingKeys: String, CodingKey {
         case isEmpty, textLength, containsSecret, containsSensitiveData, containsShellSyntax
-        case containsPaymentOrIdentityData, hasLineBreak
+        case containsPaymentOrIdentityData, hasLineBreak, isHarmlessLine
     }
 
     /// Reads an assessment written before `containsPaymentOrIdentityData` existed as "no such data".
@@ -242,6 +274,7 @@ public struct ClipboardAssessment: Sendable, Hashable, Codable {
         self.containsPaymentOrIdentityData =
             try container.decodeIfPresent(Bool.self, forKey: .containsPaymentOrIdentityData) ?? false
         self.hasLineBreak = try container.decodeIfPresent(Bool.self, forKey: .hasLineBreak) ?? true
+        self.isHarmlessLine = try container.decodeIfPresent(Bool.self, forKey: .isHarmlessLine) ?? false
     }
 }
 

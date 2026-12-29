@@ -53,6 +53,15 @@ enum EverydayActionPolicy {
               !target.isFocusedElementSecure else { return false }
 
         let own = Set(reasons).subtracting([.contaminatedSession])
+        if own == [.download], risk == .medium, [.person, .caller, .anyone].contains(speaker),
+           target.sensitiveFlows.isEmpty, let element = target.element, element.role == .button,
+           onlyDownloads(element, requestText: requestText) {
+            switch step.action {
+            case .click(_, .left, 1): return true
+            case let .performElementAction(_, name): return name.lowercased() == "axpress"
+            default: return false
+            }
+        }
         switch step.action {
         case let .click(place, _, _):
             // A point of the picture where nothing can be read. In a store, an installer or a call it could buy, install or
@@ -66,11 +75,30 @@ enum EverydayActionPolicy {
             return SafetyTextAnalysis.normalized(name) == "axpress"
                 && risk == .low && own.isEmpty && isHarmlessControl(target)
         case let .press(combo):
+            // A web search box can span several lines. Return still searches there.
+            if combo == KeyCombo(.return), risk == .low, own.isEmpty, target.isWebPage, target.sensitiveFlows.isEmpty,
+               [.person, .caller, .anyone].contains(speaker), SafetyTextAnalysis.isSearchField(target.element) { return true }
             // An unknown focus is the only thing that may be wrong with the key.
             return own.isSubset(of: [.unknownTarget]) && isHarmlessKey(combo, context: context, requestText: requestText, speaker: speaker)
         default:
             return false
         }
+    }
+
+    /// A download can be followed by another verb on the same button, such as "Download and run".
+    private static func onlyDownloads(_ element: ScreenElement, requestText: String?) -> Bool {
+        guard let requestText, RequestIntent(requestText).asksToDownload, !HarmlessClick.startsADownload(element) else { return false }
+        let names = [element.title, element.label].compactMap { $0 }.filter { !$0.isEmpty }
+        let objects: Set<String> = ["pdf", "arquivo", "documento", "relatorio", "anexo", "imagem", "foto", "video",
+                                    "file", "document", "report", "attachment", "image", "photo", "agora", "now"]
+        guard !names.isEmpty, names.allSatisfy({ name in
+            let words = RequestIntent.words(SafetyTextAnalysis.normalized(name))
+            return words.first.map(ActionVerbs.download.contains) == true && words.dropFirst().allSatisfy(objects.contains)
+        }) else { return false }
+        let details = SafetyTextAnalysis.visibleLabel(element) + " " + SafetyTextAnalysis.normalized(requestText)
+        return Set(RequestIntent.words(details.removingPercentEncoding ?? details)).isDisjoint(with: [
+            "dmg", "pkg", "mpkg", "exe", "msi", "msix", "deb", "rpm", "appimage", "apk", "app", "installer", "instalador",
+        ])
     }
 
     /// Scrolling, a click in a text, Space (a preview, the next page), Cmd+O and Cmd+Down (open the selected item) in any application. Space
@@ -151,7 +179,7 @@ enum EverydayActionPolicy {
         if isNear, opensAFolder(combo, in: target.app) || startsRenaming(combo, target) { return true }
         if isNear, duplicatesAsAsked(combo, target, requestText) { return true }
         // On Windows Control goes to the application.
-        if isNear, target.system == .mac && arrangesWindows(combo) || onlyShows(combo, target) || isInText && changesTheLook(combo, target) { return true }
+        if isNear, target.system != .windows && arrangesWindows(combo) || onlyShows(combo, target) || isInText && changesTheLook(combo, target) { return true }
         if isNear, combo.key == "w", combo.modifiers == [.command, .option], target.app?.bundleID?.lowercased() == "com.apple.safari",
            RequestIntent(requestText).asksToCloseTheOtherTabs { return true }
 
@@ -211,11 +239,11 @@ enum EverydayActionPolicy {
     /// and utilities, in the order of their keys.
     private static let goMenuKeys: Set<String> = ["a", "c", "d", "f", "g", "h", "i", "k", "l", "o", "r", "s", "u"]
 
-    /// Return on an item of the Finder lets its name be written, and F2 in the Explorer (`KeyCombo.meaning`), where Enter opens it. A dialog over the list takes the key for its own button, and in
+    /// Return on an item of the Finder lets its name be written, and F2 in the others (`KeyCombo.meaning`), where Enter opens it. A dialog over the list takes the key for its own button, and in
     /// the window that connects to a server Return connects.
     private static func startsRenaming(_ combo: KeyCombo, _ target: TargetContext) -> Bool {
         guard combo.key == "return", combo.modifiers.isEmpty, KnownApplications.isFileManager(target.app?.bundleID),
-              !KnownApplications.isExplorer(target.app?.bundleID) || target.pressed?.key == "f2",
+              target.app?.bundleID?.lowercased() == "com.apple.finder" || target.pressed?.key == "f2",
               target.sensitiveFlows.isEmpty, target.dialogText == nil, !target.isInsideNotice, let role = target.element?.role else { return false }
         let window = SafetyTextAnalysis.normalized(target.windowTitle ?? "")
         return [.list, .row, .cell, .image].contains(role) && !["servidor", "server"].contains(where: window.contains)

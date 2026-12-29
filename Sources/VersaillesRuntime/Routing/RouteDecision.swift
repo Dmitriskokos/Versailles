@@ -1,5 +1,6 @@
 import Foundation
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesProviders
 
 /// The four destinations of one addressed turn (ciclo.md §2 step 3).
@@ -68,6 +69,11 @@ public struct RouterSessionContext: Hashable, Sendable {
     var writesInAnItem = false
     /// `RoutingContext.plannerHint`.
     var plannerHint: String?
+    /// `RoutingContext.videoPlayback`.
+    var videoPlayback = VideoPlayback.noButton
+    /// `RoutingContext.mediaKeyPause`.
+    var mediaKeyPause: MediaKeyPause?
+    var openPlayer: OpenPlayer?
 
     public init(
         sessionOpen: Bool,
@@ -98,7 +104,7 @@ public struct RouterSessionContext: Hashable, Sendable {
     public init(_ context: RoutingContext) {
         self.init(
             sessionOpen: context.sessionOpen,
-            lastActionLine: context.history.last?.redactedLine ?? context.recentRequestLine,
+            lastActionLine: context.history.last?.lineToGoOnWith ?? context.recentRequestLine,
             actionHistory: context.history,
             snapshotGeneration: context.snapshotGeneration,
             screenImageFrameInPoints: context.screenImageFrameInPoints,
@@ -116,6 +122,9 @@ public struct RouterSessionContext: Hashable, Sendable {
         chosenName = context.chosenName
         writesInAnItem = context.writesInAnItem
         plannerHint = context.plannerHint
+        videoPlayback = context.videoPlayback
+        mediaKeyPause = context.mediaKeyPause
+        openPlayer = context.openPlayer
     }
 }
 

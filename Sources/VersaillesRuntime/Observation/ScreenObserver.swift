@@ -43,6 +43,9 @@ public struct ScreenObserverConfiguration: Hashable, Sendable {
     /// Whether an active observation keeps the frame stream on. Off until its cost is measured: pictures are then
     /// captured when a snapshot needs one.
     public var streamsFrames = false
+    /// Whether a browser's picture is left out until the reading shows its page. Off where the capture paints over
+    /// what was not read; the Mac's paints nothing.
+    public var picturesWaitForPage = HostSystem.current == .mac
     /// Whether the ordinary wait ends at the first accessibility notification. Off in the app: the first one is often
     /// only the start of a change, so the wait runs to the ceiling and only `showsSettledChange` shortens it.
     public var notificationsEndWait = true
@@ -496,7 +499,13 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
 
     /// The assessment alone, for whoever does not need to know whether the page was read whole.
     public func pageInstructionAssessment(for snapshot: AccessibilitySnapshot) async -> ScreenInstructionAssessment? {
-        await pageInstructionScan(for: snapshot)?.assessment
+        guard let scan = await pageInstructionScan(for: snapshot), scan.document.mayBeSame(as: ScreenDocument(snapshot: snapshot))
+        else { return nil }
+        return scan.assessment
+    }
+
+    public func pageInstructionScanSoFar(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan? {
+        pageScans[ScreenDocument(snapshot: snapshot)]?.latest
     }
 
     public func pageInstructionScan(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan? {
@@ -509,9 +518,37 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         return pageScans[document]?.latest ?? first
     }
 
+    public func wholePageInstructionScan(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan? {
+        let document = ScreenDocument(snapshot: snapshot)
+        if await pageInstructionScan(for: snapshot) == nil {
+            // The first part could not be read; the application may answer now.
+            pageScans.forget(document)
+            guard await pageInstructionScan(for: snapshot) != nil else { return nil }
+        }
+        // The task that takes the first part in may not have run yet.
+        if let entry = pageScans[document], entry.latest == nil, let first = await entry.first.value {
+            firstPartRead(first, of: document, sweep: entry.query.sweep)
+        }
+        // A reading given up on, before this wait or during it, is begun once more.
+        for isLast in [false, true] {
+            guard documentInFront?.isSame(as: document) == true, pageScans[document]?.latest?.document.mayBeSame(as: document) == true
+            else { break }
+            goOnWithPageScan()
+            await pageScanTask?.value
+            guard !isLast, let entry = pageScans[document], entry.latest?.document.mayBeSame(as: document) == true,
+                  entry.latest?.isWhole == false,
+                  entry.isStuck || entry.parts >= Self.mostPageScanParts else { break }
+            pageScans.readAgain(document)
+        }
+        return pageScans[document]?.latest
+    }
+
     /// Reads the whole tree of the document in front, beside the observation and without delaying it.
     private func lookForInstructions(in snapshot: AccessibilitySnapshot) {
-        documentInFront = ScreenDocument(snapshot: snapshot)
+        let document = ScreenDocument(snapshot: snapshot)
+        documentInFront = document
+        // Only a fresh observation can start another sweep after the window changed under the reader.
+        if let last = pageScans[document]?.latest, !last.document.mayBeSame(as: document) { pageScans.forget(document) }
         startPageScanIfNeeded(for: snapshot)
         goOnWithPageScan()
     }
@@ -521,7 +558,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         let document = ScreenDocument(snapshot: snapshot)
         guard pageScans[document] == nil else { return }
         let query = PageInstructionReading.query(for: snapshot.app, base: baseQuery)
-        let read = readPagePart(query)
+        let read = readPagePart(query, for: document)
         pageScans.insert(.init(query: query, first: read), for: document)
         Task { [weak self] in
             guard let part = await read.value else { return }
@@ -529,12 +566,17 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         }
     }
 
-    private func readPagePart(_ query: AccessibilityQuery) -> Task<PageInstructionScan?, Never> {
+    private func readPagePart(_ query: AccessibilityQuery, for document: ScreenDocument) -> Task<PageInstructionScan?, Never> {
         let reader = accessibilityReader
         let (ownProcessID, ownBundleIdentifiers) = (configuration.ownProcessID, ownBundleIdentifiers)
         return Task {
             guard let read = try? await reader.snapshot(query) else { return nil }
+            let actual = ScreenDocument(snapshot: read)
+            guard actual.mayBeSame(as: document) else {
+                return PageInstructionScan(document: actual, assessment: .none, isWhole: false)
+            }
             var part = PageInstructionScan(
+                document: actual,
                 assessment: PageInstructionReading.assess(read, ownProcessID: ownProcessID, ownBundleIdentifiers: ownBundleIdentifiers),
                 isWhole: !read.truncated)
             part.elements = read.elements.count
@@ -551,6 +593,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     private static let mostPageScanParts = 40
 
     private func firstPartRead(_ part: PageInstructionScan, of document: ScreenDocument, sweep: UUID?) {
+        guard pageScans[document]?.latest == nil else { return }
         pageScans.update(document, sweep: sweep, with: part, counts: false)
         goOnWithPageScan()
     }
@@ -569,13 +612,13 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
 
     private var isPageScanCutShort: Bool {
         guard !stopped, let documentInFront, let entry = pageScans[documentInFront], let latest = entry.latest else { return false }
-        return !latest.isWhole && !entry.isStuck && entry.parts < Self.mostPageScanParts
+        return latest.document.mayBeSame(as: documentInFront) && !latest.isWhole && !entry.isStuck && entry.parts < Self.mostPageScanParts
     }
 
     private func readNextPagePart() async {
-        guard isPageScanCutShort, readingsUnderWay == 0, let document = documentInFront, let query = pageScans[document]?.query
+        guard isPageScanCutShort, readingsUnderWay == 0, let document = documentInFront, let query = pageScans.nextQuery(for: document)
         else { return }
-        let read = readPagePart(query)
+        let read = readPagePart(query, for: document)
         pagePart = read
         let part = await read.value
         pagePart = nil
@@ -703,11 +746,16 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         return reused(reading)
     }
 
-    public func readNow() async throws -> ObservationUpdate {
-        try throwIfStopped()
+    /// What was read, or is being read, is of before something that nobody announces.
+    public func forgetReading() {
         invalidateLatestGeneration()
         inflightObservation?.task.cancel()
         inflightObservation = nil
+    }
+
+    public func readNow() async throws -> ObservationUpdate {
+        try throwIfStopped()
+        forgetReading()
         // With its number and owners, as any reading a step may point at.
         let read = try await currentDetailedObservation()
         var update = read.update
@@ -1605,6 +1653,20 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         return !["search", "find", "filter", "pesquis", "busc", "procur", "filtr"].contains { hints.contains($0) }
     }
 
+    /// A picture that only fails is done without, and the tree goes on alone. A refused one is not: the screen is out of
+    /// reach, and the text read beside it must not go on either.
+    private static func pictureOrNone(
+        _ source: any ScreenSource, _ configuration: CaptureConfiguration
+    ) async throws -> ScreenFrame? {
+        do {
+            return try await source.capture(configuration)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {
+            return nil
+        }
+    }
+
     private func captureSnapshotBody(
         kind: ObservationMeasurementKind,
         operationStartedAt: ContinuousClock.Instant,
@@ -1634,7 +1696,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         let needsCapture = takesPicture && frameMonitorTask == nil
             && (latestFrame == nil || staleFrameSequence.map { $0 == latestFrameReceptionSequence } == true)
         let (screenSource, captureConfiguration) = (screenSource, configuration.captureConfiguration)
-        let picture = needsCapture ? Task { try? await screenSource.capture(captureConfiguration) } : nil
+        let picture = needsCapture ? Task { try await Self.pictureOrNone(screenSource, captureConfiguration) } : nil
         defer { picture?.cancel() }
         var query = query ?? configuration.snapshotQuery
         // A page is waited for in any case, and may be slow to read.
@@ -1668,10 +1730,10 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         if frame == nil, takesPicture, frameMonitorTask == nil {
             // What was in front when it was taken must be the application of the tree, as for a frame that arrived by
             // itself. Not known: it is taken again, now that the tree says whose it is.
-            if frontAtStart != .unknown, let taken = await picture?.value {
+            if frontAtStart != .unknown, let taken = try await picture?.value {
                 (frame, frameFront) = (taken, frontAtStart)
             } else {
-                frame = try? await screenSource.capture(configuration.captureConfiguration)
+                frame = try await Self.pictureOrNone(screenSource, configuration.captureConfiguration)
                 frameFront = nil
             }
         }
@@ -1780,6 +1842,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     ) async -> Bool {
         let app = snapshot.app
         guard !SurfaceClassifier.isPasswordManagerSurface(app: app) else { return false }
+        if configuration.picturesWaitForPage, Self.mayShowAPageNotRead(snapshot) { return false }
         let treeIsOwn = ObservationMetadataExtractor.isOwnVersailles(
             owner: app, ownProcessID: configuration.ownProcessID, ownBundleIdentifiers: ownBundleIdentifiers)
         func agrees(_ front: FrontmostResolution) -> Bool {
@@ -1799,6 +1862,38 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         if secureFocusKnown { return false }
         guard let focus = try? await accessibilityReader.focusedElementNow(in: app) else { return true }
         return !ObservationValuePolicy.isSecureSingleElement(focus)
+    }
+
+    /// A page on its way, however long it takes; or a browser's own bubble or dialog read alone, which says nothing
+    /// of the page behind it.
+    private static func mayShowAPageNotRead(_ snapshot: AccessibilitySnapshot) -> Bool {
+        guard KnownApplications.isBrowser(snapshot.app.bundleID) else { return false }
+        // A page already known, with nothing in it yet, is on its way whatever its bar says: erased, unreadable or with no field.
+        let isKnownPage = snapshot.pageFingerprint != nil && snapshot.elements.contains { $0.rawRole == "AXWebArea" }
+        if snapshot.isPageUnread || snapshot.showsNoPage && (isKnownPage || !hasNothingInItsAddressBar(snapshot)) { return true }
+        guard let root = snapshot.elements.first,
+              ["AXSheet", "AXPopover"].contains(root.rawRole)
+                || root.rawRole == "AXWindow" && ["AXDialog", "AXSystemDialog"].contains(root.subrole)
+        else { return false }
+        return !snapshot.elements.contains { $0.rawRole == "AXWebArea" }
+    }
+
+    /// The bar is there with nothing written in it, as on the start page and in the settings: no page is behind those.
+    private static func hasNothingInItsAddressBar(_ snapshot: AccessibilitySnapshot) -> Bool {
+        var bar: Int?, hasBar = false
+        // The copy of the tree that goes to the model has each typed value hidden behind its length.
+        let nothing = ObservationValuePolicy.hiddenValueMarker(for: "")
+        for element in snapshot.elements {
+            if let depth = bar, element.depth <= depth { bar = nil }
+            if bar == nil, element.role == .toolbar {
+                bar = element.depth
+                hasBar = true
+            } else if bar != nil, [.textField, .comboBox].contains(element.role), let value = element.value,
+                      value != nothing, value.contains(where: { !$0.isWhitespace }) {
+                return false
+            }
+        }
+        return hasBar && !snapshot.truncated
     }
 
     private static func focusIsSecure(_ snapshot: AccessibilitySnapshot, _ values: ObservationValueClassification) -> Bool {
@@ -1991,6 +2086,10 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     }
 
     private func ingestAccessibilityChange(_ change: AccessibilityChange) {
+        if change.kind == .treeChanged || change.kind == .valueChanged, let documentInFront,
+           change.app == nil || change.app?.pid == documentInFront.applicationPID {
+            pageScans.changed(documentInFront)
+        }
         heardChanges += 1
         recentChanges.append((heardChanges, clock.now, change.kind))
         if recentChanges.count > Self.recentChangesKept {

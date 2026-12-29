@@ -488,7 +488,7 @@ struct ProviderList: View {
             }
             DecisionKeyNote(model: model, selection: selection)
             if model.state.currentStep == .completed && selection.group == .decision {
-                Toggle(appText("Usar só o modo local, sem internet", "Use only local mode, no internet"), isOn: Binding(
+                Toggle(appText("Usar só o modo local", "Use only local mode"), isOn: Binding(
                     get: { model.state.fastPathOnlyMode },
                     set: { local in model.perform { try await model.flow.setFastPathOnlyMode(local) } }
                 )).disabled(model.state.fastPathOnlyMode && !model.state.configuredDecisionKeyPresent)
@@ -860,7 +860,7 @@ private struct ProviderEditor: View {
         let shared = entry.sharedKeyService == .quebraGalho && entry.secretRef == SharedKeyService.quebraGalho.secretRef
         let signedIn = shared && model.quebraGalho.connected
         let canConnect = (entry.type != .chatGPTSubscription || model.chatGPT.isConnected)
-            && (!signedIn || model.quebraGalho.allows(entry))
+            && (!signedIn || model.quebraGalho.state.allows(entry))
             && (!shared || model.quebraGalho.isIdle || signedIn || manual)
         VStack(alignment: .leading, spacing: 10) {
             HStack {

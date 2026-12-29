@@ -57,6 +57,17 @@ public enum PaymentAndIdentityData {
         return checkDigit(values[0..<9]) == values[9] && checkDigit(values[0..<10]) == values[10]
     }
 
+    /// A driving licence: eleven digits, the last two worked out from the nine before them.
+    static func isValidCNH(_ digits: String) -> Bool {
+        let values = digits.compactMap(\.wholeNumberValue)
+        guard values.count == 11, Set(values).count > 1 else { return false }
+        let first = values[0..<9].enumerated().reduce(0) { $0 + $1.element * (9 - $1.offset) } % 11
+        var second = values[0..<9].enumerated().reduce(0) { $0 + $1.element * ($1.offset + 1) } % 11
+        // A first remainder of ten takes two from the second digit.
+        if first == 10 { second = second < 2 ? second + 9 : second - 2 }
+        return values[9] == first % 10 && values[10] == second % 10
+    }
+
     // MARK: Review item N5: CNPJ, IBAN, RG and passport
 
     /// A CNPJ whose two check digits are right: numeric (`11.222.333/0001-81`, `11222333000181`, also as a Pix

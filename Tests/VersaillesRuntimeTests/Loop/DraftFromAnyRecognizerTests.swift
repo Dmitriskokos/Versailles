@@ -49,6 +49,9 @@ struct DraftFromAnyRecognizerTests {
             planner = Planner(time)
             var engine = TurnRouterEngine(generator: planner, plannerSpeculationEnabled: drafts)
             engine.onSpeculation = { [log] in log.append($0) }
+            // The model answers in this test's time, so the wait for it runs in that time too: by the real clock a starved
+            // machine gives the draft up and asks again, for an answer that waits for time nobody advances.
+            engine.textModelWaitClock = time.source
             let observer = FakeObserver()
             let buttons = [("a", 300.0), ("b", 400.0)].map {
                 ItemReviewScreens.element($0.0, .button, "AXButton", label: "Organizar \($0.0)", y: $0.1)
@@ -100,7 +103,7 @@ struct DraftFromAnyRecognizerTests {
         let end = await run.say()
         if drafts { #expect(await waitUntil { run.planner.asked.count == 1 }) }
         await run.finish()
-        #expect(await waitUntil { run.planner.asked.count == 1 && (!drafts || run.log.events.count == 2) })
+        try #require(await waitUntil { run.planner.asked.count == 1 && (!drafts || run.log.events.count == 2) })
         run.time.advance(by: run.planner.asked[0] + Self.thinking - run.time.elapsed)
         #expect(await waitUntil { await run.steps.count == 1 })
         let wait = run.time.elapsed - end

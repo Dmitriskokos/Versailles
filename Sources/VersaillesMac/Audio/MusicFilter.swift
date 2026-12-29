@@ -54,6 +54,10 @@ final class MusicFilter: @unchecked Sendable {
         /// What plays now that a capture may not hear, for the log; nil when there is no sign of any
         /// (``CoreAudioPlaybackProbe/mayBeUnheard(_:)``).
         var unheard: @Sendable (PlayedSilence.Reading) -> String? = { _ in nil }
+        /// Whether something plays on another output than the usual one, where the microphone may hear it.
+        var playsElsewhere: @Sendable () -> Bool = { false }
+        /// The capture is of all that plays, and not of the usual output alone.
+        var hearsEveryOutput = true
         var log: @Sendable (String, LogLevel) -> Void
 
         #if canImport(AVFoundation)
@@ -74,6 +78,7 @@ final class MusicFilter: @unchecked Sendable {
                 Double(EngineAudioInput.hostTimeNanos()) / 1e9 - AVAudioTime.seconds(forHostTime: mach_absolute_time())
             },
             unheard: { CoreAudioPlaybackProbe.mayBeUnheard($0) },
+            playsElsewhere: { CoreAudioPlaybackProbe.playsElsewhere() },
             log: { ShortcutTrace.log($0, level: $1, category: "music") })
         #endif
     }
@@ -89,6 +94,12 @@ final class MusicFilter: @unchecked Sendable {
     /// Kept on this long with no microphone asking for it: the open window hands over to the request's microphone, and
     /// starting again would lose the first words.
     static let handoverLimit = 2.0
+    /// What a microphone heard is there to judge the last words said into it, and is gone once they are (``decided(_:from:)``).
+    /// Nobody asks for it this long after it closed.
+    static let forgottenAfter = 3.0
+    /// A listening ends with the words that were over this shortly before: 0.7 s of silence end a request
+    /// (`VoiceEndpointingConfiguration`), and the sentence before had to have that and a word after it.
+    static let endsWithin = 1.5
     static let startLimit = 3.0
     static let retryDelay = 5.0
     static let failuresAllowed = 3
@@ -117,10 +128,13 @@ final class MusicFilter: @unchecked Sendable {
 
     // Read from the audio threads.
     private let flagLock = NSLock()
+    /// Who said the last words judged of each microphone, to be told again with their sound gone. The words themselves are not kept. Under
+    /// the lock.
+    private var answers: [Microphone: (times: [UInt64], words: Int, measured: MeasuredVoice)] = [:]
     private var filteringFlag = false
 
-    /// Of the microphone of a request and of the one of the open window, for ``voiceOrigin(ofWordsAt:from:)``. At rest
-    /// only the name counts, whoever says it, and nothing is kept.
+    /// Of the microphone of a request and of the one that waits for the name, for ``voiceOrigin(ofWordsAt:from:)``. At rest only
+    /// the last seconds are kept, for a request said together with the name.
     private let requestEvidence = VoiceEvidence()
     private let windowEvidence = VoiceEvidence(keepsAudio: false)
 
@@ -132,6 +146,12 @@ final class MusicFilter: @unchecked Sendable {
     private var lanes: [ObjectIdentifier: MicrophoneLane] = [:]
     /// The microphone that opened last: the canceller follows one at a time.
     private weak var owner: MicrophoneLane?
+    /// Of the microphones with no lane open: when the last one closed, on the clock of the words.
+    private var closings: [Microphone: Double] = [:]
+    /// Up to when the words of a microphone, open or not, were judged for good. On the same clock.
+    private var judged: [Microphone: Double] = [:]
+    /// Lanes that were open when the person left: they leave nothing.
+    private var abandoned: Set<ObjectIdentifier> = []
     private var windowIsOpen = false
     private var isRecording = false
     /// The microphones whose words may be compared now.
@@ -143,6 +163,8 @@ final class MusicFilter: @unchecked Sendable {
     /// Whether the timer runs (or would, in a test).
     private(set) var looksAgain = false
     private var unwantedSince: Double?
+    /// When the capture went off, or whoever needed more than the last seconds went away.
+    private var quietSince: Double?
     private var lastSound: Double?
     /// When the sound that plays now began; nil when it played before anybody looked.
     private var soundBegan: Double?
@@ -182,6 +204,7 @@ final class MusicFilter: @unchecked Sendable {
             windowIsOpen = isOpen
             windowEvidence.keepsAudio(isOpen)
             reconsider()
+            if !isOpen { forgetsInSilence() }
         }
     }
 
@@ -207,16 +230,53 @@ final class MusicFilter: @unchecked Sendable {
     /// Whether words heard by a microphone were said in the room or by this Mac, from their times
     /// (`Transcript.wordTimes`), the ones it got from the microphone before it included (`MicrophoneTail`). Any thread; some
     /// milliseconds of work. One line in the log, without the words.
-    func voiceOrigin(ofWordsAt times: [UInt64]?, from microphone: Microphone) -> VoiceOrigin {
-        let reading = soundReading(ofWordsAt: times, from: microphone)
+    func voiceOrigin(ofWordsAt times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone) -> VoiceOrigin {
+        let reading = soundReading(ofWordsAt: times, since: began, from: microphone, playsElsewhere: environment.playsElsewhere())
         log(reading, origin: reading.origin.rawValue, by: "sound", timed: times?.isEmpty == false)
         return reading.origin
     }
 
     /// Who said `words`, heard by a microphone. The sound tells first. When it does not prove somebody near, `player`
     /// writes down what the Mac played at that moment, and the words are compared (``PlayedWords``). Nil: nobody can tell.
-    func whoSaid(_ words: String, at times: [UInt64]?, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
-        let reading = soundReading(ofWordsAt: times, from: microphone), timed = times?.isEmpty == false
+    /// `began`: when the first word did, for what may be heard in the pause before it says nothing of who said it.
+    ///
+    /// Of a request that is the last question about its words. Those of the window are read again by another recognizer, and
+    /// `WakeController` says when they are ``decided(_:from:)``. The same words asked about again with their sound gone have the answer
+    /// they had: the panel asks for the conversation, and then for the question they answer.
+    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
+        settled(await measured(words, at: times, since: began, from: microphone, comparingWith: player), of: words, at: times, from: microphone)
+    }
+
+    /// The same for a request made with the shortcut held: only strong proof says that the words were the loudspeaker's
+    /// (``VoiceEvidence/isSurelyWhatPlayed(_:margin:rhythm:knowsTheDelay:)``). It does not let the sound go: these words, or the rest
+    /// of their sentence, may be asked about again.
+    func peek(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
+        await measured(words, at: times, since: began, from: microphone, comparingWith: player, forTheShortcut: true)
+    }
+
+    /// The same by the sound alone, at once, of words that ask for nothing: when it tells, nobody else asks about them.
+    func whoSaidBySound(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone) -> MeasuredVoice? {
+        settled(voiceOrigin(ofWordsAt: times, since: began, from: microphone).measured, of: words, at: times, from: microphone)
+    }
+
+    /// Keeps the answer, and lets the sound of a request go.
+    private func settled(_ measured: MeasuredVoice?, of words: String, at times: [UInt64]?, from microphone: Microphone) -> MeasuredVoice? {
+        guard let times else { return measured }
+        let said = words.hashValue
+        let answer = flagLock.withLock { () -> MeasuredVoice? in
+            let known = answers[microphone]
+            guard let answer = measured ?? (known?.times == times && known?.words == said ? known?.measured : nil) else { return nil }
+            answers[microphone] = (times, said, answer)
+            return answer
+        }
+        if answer != nil, microphone == .request { decided(times, from: microphone) }
+        return answer
+    }
+
+    private func measured(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?,
+                          forTheShortcut: Bool = false) async -> MeasuredVoice? {
+        let elsewhere = environment.playsElsewhere(), timed = times?.isEmpty == false
+        var reading = soundReading(ofWordsAt: times, since: began, from: microphone, playsElsewhere: elsewhere)
         if let measured = reading.origin.measured {
             log(reading, origin: reading.origin.rawValue, by: "sound", timed: timed)
             return measured
@@ -224,43 +284,67 @@ final class MusicFilter: @unchecked Sendable {
         let evidence = evidence(of: microphone), former = self.evidence(of: microphone == .request ? .wake : .request)
         // Sound that comes out late looks like nothing the Mac plays now: what it played before is read, at the moment the
         // sound itself shows. With none in it, all that may still be on its way.
-        let knowsTheDelay = evidence.knowsTheDelay(ofWordsAt: times ?? [])
-        let known = knowsTheDelay ? reading.rhythm : nil
-        // The canceller has no rhythm to tell in the first second of a sound either.
-        let found = known == nil ? evidence.delay(ofWordsAt: times ?? [], after: former) : nil
-        let late = knowsTheDelay ? 0 : found?.seconds, rhythm = known ?? found?.rhythm
+        let knowsTheDelay = !elsewhere && evidence.knowsTheDelay(ofWordsAt: times ?? [], after: former)
+        let found = knowsTheDelay ? nil : evidence.delay(ofWordsAt: times ?? [], after: former)
+        // Of a sound the canceller has just started to follow, what it leaves is too little to look for a delay in: a wrong one has
+        // no rhythm of the sound, as somebody's voice has none.
+        let late = knowsTheDelay ? 0 : found?.seconds
+        if !knowsTheDelay { reading.rhythm = found?.rhythm }
         let before = late == nil ? PlayedWords.beforeWhenLate : PlayedWords.before
-        guard let player, let times, let played = evidence.played(
-            around: times.map { $0 - min($0, UInt64((late ?? 0) * 1e9)) }, lead: before + PlayedSpeech.margin, trail: PlayedWords.after,
-            needsTheLead: late == nil, after: former),
-            let spoken = await player.words(in: played.samples, startingAt: played.start + (late ?? 0)),
-            let comparison = PlayedWords.compare(SpokenWord.words(of: words, times: times.map { Double($0) / 1e9 }), played: spoken,
-                                                 before: before)
+        let heard = SpokenWord.words(of: words, times: (times ?? []).map { Double($0) / 1e9 }), started = ContinuousClock.now
+        func played(lead: Double) -> (samples: [Float], start: Double)? {
+            evidence.played(around: (times ?? []).map { $0 - min($0, UInt64((late ?? 0) * 1e9)) }, lead: lead, trail: PlayedWords.after,
+                            needsTheLead: late == nil, after: former)
+        }
+        guard let player, let piece = played(lead: before + PlayedSpeech.margin),
+              var spoken = await player.words(in: piece.samples, startingAt: piece.start + (late ?? 0)),
+              var comparison = PlayedWords.compare(heard, played: spoken, before: before)
         else {
             log(reading, origin: reading.origin.rawValue, by: "sound", timed: timed)
             return nil
         }
+        // A recognizer may skip a sentence whole. That nothing was read of the moment of the words does not mean that nothing was said
+        // then: it is read again, closer, in what is left of the time.
+        if let late, comparison.origin == .room, !comparison.isMadeUp, !comparison.isOverWords, let closer = played(lead: PlayedSpeech.closer) {
+            guard let more = await player.words(in: closer.samples, startingAt: closer.start + late,
+                                                within: player.limit - started.duration(to: .now)),
+                  let again = PlayedWords.compare(heard, played: (spoken + more).sorted { $0.at.lowerBound < $1.at.lowerBound }, before: before)
+            else {
+                log(reading, origin: reading.origin.rawValue, by: "sound", timed: timed)
+                return nil
+            }
+            (spoken, comparison) = (spoken + more, again)
+        }
         let measured: MeasuredVoice = switch comparison.origin {
+        case .loudspeaker where forTheShortcut && !VoiceEvidence.isSurelyWhatPlayed(
+            comparison, margin: reading.margin, rhythm: reading.rhythm, knowsTheDelay: knowsTheDelay): .mixed
         case .loudspeaker: .loudspeaker
         case .partly: .mixed
-        case .room where comparison.compared < player.wordsForProof && !comparison.isOneClearWord: .partly
-        // Over what has no words, whatever is heard is somebody's. Too few of them may still be sung, or said too low to be read:
-        // the rhythm tells.
-        case .room where spoken.isEmpty && comparison.compared >= player.wordsForProof: .room
+        case .room where comparison.isMadeUp: .partly
         // One word may be the played one written another way ("OK" for "Okay").
-        case .room where comparison.compared < 2 && !comparison.isOneClearWord: .partly
+        case .room where comparison.compared < (spoken.isEmpty ? player.wordsForProof : max(2, player.wordsForProof))
+            && !comparison.isOneClearWord: .partly
+        // What was read may be wrong, and with nothing read there may be a voice nobody could read: the rhythm tells.
         case .room:
-            VoiceEvidence.isSomebody(rhythm: rhythm, knowsTheDelay: knowsTheDelay, words: comparison.compared) ? .room : .partly
+            VoiceEvidence.isSomebody(rhythm: reading.rhythm, margin: reading.margin, knowsTheDelay: knowsTheDelay,
+                                     knowsTheRoom: reading.margin != nil, words: comparison.compared, nothingRead: spoken.isEmpty) ? .room : .partly
         }
-        log(reading, origin: measured.rawValue, by: "words compared=\(comparison.compared)", timed: timed)
-        return measured
+        let delay = knowsTheDelay ? "known" : late.map { String(format: "%.1f", $0) } ?? "unknown"
+        log(reading, origin: measured.rawValue, by: "words compared=\(comparison.compared) found=\(comparison.found)/\(comparison.content) delay=\(delay)", timed: timed)
+        // The words may be of what the capture does not have.
+        return measured == .room && elsewhere && !environment.hearsEveryOutput ? nil : measured
     }
 
-    /// The sound proves somebody near only where the canceller follows the loudspeaker.
-    private func soundReading(ofWordsAt times: [UInt64]?, from microphone: Microphone) -> VoiceEvidence.Reading {
-        var reading = evidence(of: microphone)
-            .reading(ofWordsAt: times ?? [], after: evidence(of: microphone == .request ? .wake : .request))
-        if reading.origin == .room, !evidence(of: microphone).knowsTheDelay(ofWordsAt: times ?? []) { reading.origin = .unknown }
+    /// The sound proves somebody near only where the canceller follows the loudspeaker: `playsElsewhere`, another one plays too.
+    private func soundReading(ofWordsAt times: [UInt64]?, since began: UInt64?, from microphone: Microphone, playsElsewhere: Bool) -> VoiceEvidence.Reading {
+        let evidence = evidence(of: microphone), former = self.evidence(of: microphone == .request ? .wake : .request)
+        var reading = evidence.reading(ofWordsAt: times ?? [], since: began, after: former)
+        if playsElsewhere, !environment.hearsEveryOutput {
+            // Nor is what the capture did not hear silence.
+            if reading.origin != .loudspeaker { reading.origin = .unknown }
+            return reading
+        }
+        if reading.origin == .room, playsElsewhere || !evidence.knowsTheDelay(ofWordsAt: times ?? [], after: former) { reading.origin = .unknown }
         // Nobody near is proven, but there may have been nothing else to hear.
         if reading.origin.measured == nil, let times {
             reading.quiet = quiet(whileSaid: times.sorted().map { Double($0) / 1e9 })
@@ -303,10 +387,36 @@ final class MusicFilter: @unchecked Sendable {
             + "rhythm=\(number(reading.rhythm, "%.2f")) timed=\(timed) by=\(proof)\(doubt)", .info)
     }
 
+    // MARK: - What is forgotten
+
+    /// Who said these words is settled, and what a microphone that closed heard of them goes away. Any thread.
+    func decided(_ times: [UInt64]?, from microphone: Microphone) {
+        guard let last = times?.max() else { return }
+        queue.async { [self] in
+            judged[microphone] = max(judged[microphone] ?? 0, Double(last) / 1e9)
+            forgetWhatIsJudged()
+        }
+    }
+
+    /// The person left, the app quits, or the listening was turned off: nothing that was heard is left, and no last words are waited
+    /// for. `sparingARequest`: one that listens now, asked for by the shortcut, goes on. Any thread.
+    func forget(sparingARequest: Bool = false) {
+        flagLock.withLock { answers = [:] }
+        queue.async { [self] in
+            let spared = sparingARequest && isOpen(.request)
+            for microphone in [Microphone.request, .wake] where microphone == .wake || !spared { forget(microphone) }
+            abandoned = Set(lanes.values.filter { $0.microphone == .wake || !spared }.map(ObjectIdentifier.init))
+            guard !spared else { return }
+            reference.ring.clear()
+            forgetWhatTheCancellerHeard()
+            restIfNobodyListens()
+        }
+    }
+
     // MARK: - On the queue
 
     func opened(_ lane: MicrophoneLane) {
-        evidence(of: lane.microphone).clear()
+        forget(lane.microphone)
         lanes[ObjectIdentifier(lane)] = lane
         owner = lane
         reconsider()
@@ -316,6 +426,63 @@ final class MusicFilter: @unchecked Sendable {
         guard lanes.removeValue(forKey: ObjectIdentifier(lane)) != nil else { return }
         if owner === lane { owner = lanes.values.first }
         reconsider()
+        let microphone = lane.microphone, wasAbandoned = abandoned.remove(ObjectIdentifier(lane)) != nil
+        guard !isOpen(microphone) else { return }
+        forgetsInSilence()
+        guard !wasAbandoned else {
+            forget(microphone)
+            return restIfNobodyListens()
+        }
+        let closed = onWordsClock(environment.now())
+        closings[microphone] = closed
+        forgetWhatIsJudged()
+        environment.after(queue, Self.forgottenAfter) { [weak self] in
+            // Not of a later closing, which has its own time.
+            if let self, closings[microphone] == closed { forget(microphone) }
+        }
+    }
+
+    private func isOpen(_ microphone: Microphone) -> Bool { lanes.values.contains { $0.microphone == microphone } }
+
+    private func forget(_ microphone: Microphone) {
+        evidence(of: microphone).clear()
+        (closings[microphone], judged[microphone]) = (nil, nil)
+    }
+
+    /// With the last words judged, all of it. Where another microphone took over, or other words may still be on their way, only what
+    /// was judged: the rest may be the beginning of what is said next.
+    private func forgetWhatIsJudged() {
+        for (microphone, closed) in closings {
+            guard let judged = judged[microphone] else { continue }
+            guard lanes.isEmpty, closed - judged <= Self.endsWithin else {
+                evidence(of: microphone).forget(until: judged)
+                continue
+            }
+            // With what the microphone before this one heard of the same words.
+            for (microphone, before) in closings where before <= closed { forget(microphone) }
+        }
+    }
+
+    /// Only new sound takes the place of the oldest: with nothing playing any more, the last of a film would stay for as long as the
+    /// name is waited for.
+    private func forgetsInSilence() {
+        let since = environment.now()
+        quietSince = since
+        environment.after(queue, Self.forgottenAfter) { [weak self] in
+            guard let self, quietSince == since, isOff, !windowIsOpen, !isOpen(.request) else { return }
+            forget(.wake)
+            reference.ring.clear()
+            forgetWhatTheCancellerHeard()
+        }
+    }
+
+    /// Without making one that was never needed.
+    private func forgetWhatTheCancellerHeard() { if path != nil { room.forgetTheSound() } }
+
+    private func restIfNobodyListens() {
+        guard lanes.isEmpty, !isRecording, stopWatching != nil else { return }
+        turnOff("nobody listens")
+        rest()
     }
 
     /// Whether this microphone is the one to clean.
@@ -382,8 +549,10 @@ final class MusicFilter: @unchecked Sendable {
         lastSound = nil
         soundBegan = nil
         wasSilent = false
-        requestEvidence.clear()
-        windowEvidence.clear()
+        forget(.request)
+        forget(.wake)
+        reference.ring.clear()
+        forgetWhatTheCancellerHeard()
         reference.silence.leftUnwatched(at: onWordsClock(environment.now()))
         updateTimer()
     }
@@ -547,6 +716,7 @@ final class MusicFilter: @unchecked Sendable {
         lastAudio = -.infinity
         // What was waiting for the reference goes on without it.
         for lane in lanes.values { lane.pump() }
+        forgetsInSilence()
         let numbers = wasOn.map { " for=\(String(format: "%.1f", environment.now() - $0)) s \(tally.summary)" } ?? ""
         environment.log("music filter off reason=\(reason)\(numbers)", level)
     }

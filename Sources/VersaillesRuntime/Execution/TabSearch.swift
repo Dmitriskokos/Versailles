@@ -93,7 +93,9 @@ public struct TabSearch: Sendable {
     static let listQuiet = Duration.milliseconds(60)
     /// A list that keeps what it had may not have been narrowed yet.
     static let unchangedQuiet = Duration.milliseconds(250)
-    /// On Windows, rows that do not answer to the name say that it was not: a browser that just opened takes this long at most.
+    /// On Windows, a list as long as before with rows that do not answer to the name may not have been narrowed, even if
+    /// it changed, as when a page takes its title: a browser that just opened takes this long at most. A shorter list was
+    /// narrowed, whatever its titles say: a browser also finds a tab by its address.
     static let wholeListLimit = Duration.milliseconds(1_500)
     static let confirmLimit = Duration.milliseconds(700)
     /// A change of tab waits this long for the title: a sleeping tab loads before it names itself.
@@ -153,7 +155,7 @@ public struct TabSearch: Sendable {
         // Already open: pressing the item again would close it. What is typed there is replaced.
         let wasOpen = before.map(Self.isSearchField) ?? false
         if !wasOpen {
-            let pressed = await menu.pressMenuItem(titledAnyOf: Self.titles, in: app, timeout: Self.menuTimeout)
+            let pressed = try await menu.pressMenuItem(titledAnyOf: Self.titles, in: app, timeout: Self.menuTimeout)
             guard pressed != .notPressed else { return .noMenu }
         }
 
@@ -213,7 +215,7 @@ public struct TabSearch: Sendable {
                 try await clock.sleep(Self.step)
             }
             guard let now = await surface.rows(listedWith: opened, in: app), await surface.isInFront(app),
-                  now.contains(chosen), system == .mac || now.indices.contains(index) && now[index] == chosen else { return .focusLost }
+                  now.contains(chosen), system != .windows || now.indices.contains(index) && now[index] == chosen else { return .focusLost }
             try await send(.press(Self.key("return")))
             return try await isInFront(chosen, field: opened, closing: closing, in: app) ? .switched : .unconfirmed
         } catch is CancellationError {
@@ -239,7 +241,7 @@ public struct TabSearch: Sendable {
                 last = rows
                 changed = now
             }
-            if system == .windows, last == old, now - typed < Self.wholeListLimit,
+            if system == .windows, last.count >= old.count, now - typed < Self.wholeListLimit,
                !last.allSatisfy({ TabStrip.score(title: $0, name: name) > 0 }) { continue }
             if now - changed >= (last == old ? Self.unchangedQuiet : Self.listQuiet) { return last }
             if now - typed >= Self.listLimit { return last }

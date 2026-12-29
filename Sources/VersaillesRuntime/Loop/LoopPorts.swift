@@ -9,7 +9,10 @@ import VersaillesProviders
 
 /// The snapshot and optional image returned by an `Observer`.
 public struct ObservationUpdate: Sendable {
-    public var snapshot: AccessibilitySnapshot
+    public var snapshot: AccessibilitySnapshot {
+        didSet { reading = GateReading() }
+    }
+    var reading = GateReading()
     public var image: ImagePayload?
     public var changeRatio: Double?
     /// Indicates that element references from the previous snapshot should no longer be trusted.
@@ -180,6 +183,12 @@ public struct RoutingContext: Sendable {
     /// What the loop knows of this request and the list does not say, told beside `plannerNote`. Nothing went wrong, so it makes
     /// the model neither think nor see the picture.
     public var plannerHint: String? = nil
+    /// Evidence for the play button that a bare resume would press.
+    var videoPlayback = VideoPlayback.noButton
+    /// The programs a pause of the app is held to (`PendingPause`). Read for a bare "continua" only.
+    var mediaKeyPause: MediaKeyPause?
+    /// A player of the person that is open. Read only for "continua" said alone.
+    var openPlayer: OpenPlayer?
     /// The line of the last request of an earlier turn, only while `RecentRequest.window` has not passed since it ran:
     /// "mais", "de novo" then do it again. Nil otherwise, and on every round after the first.
     public var recentRequestLine: String? = nil
@@ -323,7 +332,10 @@ public extension TurnRouter {
 /// safety classification (own UI, shell surface, secure field, security dialog and similar)
 /// is derived inside the safety adapter so upstream wiring cannot silently drop a boolean.
 public struct StepGateContext: Sendable {
-    public var snapshot: AccessibilitySnapshot?
+    public var snapshot: AccessibilitySnapshot? {
+        didSet { reading = GateReading() }
+    }
+    var reading = GateReading()
     public var focusedApp: AppRef?
     public var elementOwner: AppRef?
     public var focusedElement: ObservedFocusedElement?
@@ -370,6 +382,11 @@ public struct StepGateContext: Sendable {
     public var frontApplicationWasOpenedByThisRequest = false
     /// The last Cmd+C of this request was there (`SessionCoordinator`, never the model).
     public var frontApplicationWasCopiedFromByThisRequest = false
+    /// The request names it, after a verb that closes, by a name that finds it among the installed applications.
+    public var frontApplicationWasNamedToClose = false
+    /// Of a drag: the element that was hit where it starts, and the frame of every screen.
+    public var dragStartElementID: ElementID?
+    public var screens: [Rect] = []
     /// A password manager or a terminal was in front in the last minute (`TargetContext.followsSensitiveApplication`).
     public var followsSensitiveApplication = false
     /// The address of the link the step presses, read just now (`StepGateContextEnrichment.linkAddress`).
@@ -551,9 +568,19 @@ public protocol StepGate: Sendable {
     /// Whether `step` may act on a screen the model has not seen (`StepByName`): only what nobody is ever asked about, whatever the person
     /// said and chose in Ajustes. Nothing is allowed or recorded by it. A gate that does not tell (the default) lets none.
     func runsUnseen(_ step: ActionStep, context: StepGateContext) async -> Bool
+
+    /// Decides now unless a model step needs the rest of the page. Nil defers the decision until after that wait.
+    func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision?
+    /// `step` was carried out, whether it was asked about or not.
+    func ran(_ step: ActionStep) async
 }
 
 extension StepGate {
+    public func ran(_ step: ActionStep) async {}
+
+    public func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision? {
+        await evaluate(step: step, context: context)
+    }
     public func lineBreaks(typedBy step: ActionStep, context: StepGateContext) async -> LineBreakRule { LineBreakRule() }
     public func runsUnseen(_ step: ActionStep, context: StepGateContext) async -> Bool { false }
 }
@@ -631,6 +658,8 @@ public protocol StepExecutor: Sendable {
         openURLWith: AppRef?,
         scrollPoint: Point?
     ) async -> ActionExecutionResult
+    /// Called as the gate checks a step: what is under the points it names, for the executor to hold it to.
+    func noteWindows(under step: ActionStep) async
     /// Returns once no drawn cursor is left from an earlier step: asked before the safety check of the next one.
     func pointerGone() async
 
@@ -673,6 +702,9 @@ public protocol StepExecutor: Sendable {
 public extension StepExecutor {
     /// Default for executors that ask the application nothing.
     func selection(in list: ScreenElement) async -> ElementSelection? { nil }
+
+    /// Default for executors that hold a step to no window.
+    func noteWindows(under step: ActionStep) async {}
 
     /// Default for executors that check neither where a drag ends nor the application in front.
     func executeStep(
@@ -770,6 +802,8 @@ public protocol StopOnlyListening: Sendable {
     func open(locale: String, during activity: StopListeningActivity) async -> AsyncStream<ContinuousVoiceCommand>
     /// A question waits on the screen: until this is nil again, an answer counts without the name before it.
     func expectAnswer(_ question: ExpectedAnswer?) async
+    /// The pill said how to answer the question `id`: what was said until then is no part of the next answer.
+    func hintWasShown(for id: UUID) async
     /// Whether it really hears now. False when the microphone or the recognizer could not open.
     var isListening: Bool { get async }
     /// Closes the microphone and ends the stream. Idempotent, also while `open` is still under way.
@@ -790,12 +824,14 @@ public enum StopListeningActivity: Hashable, Sendable {
 
 /// The question on the screen, for the microphone that hears its answer.
 public struct ExpectedAnswer: Hashable, Sendable {
+    /// Which question it is: an answer goes back to it, and to no other.
+    public var id: UUID?
     /// What the assistant reads out while the question waits; nil when it says nothing.
     public var aloud: String?
     /// What it asks to do to an item, which said back answers it.
     var act: ItemAct?
 
-    public init(aloud: String? = nil) { self.aloud = aloud }
+    public init(id: UUID? = nil, aloud: String? = nil) { (self.id, self.aloud) = (id, aloud) }
 }
 
 /// An answer to the question on the screen, as the stop-only microphone heard it.
@@ -806,19 +842,41 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var isByName: Bool
     /// The earliest it may have begun, the name included.
     public var began: ContinuousClock.Instant
+    /// Neither the recognizer nor the microphone says when, or what they say cannot be: `began` is only told by when the words were
+    /// written.
+    public var isGuessed: Bool
+    /// When its last word ended; nil when nobody says.
+    public var ended: ContinuousClock.Instant?
     /// When each of its words was said, the name included, and when the last one ended (`Transcript.wordTimes`); nil when the recognizer does not say.
     public var wordTimes: [UInt64]?
+    /// When its first word began, on the same clock (`Transcript.earliestStart`).
+    public var earliestStart: UInt64?
+    /// As `Transcript.wasRaised`.
+    public var wasRaised = false
+    /// Sooner than `began`, when the words may be of a voice heard before the one they were dated by.
+    public var mayHaveBegun: ContinuousClock.Instant?
+    /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
+    public var question: UUID?
+    /// Whoever takes it says when a refusal in it is noted.
+    public var ticket: WordsOnTheirWay.Ticket?
 
-    public init(words: String, isByName: Bool, began: ContinuousClock.Instant, wordTimes: [UInt64]? = nil) {
+    public init(words: String, isByName: Bool, began: ContinuousClock.Instant, ended: ContinuousClock.Instant? = nil, isGuessed: Bool = false,
+                wordTimes: [UInt64]? = nil, earliestStart: UInt64? = nil, question: UUID? = nil) {
         self.words = words
         self.isByName = isByName
         self.began = began
+        self.ended = ended
+        self.isGuessed = isGuessed
         self.wordTimes = wordTimes
+        self.earliestStart = earliestStart
+        self.question = question
     }
 }
 
 extension StopOnlyListening {
     public func expectAnswer(_ question: ExpectedAnswer?) async {}
+
+    public func hintWasShown(for id: UUID) async {}
 
     public func close(leavingItFor next: MicrophoneHandover) async { await close() }
 
@@ -845,9 +903,15 @@ public protocol VoiceIO: Sendable {
     func speak(_ text: String, voice: String?, locale: String) async throws
     /// Stops any in-flight speech playback immediately.
     func stopSpeaking() async
+    /// Whether its microphone is open. A session that takes its words from `events` hears a "pare" and an answer there, and
+    /// needs no other one only while it is.
+    var isListening: Bool { get }
 }
 
 extension VoiceIO {
+    /// For who keeps it open through the whole session.
+    public var isListening: Bool { true }
+
     /// Default error source for conformers that never fail while listening: a stream
     /// that simply never yields, so consumers can subscribe unconditionally.
     public var errors: AsyncStream<VersaillesError> {

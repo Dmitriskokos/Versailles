@@ -211,7 +211,8 @@ public enum RiskClassifier {
         guard let app else { return false }
         if let bundle = normalizedBundleIdentifier(app.bundleID), isInstallerOfWindows(bundle, window: window) { return true }
         if let bundle = normalizedBundleIdentifier(app.bundleID),
-           installerBundleIdentifiers.contains(bundle) || bundle.hasPrefix("com.apple.installassistant") || bundle.split(separator: ".").contains(where: {
+           installerBundleIdentifiers.contains(bundle) || KnownApplications.isInstaller(bundle)
+               || bundle.hasPrefix("com.apple.installassistant") || bundle.split(separator: ".").contains(where: {
                $0.hasPrefix("installer") || $0.hasSuffix("installer") && !$0.hasSuffix("uninstaller")
            }) { return true }
         let name = RequestIntent.words(SafetyTextAnalysis.normalized(app.name))
@@ -300,12 +301,13 @@ public enum RiskClassifier {
 
     /// Whether `application` is an installer or one of those tools: what is pressed in it is no ordinary button.
     static func changesTheSystem(_ application: String?) -> Bool {
-        normalizedBundleIdentifier(application).map { installerBundleIdentifiers.contains($0) || isInstallerOfWindows($0) || isSystemTool($0) } ?? false
+        normalizedBundleIdentifier(application).map {
+            installerBundleIdentifiers.contains($0) || KnownApplications.isInstaller($0) || isInstallerOfWindows($0) || isSystemTool($0)
+        } ?? false
     }
 
     private static func isSystemTool(_ bundle: String) -> Bool {
-        systemToolBundleIdentifiers.contains(bundle)
-            || KnownApplications.isExecutable(bundle, in: KnownApplications.systemToolExecutableNames)
+        systemToolBundleIdentifiers.contains(bundle) || KnownApplications.isSystemTool(bundle)
     }
 
     /// Why an open-application step needs a confirmation even at low risk, or nil.
@@ -411,7 +413,10 @@ public enum RiskClassifier {
         if !SecretPatternMatcher.paymentCardMatches(in: payload).isEmpty {
             return (.high, [.sensitiveDataInput])
         }
-        if containsGovernmentIDOrSensitiveTerm(payload), isConnectedField(context) {
+        // "Como renovar o passaporte" in a search box, with no number at all, is a question about a document and not its data.
+        let onlySearchesAboutIt = SafetyTextAnalysis.isSearchField(context.target.element) && context.target.sensitiveFlows.isEmpty
+            && !payload.contains(where: \.isNumber)
+        if containsGovernmentIDOrSensitiveTerm(payload), isConnectedField(context), !onlySearchesAboutIt {
             return (.high, [.sensitiveDataInput])
         }
         if containsPersonalData(payload), isConnectedField(context) {
@@ -420,7 +425,7 @@ public enum RiskClassifier {
         return (.low, [])
     }
 
-    private static func classifyShellInput(
+    static func classifyShellInput(
         step: ActionStep,
         context: SafetyContext,
         policy: SafetyPolicy
@@ -480,7 +485,7 @@ public enum RiskClassifier {
         if SafetyTextAnalysis.isPaste(combo) {
             return classifyPaste(context: context)
         }
-        if SafetyTextAnalysis.isCopy(combo) {
+        if SafetyTextAnalysis.isCopy(combo) || (context.target.isPasswordManagerSurface && SafetyTextAnalysis.isCut(combo)) {
             if SafetyTextAnalysis.isSecureTextField(context.target) || context.target.isPasswordManagerSurface {
                 return (.blocked, [.secretExfiltration])
             }
@@ -538,10 +543,10 @@ public enum RiskClassifier {
         }
     }
 
-    /// On Windows Alt+← leaves the page from inside a field of it, where on the Mac the same keys only move the cursor: what is written there
+    /// On Windows and on Linux Alt+← leaves the page from inside a field of it, where on the Mac the same keys only move the cursor: what is written there
     /// goes with it. The words of a search may be written again.
     private static func losesWhatWasWritten(_ target: TargetContext) -> Bool {
-        target.system == .windows && target.isInsidePage && isTextInput(target.element) && target.element?.value?.isEmpty == false
+        target.system != .mac && target.isInsidePage && isTextInput(target.element) && target.element?.value?.isEmpty == false
             && !SafetyTextAnalysis.isSearchField(target.element)
     }
 
@@ -682,7 +687,10 @@ public enum RiskClassifier {
 
         let fullText = SafetyTextAnalysis.elementText(context.target.element)
         // The name of an e-mail, a song or a file is content: a word in it ("enviado", "compra") is no command.
-        let text = ItemName.isName(context.target.element) ? "" : fullText
+        let written = ItemName.isName(context.target.element) ? "" : fullText
+        // Only a transfer of money is a payment: of the other kind, the verb says nothing and the rest of the name is judged as ever.
+        let movesThings = movesThingsOnly(written)
+        let text = movesThings ? SecretPatternMatcher.replacingMatches(pattern: #"\btransf(?:er|ir)\w*"#, in: written, template: " ").text : written
         let settingsText = elementAndWindowText(context)
         let flows = context.target.sensitiveFlows
 
@@ -693,7 +701,7 @@ public enum RiskClassifier {
             return (.high, [.sharing])
         }
 
-        if containsAny(fullText, [
+        if (context.target.isPasswordManagerSurface && SafetyTextAnalysis.isCutControl(context.target.element)) || containsAny(fullText, [
             "copy password", "copiar senha", "copy token", "copiar token", "reveal password", "mostrar senha",
         ]) {
             return (.blocked, [.secretExfiltration])
@@ -755,7 +763,7 @@ public enum RiskClassifier {
             "apagar dados", "apagar os dados", "apagar todos os dados", "excluir dados", "excluir os dados", "excluir todos os dados",
             "delete data", "delete all data", "erase data", "erase all data", "erase all content",
             "clear browsing data",
-        ]) || context.target.system == .windows && containsAny(text, ["permanently delete"]) {
+        ]) || context.target.system != .mac && containsAny(text, ["permanently delete"]) {
             return (.high, [.permanentDelete])
         }
 
@@ -771,7 +779,7 @@ public enum RiskClassifier {
             // "pedir" as in ordering food or goods.
             "pedir agora", "pedir ja", "peca agora", "peca ja", "pedir de novo", "pedir novamente", "pedir comida",
             "order now", "reorder",
-        ]) || ActionVerbs.opens(context.target.element, with: .pay) || isBareOrderLabel(context.target.element)
+        ]) || !movesThings && ActionVerbs.opens(context.target.element, with: .pay) || isBareOrderLabel(context.target.element)
             || signs(context.target.element) || offersMoney(context.target.element) || cancelsWhatIsBooked(context.target.element) || (paymentFlow && containsAny(text, ["accept", "aceitar", "confirm", "confirmar"])) {
             return (.high, flows.contains(.banking) ? [.payment] : [.payment, .purchase])
         }
@@ -837,6 +845,10 @@ public enum RiskClassifier {
             || ActionVerbs.opens(context.target.element, with: .install) {
             return (.high, [.install])
         }
+
+        // "Cadastre-se", "Concluir": beside what was filled in, they send it.
+        if !ignoring.contains(.send), context.target.isInAFilledForm, PlainForm.signsUp(context.target.element), !context.target.opensAnotherPage,
+           flows.isSubset(of: [.messaging, .sensitiveForm]) { return (.medium, [.send]) }
 
         if !ignoring.contains(.submit), containsAny(text, ["submit", "sign up", "cadastrar", "register", "registrar"]) {
             return flows.contains(.sensitiveForm) ? (.high, [.submit]) : (.medium, [.submit])
@@ -1031,7 +1043,7 @@ public enum RiskClassifier {
     ]
 
     /// Verbs that move money when said next to an amount or a money word.
-    private static let moneyMoverTerms: [String] = [
+    static let moneyMoverTerms: [String] = [
         "send", "enviar", "envie", "envia", "mandar", "mande", "manda", "transferir", "transfer", "pay", "pagar",
         "withdraw", "sacar", "depositar", "deposit", "doar", "donate", "tip", "gorjeta",
     ]
@@ -1041,6 +1053,24 @@ public enum RiskClassifier {
 
     /// Whether `text` (normalized) names an amount of money.
     static func namesAnAmount(_ text: String) -> Bool { SecretPatternMatcher.containsMatch(regex: moneyAmountRegex, in: text) }
+
+    /// "Transferir arquivos", "Transferência de dados", "Transfer call": what is moved is a file, a photo, data or a call, and no money
+    /// and no other payment is named. Who receives it says nothing: "Transferir para Dados Ltda" moves money.
+    static func movesThingsOnly(_ text: String) -> Bool {
+        let figures = TextNormalizer.normalizeNumberWords(text)
+        let words = RequestIntent.words(figures)
+        let verbs = words.indices.filter { PurchaseClick.moving.contains(words[$0]) }
+        let priced = SafetyTextAnalysis.withoutZeroPrices(figures, setApart: true)
+        return !verbs.isEmpty && verbs.allSatisfy { PurchaseClick.movesAThing(words, at: $0) }
+            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(priced) && !namesMoney(priced) && !ChargeNotice.isWarned(by: text)
+    }
+
+    /// Money, a balance, or what is kept and spent as money, with no amount needed.
+    static func namesMoney(_ text: String) -> Bool { containsAny(text, moneyWords + keptAsMoney) }
+    private static let keptAsMoney = [
+        "pix", "ted", "saldo", "balance", "valor", "valores", "quantia", "fundos", "funds", "credito", "creditos", "credit", "credits",
+        "pontos", "points", "milhas", "miles",
+    ]
 
     /// Review item N1. An amount makes a button a payment; anything else with a price (a product link, a size or
     /// shipping option) needs a verb that moves money too. A money word always needs such a verb.

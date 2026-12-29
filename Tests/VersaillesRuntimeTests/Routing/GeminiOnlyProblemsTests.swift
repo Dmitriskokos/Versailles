@@ -84,11 +84,87 @@ struct GeminiOnlyProblemsTests {
     func aLimitAndARefusedKeyHaveTheirOwnDecisionSentence(_ languages: [String]) {
         let limit = SpokenMessages.DecisionProblem(failure: VersaillesError.http(status: 429, bodyPreview: ""))
         let key = SpokenMessages.DecisionProblem(failure: VersaillesError.http(status: 401, bodyPreview: ""))
+        let timeout = SpokenMessages.DecisionProblem(failure: VersaillesError.timeout)
         let other = SpokenMessages.DecisionProblem(failure: VersaillesError.network("off"))
-        let sentences = [limit, key, other].map {
+        #expect(timeout == .timedOut)
+        let sentences = [limit, key, timeout, other].map {
             SpokenMessages.decisionUnavailable($0, preferredLanguages: languages)
         }
-        #expect(Set(sentences).count == 3)
+        #expect(Set(sentences).count == 4)
+    }
+
+    /// A down decision service (5xx) is told as down, like the text model's sentence:
+    /// never "check the key". One test per status, pt and en.
+    @Test(arguments: [500, 502, 503, 504])
+    func aDecisionServiceThatIsDownSaysSoForEachServerStatus(_ status: Int) {
+        let problem = SpokenMessages.DecisionProblem(failure: VersaillesError.http(status: status, bodyPreview: ""))
+        #expect(problem != .failed)
+        let pt = SpokenMessages.decisionUnavailable(problem, preferredLanguages: ["pt-BR"])
+        let en = SpokenMessages.decisionUnavailable(problem, preferredLanguages: ["en-US"])
+        #expect(pt.contains("fora do ar"))
+        #expect(!pt.contains("chave"))
+        #expect(en.contains("is down right now"))
+        #expect(!en.contains("key"))
+    }
+
+    /// A refused text request (400) has its own sentence, pointing at the model setting:
+    /// the generic "service did not answer as expected" is never said for it.
+    @Test(arguments: [["pt-BR"], ["en-US"]])
+    func aRefusedTextRequest400SaysToCheckTheModel(_ languages: [String]) {
+        let said = SpokenMessages.textModelFailure(
+            VersaillesError.http(status: 400, bodyPreview: ""), preferredLanguages: languages)
+        #expect(said != nil)
+        if languages == ["pt-BR"] {
+            #expect(said?.contains("O modelo de texto recusou o pedido") == true)
+            #expect(said?.contains("Confira o modelo") == true)
+            #expect(said?.contains("provedor") == false)
+        } else {
+            #expect(said?.contains("The text model refused the request") == true)
+            #expect(said?.contains("Check the model") == true)
+            #expect(said?.contains("provider") == false)
+        }
+    }
+
+    @Test(arguments: [
+        "context_length_exceeded",
+        "prompt is too long: 215337 tokens > 200000 maximum",
+        "maximum context length exceeded",
+        "Request exceeds the maximum allowed number of bytes",
+        "image data too large",
+    ])
+    func anOversizedTextRequestAsksForAShorterOne(_ body: String) {
+        let error = VersaillesError.http(status: 400, bodyPreview: body)
+        let pt = SpokenMessages.textModelFailure(error, preferredLanguages: ["pt-BR"])
+        let en = SpokenMessages.textModelFailure(error, preferredLanguages: ["en-US"])
+        #expect(pt == "O pedido ficou grande demais para o modelo de texto. Tente um pedido menor.", "body: \(body)")
+        #expect(en == "The request was too long for the text model. Try a shorter one.", "body: \(body)")
+    }
+
+    @Test(arguments: [
+        "content_policy_violation",
+        #"{"error":{"code":"content_filter","message":"Your request was rejected as a result of our safety system."}}"#,
+        "output blocked by safety filter",
+    ])
+    func aRefusedContentSaysTheContentWasNotAccepted(_ body: String) {
+        let error = VersaillesError.http(status: 400, bodyPreview: body)
+        let pt = SpokenMessages.textModelFailure(error, preferredLanguages: ["pt-BR"])
+        let en = SpokenMessages.textModelFailure(error, preferredLanguages: ["en-US"])
+        #expect(pt == "O modelo de texto não aceitou esse conteúdo.", "body: \(body)")
+        #expect(en == "The text model did not accept this content.", "body: \(body)")
+    }
+
+    @Test(arguments: [
+        "You have reached your organization spend limit",
+        #"{"error":{"details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+        // A limit the person set in the Claude console comes as a 400, told apart only by these words.
+        #"{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified API usage limits."}}"#,
+        #"{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified workspace API usage limits."}}"#,
+    ])
+    func aSpendLimitUsesTheExistingLimitSentence(_ body: String) {
+        let error = VersaillesError.http(status: 400, bodyPreview: body)
+        let said = SpokenMessages.textModelFailure(error, preferredLanguages: ["pt-BR"])
+        let limit = SpokenMessages.textModelFailure(VersaillesError.http(status: 429, bodyPreview: ""), preferredLanguages: ["pt-BR"])
+        #expect(said == limit, "body: \(body)")
     }
 
     private let screen = AccessibilitySnapshot(
@@ -107,7 +183,7 @@ struct GeminiOnlyProblemsTests {
         let stream = try #require(try await engine.continuePlanner(transcript: said, context: context))
         var steps: [PlannedStep] = []
         for try await step in stream { steps.append(step) }
-        guard case let .control(.cannot(reason))? = steps.first, steps.count == 1 else {
+        guard case let .control(.appCannot(reason))? = steps.first, steps.count == 1 else {
             Issue.record("got \(steps)")
             return
         }

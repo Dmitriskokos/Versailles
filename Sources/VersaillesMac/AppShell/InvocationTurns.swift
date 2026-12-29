@@ -32,6 +32,8 @@ extension InvokedRouter: InvocationFastPathProviding {
 
 public protocol InvocationTurnCoordinating: Sendable {
     func runTurn(transcript: Transcript) async
+    /// `transcript` was sent, and runs once the panel lets go of the keyboard. By default nobody waits for it.
+    func isComing(_ transcript: Transcript)
     /// Runs a clause said while the shortcut was held, as a turn of its own, and says whether the session ignored it.
     /// By default it runs `runTurn` and the clause counts as handled.
     func runClauseTurn(transcript: Transcript) async -> InvocationClauseEnding
@@ -54,18 +56,27 @@ public protocol InvocationTurnCoordinating: Sendable {
     func beginSpeech(handsOverPartials: Bool) async
     /// The speech was given up before it became a request: everything started for it ends now, model call included.
     func cancelSpeech() async
+    /// Whether words said with the shortcut held were measured to come out of this computer. False by default.
+    func isFromThisComputer(_ transcript: Transcript) async -> Bool
+    /// A command of `transcript` went on before all of `verdict` came: no question of it is asked before that.
+    func holdQuestions(of transcript: UUID, for verdict: ComputerVerdict) async
     /// A question waits on the screen: what is said now may be its answer. False by default.
     var isAsking: Bool { get async }
     /// "Para" in a conversation with nothing running: "Which one: …?" does not wait any more.
     func dropWhichOne() async
     /// A stop in a conversation that asked for nothing: what was asked elsewhere, as a typed request, stops. False when nothing was.
     func stopWhatWasAskedElsewhere() async -> Bool
+    /// What the last turn did is undone, with what it went on with, if it ran one of `transcripts`. False when nothing was, or not all of it.
+    func takeBackTurn(of transcripts: [UUID]) async -> Bool
 }
 
 extension InvocationTurnCoordinating {
+    public func isFromThisComputer(_ transcript: Transcript) async -> Bool { false }
+    public func holdQuestions(of transcript: UUID, for verdict: ComputerVerdict) async {}
     public var isAsking: Bool { get async { false } }
     public func dropWhichOne() async {}
     public func stopWhatWasAskedElsewhere() async -> Bool { false }
+    public func takeBackTurn(of transcripts: [UUID]) async -> Bool { false }
     public func speculate(partial: Transcript) async {}
     public func beginSpeech(handsOverPartials: Bool) async {}
     public func cancelSpeech() async {}
@@ -82,6 +93,8 @@ extension InvocationTurnCoordinating {
     public func interrupt(source: InterruptSource) async {
         await interrupt()
     }
+
+    public func isComing(_ transcript: Transcript) {}
 
     public func runClauseTurn(transcript: Transcript) async -> InvocationClauseEnding {
         await runTurn(transcript: transcript)
@@ -112,8 +125,13 @@ public struct InvocationCoordinatorAdapter: InvocationTurnCoordinating {
 
     public init(session: SessionCoordinator) { self.session = session }
 
+    public func isComing(_ transcript: Transcript) { session.isComing(transcript) }
+    public func isFromThisComputer(_ transcript: Transcript) async -> Bool { await session.isFromThisComputer(transcript) }
+    public func holdQuestions(of transcript: UUID, for verdict: ComputerVerdict) async { await session.holdQuestions(of: transcript, for: verdict) }
+
     public var isAsking: Bool { get async { await session.isAsking } }
     public func dropWhichOne() async { await session.dropWhichOne() }
+    public func takeBackTurn(of transcripts: [UUID]) async -> Bool { await session.takeBackTurn(of: transcripts) }
 
     public func stopWhatWasAskedElsewhere() async -> Bool {
         switch await session.state {
@@ -204,12 +222,20 @@ public struct HeldSpeechOverlay: Overlay {
         await base.requestConfirmation(request)
     }
 
+    public func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
+        await base.requestConfirmation(request, onScreen: onScreen)
+    }
+
     public func showConfirmationHint(_ text: String) async {
         await base.showConfirmationHint(text)
     }
 
     public func inviteSpokenAnswer(_ text: String?, to question: UUID) async {
         await base.inviteSpokenAnswer(text, to: question)
+    }
+
+    public func giveMoreTime(to question: UUID, until deadline: Date) async {
+        await base.giveMoreTime(to: question, until: deadline)
     }
 
     /// Held, the listening pill stays the only one: it shows the answer whole, as any other words of the session.

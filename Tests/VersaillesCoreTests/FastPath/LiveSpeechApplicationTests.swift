@@ -191,12 +191,16 @@ struct LiveSpeechApplicationTests {
         #expect(whole.text == "Abre o Ardia, entra no YouTube e coloca Lumière.")
     }
 
-    @Test func aFinalThatNamesAnotherAppStillStopsAsACorrection() {
+    @Test func aFinalThatNamesAnotherAppGoesOnInItsPlace() {
         var (coordinator, advance) = makeCoordinator()
         _ = coordinator.ingest(transcript("Abre o Ardia, entra no YouTube"))
         advance(.milliseconds(300))
         _ = coordinator.poll()
         let final = coordinator.ingest(transcript("Abre o Notas, entra no YouTube e coloca Lumière.", final: true))
-        guard case .corrected? = final.first?.kind else { Issue.record("a different app was not surfaced: \(final)"); return }
+        guard case let .finalTurn(whole)? = final.first?.kind else { Issue.record("the request stopped: \(final)"); return }
+        #expect(whole.text == "Abre o Notas, entra no YouTube e coloca Lumière.")
+        #expect(whole.replacedOpening?.name == "Ardia")
+        // The app opened by mistake may still be waiting its turn: it leaves the queue (`InvocationLiveSpeech`).
+        #expect(final.first?.undoesWhatRan == true)
     }
 }

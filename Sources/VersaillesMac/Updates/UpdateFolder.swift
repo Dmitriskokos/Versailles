@@ -224,16 +224,56 @@ enum DiskImage {
         let path = mount.path(percentEncoded: false)
         guard run(["attach", image.path(percentEncoded: false), "-nobrowse", "-noautoopen", "-readonly", "-noverify", "-quiet",
                    "-mountpoint", path]) else { throw UpdateInstallError.imageDidNotOpen }
-        defer {
-            // The system may still be looking at a disk that just showed up.
-            var closed = false
-            for _ in 0..<5 where !closed {
-                closed = run(["detach", path, "-quiet"])
-                if !closed { usleep(300_000) }
-            }
-            if !closed { _ = run(["detach", path, "-force", "-quiet"]) }
-        }
+        // The disk is read at the time of closing: while it is mounted here, its number is this image's.
+        defer { close(image, disk: disk(mountedAt: mount), folder: path) }
         try use(mount)
+    }
+
+    /// By its disk, not by the folder: a try that unmounts and cannot eject leaves the folder as no mount point, so
+    /// every later try by the folder fails and the image stays attached. A disk number goes to another disk once this
+    /// one is gone: after a refusal it is only used again while it is still this image's.
+    private static func close(_ image: URL, disk: String?, folder: String) {
+        let target = disk ?? folder
+        // The system may still be looking at a disk that just showed up.
+        for _ in 0..<5 {
+            if run(["detach", target, "-quiet"]) { return }
+            usleep(300_000)
+            if let disk, !holds(image, disk) { return }
+        }
+        _ = run(["detach", target, "-force", "-quiet"])
+    }
+
+    /// Whether the disk is still one of this image's. Not knowing counts as no: nothing else is ever pushed out.
+    private static func holds(_ image: URL, _ disk: String) -> Bool {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        process.arguments = ["info", "-plist"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return false }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard let information = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let images = information["images"] as? [[String: Any]] else { return false }
+        // The system writes the address in full, with `/private` in front.
+        let address = image.resolvingSymlinksInPath().path
+        return images.contains { entry in
+            guard let path = entry["image-path"] as? String,
+                  URL(fileURLWithPath: path).resolvingSymlinksInPath().path == address else { return false }
+            return (entry["system-entities"] as? [[String: Any]])?.contains { $0["dev-entry"] as? String == disk } == true
+        }
+    }
+
+    /// The disk mounted on this folder. Nil when nothing is: never the disk the folder itself sits on.
+    private static func disk(mountedAt folder: URL) -> String? {
+        var volume = statfs()
+        guard statfs(folder.path(percentEncoded: false), &volume) == 0 else { return nil }
+        func text<Field>(_ field: Field) -> String {
+            withUnsafeBytes(of: field) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        }
+        let disk = text(volume.f_mntfromname)
+        return text(volume.f_mntonname).hasSuffix("/" + folder.lastPathComponent) && disk.hasPrefix("/dev/disk") ? disk : nil
     }
 
     private static func run(_ arguments: [String]) -> Bool {

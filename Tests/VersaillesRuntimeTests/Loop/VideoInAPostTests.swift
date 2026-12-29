@@ -38,6 +38,8 @@ private actor Feed: Observer {
     private var generation = 0
     /// How many times the screen was read with its picture, which only a model looks at.
     private(set) var pictures = 0
+    /// How many there were when the pointer last moved.
+    var picturesBeforeThePointer: Int?
 
     init() {
         (posts[0].top, posts[0].height) = (90, 330)
@@ -62,6 +64,7 @@ private actor Feed: Observer {
     private func act(_ action: Action) {
         switch action {
         case let .moveMouse(point):
+            picturesBeforeThePointer = pictures
             (hover, resting) = (video(at: point), nil)
             playing.subtract(playsUnderThePointer)
             if let hover, playsUnderThePointer.contains(hover) { playing.insert(hover) }
@@ -201,6 +204,7 @@ struct VideoInAPostTests {
         let playing: Bool?
         func isAudioPlaying() async -> Bool? { playing }
         func isAnySoundPlaying() async -> Bool? { playing }
+        func isInACall() async -> Bool? { false }
     }
 
     private struct Session {
@@ -428,16 +432,19 @@ struct VideoInAPostTests {
     }
 
     /// With no button even under the pointer, a click plays it; nothing else is guessed.
-    @Test func aVideoWithNoButtons() async {
+    @Test func aVideoWithNoButtons() async throws {
         let session = Session()
         await session.feed.set { $0.isBare = true }
         await session.say("Dá play no vídeo do Caio")
         #expect(await session.feed.done == ["play 2"])
+        await session.feed.set { $0.picturesBeforeThePointer = nil }
         await session.say("Coloca o vídeo do Caio em tela cheia")
         #expect(await session.feed.done == ["play 2"])
         #expect(await session.router.askedModel == 1)
-        // The model that looks for its button gets the picture.
-        #expect(await session.feed.pictures == 3)
+        // The model that looks for its button gets the picture, taken after the pointer went there. A total would also count the
+        // screen the request starts from, which it reads or takes over from the click before it, as the scheduler has it.
+        let before = try #require(await session.feed.picturesBeforeThePointer)
+        #expect(await session.feed.pictures == before + 1)
     }
 
     /// Nobody in sight has it: the words are what they were, and the pointer stays where it is.

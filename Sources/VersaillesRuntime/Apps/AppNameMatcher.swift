@@ -103,6 +103,8 @@ public struct AppNameMatcher: Sendable {
         var viaLabel = false
     }
 
+    let nameLengths: [String: Set<Int>]
+    private let wholeNames: Set<String>
     private let indexedApps: [IndexedApp]
     private let aliases: [String: String]
 
@@ -122,6 +124,7 @@ public struct AppNameMatcher: Sendable {
             return (app, names, AppNameMatcher.normalize(app.bundleID))
         }
         let labels = AppNameMatcher.labels(for: base.map(\.app), homeDirectory: homeDirectory)
+        self.wholeNames = Set(base.flatMap(\.names))
         self.indexedApps = base.map { row in
             IndexedApp(
                 row.app,
@@ -133,6 +136,12 @@ public struct AppNameMatcher: Sendable {
         }
         self.aliases = aliases.reduce(into: [:]) { result, row in
             result[AppNameMatcher.normalize(row.key)] = row.value
+        }
+        self.nameLengths = wholeNames.union(self.aliases.keys).reduce(into: [:]) { lengths, name in
+            let words = name.split(separator: " ")
+            if let first = words.first {
+                lengths[String(first), default: []].insert(words.count)
+            }
         }
     }
 
@@ -191,6 +200,18 @@ public struct AppNameMatcher: Sendable {
         indexedApps.first { $0.app.bundleID == bundleID }?.app.alternateNames ?? []
     }
 
+    /// The apps `isWanted` with a name that is `input` or goes on from it with another word: the ones shown by it, and with none, the ones
+    /// with another name of the kind. One row for each identifier.
+    func apps(beginningWith input: String, where isWanted: (InstalledApp) -> Bool) -> [InstalledApp] {
+        let query = Self.normalize(input)
+        guard !query.isEmpty else { return [] }
+        func begins(_ name: IndexedName) -> Bool { name.text == query || name.text.hasPrefix(query + " ") }
+        let wanted = indexedApps.filter { isWanted($0.app) }
+        let shown = wanted.filter { begins($0.names[0]) }
+        var seen: Set<String> = []
+        return (shown.isEmpty ? wanted.filter { $0.names.contains(where: begins) } : shown).map(\.app).filter { seen.insert($0.bundleID).inserted }
+    }
+
     /// Exact identity lookup for execution: no aliases, prefixes, or edit distance.
     ///
     /// Several apps can answer to one exact name (an installed app and a development copy whose file has the
@@ -217,6 +238,16 @@ public struct AppNameMatcher: Sendable {
         return pick(candidates, guess: true)
     }
 
+    /// The installed app with exactly this bundle identifier, by identity alone. A program whose *name*
+    /// reads the same is not it: the identifier of an open window must never be looked up as a spoken name.
+    public func matchBundleID(_ bundleID: String) -> InstalledApp? {
+        let asked = Written(bundleID.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !asked.text.isEmpty else { return nil }
+        let matches = indexedApps.filter { $0.bundleID.isSame(as: asked) }
+        guard matches.count == 1 else { return pick(matches.map { Candidate(entry: $0, quality: 0) }, guess: true) }
+        return matches.first?.app
+    }
+
     /// Returns one installed app, or nil when the name is unknown or tied between apps that are not the same
     /// name. The exact tiers (bundle identifier, alias, whole name) settle several apps of one name as
     /// `matchExact` does; the tolerant tiers (prefix, joined letters, whole word, small spelling errors)
@@ -231,7 +262,7 @@ public struct AppNameMatcher: Sendable {
     public func matchWhole(_ input: String) -> InstalledApp? {
         let query = Self.normalize(input)
         guard !query.isEmpty,
-              aliases[query] != nil || indexedApps.contains(where: { $0.names.contains { $0.text == query } }) else { return nil }
+              aliases[query] != nil || wholeNames.contains(query) else { return nil }
         // The alias and whole-name tiers of `lookup` come before the tolerant ones and settle it.
         return match(input)
     }
@@ -249,6 +280,15 @@ public struct AppNameMatcher: Sendable {
             return Self.isBefore($0.entry.app, $1.entry.app)
         }
         return ordered.prefix(limit).map { present($0, guessed: true) }
+    }
+
+    /// Every app with exactly this spoken name, even when standing or catalog order would pick one.
+    public func sameNameApps(for input: String) -> [InstalledApp] {
+        let query = Self.normalize(input)
+        guard !query.isEmpty else { return [] }
+        return indexedApps.filter { entry in
+            entry.names.contains { $0.text == query }
+        }.map(\.app)
     }
 
     /// What a name came to: one app, a tie among the apps that answer to it equally well, or nothing.
@@ -383,7 +423,7 @@ public struct AppNameMatcher: Sendable {
         let app = candidate.entry.app
         return InstalledApp(
             displayName: label.text, bundleID: app.bundleID, path: app.path,
-            alternateNames: app.alternateNames + [app.displayName]
+            alternateNames: app.alternateNames + [app.displayName], writesText: app.writesText
         )
     }
 

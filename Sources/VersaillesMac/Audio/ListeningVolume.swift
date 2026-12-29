@@ -11,21 +11,30 @@ public protocol SoundOutput: Sendable {
     /// Only a request that names a level takes the mute off, and only one taken back puts it on again: listening leaves it alone.
     func isMuted(_ output: String) -> Bool
     func setMuted(_ isMuted: Bool, of output: String) -> Bool
+    /// Whether the sound system answers at all: one that does not is not an output with no volume.
+    var isAnswering: Bool { get }
     /// From 0 to 1; nil when the output is not connected.
     func volume(of output: String) -> Float?
     func setVolume(_ volume: Float, of output: String) -> Bool
+}
+
+extension SoundOutput {
+    public var isAnswering: Bool { true }
 }
 
 /// Lowers the sound of the Mac while the person speaks, so the microphone hears them and not the music, and gives the
 /// volume back after. Only when the person wants it, or, while they have not chosen, when the app cannot hear the Mac's
 /// sound to take the music out of the microphone (``MusicFilter``).
 ///
+/// Under a question that only somebody in the room may answer, it takes the sound away whole (``SoundSilencing``), whatever the
+/// person chose, and not during a call.
+///
 /// The Mac must never be left low. What was lowered is written down before it is touched and erased once given back, so
 /// the next launch gives back what a crash left behind. It is only given back while it is still where it was put: a
 /// volume changed meanwhile is the person's choice.
 ///
 /// Runs on a queue of its own: Core Audio may take long to answer, and quitting waits for this one in turn.
-public actor ListeningVolume: SoundLevelKeeping {
+public actor ListeningVolume: SoundSilencing, SoundLevelKeeping {
     /// What has to be given back to one output.
     struct Lowered: Codable, Equatable {
         var before: Float
@@ -49,7 +58,7 @@ public actor ListeningVolume: SoundLevelKeeping {
             return Record(
                 load: { store.data(forKey: key).flatMap { try? JSONDecoder().decode([String: Lowered].self, from: $0) } ?? [:] },
                 save: { lowered in
-                    #if os(Windows)
+                    #if !canImport(Darwin)
                     // Foundation keeps it in memory here until it is told to write it.
                     defer { store.synchronize() }
                     #endif
@@ -99,6 +108,7 @@ public actor ListeningVolume: SoundLevelKeeping {
 
     private let output: any SoundOutput
     private let anotherAppIsAudible: @Sendable () -> Bool?
+    private let isInACall: @Sendable () -> Bool?
     private let isEnabled: @Sendable () -> Bool
     private let record: Record
     private let sleep: @Sendable (Duration) async throws -> Void
@@ -107,19 +117,25 @@ public actor ListeningVolume: SoundLevelKeeping {
     private var lowered: (output: String, before: Float, last: Float)?
     /// On its way back: being told so again does not start it over.
     private var isRaising = false
+    /// The question it is silent for.
+    private var silentFor: UUID?
+    /// The output whose volume was asked for during a question that had silenced it: for the rest of that question it stays as asked.
+    private var asked: (question: UUID, output: String)?
     private var waiting: Task<Void, Never>?
     private var movement: Task<Void, Never>?
 
     public init(output: any SoundOutput = SystemSoundOutput(),
                 anotherAppIsAudible: @escaping @Sendable () -> Bool? = { CoreAudioPlaybackProbe.anotherProcessIsPlaying() }) {
-        self.init(output: output, anotherAppIsAudible: anotherAppIsAudible, isEnabled: Self.rule(), record: .standard)
+        self.init(output: output, anotherAppIsAudible: anotherAppIsAudible, isInACall: { CoreAudioPlaybackProbe.isInACall() },
+                  isEnabled: Self.rule(), record: .standard)
     }
 
-    init(output: any SoundOutput, anotherAppIsAudible: @escaping @Sendable () -> Bool?,
+    init(output: any SoundOutput, anotherAppIsAudible: @escaping @Sendable () -> Bool?, isInACall: @escaping @Sendable () -> Bool? = { false },
          isEnabled: @escaping @Sendable () -> Bool, record: Record,
          sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.output = output
         self.anotherAppIsAudible = anotherAppIsAudible
+        self.isInACall = isInACall
         self.isEnabled = isEnabled
         self.record = record
         self.sleep = sleep
@@ -150,6 +166,13 @@ public actor ListeningVolume: SoundLevelKeeping {
     /// The volume is about to change by request ("abaixa o volume"): it changes from what it was, not from the lowered one.
     public func giveBackNow() {
         waiting?.cancel()
+        if let silentFor, let output = lowered?.output { asked = (silentFor, output) }
+        silentFor = nil
+        putBack()
+    }
+
+    /// The output that was lowered gets its volume back at once. Who it was lowered for may go on with another one.
+    private func putBack() {
         movement?.cancel()
         guard let now = lowered else { return }
         lowered = nil
@@ -162,17 +185,18 @@ public actor ListeningVolume: SoundLevelKeeping {
     public func setVolume(percent: Int) async -> SettingResult {
         guard (0...100).contains(percent), !Task.isCancelled else { return .failed }
         giveBackNow()
-        guard let device = output.currentOutput(), let before = output.volume(of: device) else { return .unavailable }
+        func failing(_ result: SettingResult) -> SettingResult { output.isAnswering ? result : .unanswered }
+        guard let device = output.currentOutput(), let before = output.volume(of: device) else { return failing(.unavailable) }
         func matches(_ value: Float) -> Bool { (value * 100).rounded() == Float(percent) }
         // Who names a level wants to hear it, as who moves the system's own slider does. Zero leaves the mute as it is.
         let unmutes = percent > 0 && output.isMuted(device)
         if matches(before), !unmutes { return .already }
         guard matches(before) || output.setVolume(Float(percent) / 100, of: device),
-              !unmutes || output.setMuted(false, of: device) else { return .failed }
+              !unmutes || output.setMuted(false, of: device) else { return failing(.failed) }
         // Core Audio may publish the change after its write returns.
         for attempt in 0...4 {
             if attempt > 0 { try? await sleep(Self.step) }
-            guard !Task.isCancelled, output.currentOutput() == device, let after = output.volume(of: device) else { return .failed }
+            guard !Task.isCancelled, output.currentOutput() == device, let after = output.volume(of: device) else { return failing(.failed) }
             if matches(after), !(unmutes && output.isMuted(device)) { return .changed }
         }
         return .failed
@@ -181,11 +205,39 @@ public actor ListeningVolume: SoundLevelKeeping {
     /// The volume a request names. Built here: the app's property initializer may not hold a closure that calls an actor.
     public nonisolated var controls: SystemControls { .init(setVolume: { await self.setVolume(percent: $0) }) }
 
+    // MARK: A question that only the room may answer
+
+    public func silence(for question: UUID) async -> SoundSilence {
+        guard let isInACall = isInACall() else { return .impossible }
+        guard !isInACall else { return .inACall }
+        let current = output.outputToLower()
+        if let asked, asked.question == question, asked.output == current { return .impossible }
+        if silentFor == question, let now = lowered, now.output == current,
+           output.volume(of: now.output).map({ isSame($0, now.last) }) != true { return .impossible }
+        silentFor = question
+        lower()
+        await movement?.value
+        guard silentFor == question else { return .impossible }
+        if let now = lowered, !isRaising, now.last <= 0 { return .silent }
+        giveBack(after: question)
+        return .impossible
+    }
+
+    public func giveBack(after question: UUID) {
+        guard silentFor == question else { return }
+        silentFor = nil
+        raise()
+    }
+
+    // MARK: What a request changed, taken back
+
     /// What the person hears it at, and not where this put it while they spoke.
     public func level() -> SoundLevel? {
-        giveBackNow()
+        // Under a question it is only looked at: that one still needs the silence, and what comes back after it is known.
+        if silentFor == nil { giveBackNow() }
         guard let name = output.currentOutput(), let volume = output.volume(of: name) else { return nil }
-        return SoundLevel(output: name, volume: volume, isMuted: output.isMuted(name))
+        let before = lowered.flatMap { $0.output == name && isSame(volume, $0.last) ? $0.before : nil }
+        return SoundLevel(output: name, volume: before ?? volume, isMuted: output.isMuted(name))
     }
 
     public func restore(_ level: SoundLevel, from left: SoundLevel) -> Bool {
@@ -216,18 +268,17 @@ public actor ListeningVolume: SoundLevelKeeping {
     private func lower() {
         guard anotherAppIsAudible() == true, let current = output.outputToLower() else { return }
         // Lowered again before the volume was all the way back: what it was before still counts.
-        if let now = lowered, now.output != current || output.volume(of: current).map({ isSame($0, now.last) }) != true {
-            giveBackNow()
-        }
+        // On another output, or moved by the person: that one is done with, and the question or the voice this is for goes on.
+        if let now = lowered, now.output != current || output.volume(of: current).map({ isSame($0, now.last) }) != true { putBack() }
         movement?.cancel()
         if lowered == nil {
             giveBackLeftovers()
-            guard let volume = output.volume(of: current), volume >= Self.quietest else { return }
+            guard let volume = output.volume(of: current), silentFor == nil ? volume >= Self.quietest : volume > 0 else { return }
             lowered = (current, volume, volume)
         }
         guard let now = lowered else { return }
         isRaising = false
-        let goal = now.before * Self.share
+        let goal = silentFor == nil ? now.before * Self.share : 0
         write(Lowered(before: now.before, put: goal, moving: true), for: current)
         movement = Task {
             guard await move(to: goal, in: Self.downTime), let now = lowered else { return }
@@ -238,10 +289,10 @@ public actor ListeningVolume: SoundLevelKeeping {
 
     private func raise() {
         waiting?.cancel()
-        guard let now = lowered, !isRaising else { return }
+        guard let now = lowered, !isRaising, silentFor == nil else { return }
         isRaising = true
         movement?.cancel()
-        write(Lowered(before: now.before, put: now.before * Self.share, moving: true), for: now.output)
+        write(Lowered(before: now.before, put: min(now.last, now.before * Self.share), moving: true), for: now.output)
         movement = Task {
             guard await move(to: now.before, in: Self.upTime) else { return }
             lowered = nil

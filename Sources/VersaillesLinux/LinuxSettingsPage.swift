@@ -1,0 +1,109 @@
+import Foundation
+import VersaillesCore
+import VersaillesPlatform
+import VersaillesRuntime
+
+/// What the pages shared with Windows and the Mac say, and how it is said here.
+let wordsOfLinux: [(theirs: String, here: String)] = [
+    ("no Gerenciador de Credenciais do Windows", "no chaveiro do sistema"), ("in the Windows Credential Manager", "in the system keyring"),
+    ("Cofre de chaves do Windows", "Chaveiro do sistema"), ("Windows Credential Manager", "System keyring"),
+    ("O Windows não confirmou que guardou a chave. Salve de novo.", "O chaveiro do sistema não confirmou que guardou a chave. Salve de novo e, se ele pedir uma senha, digite-a."),
+    ("Windows could not confirm that it stored the key. Save again.", "The system keyring could not confirm that it stored the key. Save again and, if it asks for a password, type it."),
+    ("é do Windows ou dos programas", "é do sistema ou dos programas"), ("belongs to Windows or to", "belongs to the system or to"),
+    // Ctrl+Alt with a function key leaves the desktop.
+    ("com outra tecla, ou só uma de F1 a F11.", "com outra tecla (não Ctrl+Alt+F1–F12), ou só uma de F1 a F11."),
+    ("with another key, or one of F1 to F11 alone.", "with another key (not Ctrl+Alt+F1–F12), or one of F1 to F11 alone."),
+    ("troca o idioma do teclado no Windows", "troca o idioma do teclado"), ("changes the keyboard language in Windows", "changes the keyboard language"),
+    ("PC com Windows", "Computador com Linux"),
+    ("Pede ao Windows", "Pede ao sistema"), ("Asks Windows", "Asks the system"),
+    ("Abrir Som no Windows", "Abrir Som nas Configurações"), ("Open Sound in Windows", "Open Sound in Settings"),
+    ("Como o Windows", "Como o sistema"), ("Same as Windows", "Same as the system"),
+    ("Vidro claro ou escuro, conforme o tema do Windows (", "Clara ou escura, conforme o estilo do sistema ("),
+    ("Light or dark glass, following the Windows theme (", "Light or dark, following the style of the system ("),
+    ("Com os efeitos de transparência desligados no Windows, a barra usa fundo sólido.", "O estilo do sistema fica em Configurações › Aparência."),
+    ("With transparency effects off in Windows, the bar has a solid background.", "The style of the system is in Settings › Appearance."),
+    ("fica perto do relógio, atrás da setinha\u{00A0}^; você pode arrastá-lo para fora para deixá-lo à vista.", "fica no alto da tela, à direita, enquanto a extensão do GNOME estiver ligada."),
+    ("sits near the clock behind the ^\u{00A0}arrow; you can drag it out to keep it visible.", "is at the top of the screen, on the right, while the GNOME extension is on."),
+    // Local mode keeps the voice on this computer too.
+    ("A transcrição e a voz são escolhidas à parte.", "A voz pela internet também fica desligada."),
+    ("Transcription and voice are chosen separately.", "Voice over the internet is off too."),
+    // Here, unlike on Windows, waiting for the name keeps the voice in the memory too (`LinuxParakeet.engine`).
+    ("volta após 60 segundos sem uso.", "volta após 60 segundos sem uso, a não ser com “Acionar pela voz” ligado."),
+    ("freed after 60 seconds idle.", "freed after 60 seconds idle, unless “Wake by voice” is on."),
+    // The figure measured here, on this system.
+    ("ocupa de 700 a 950 MB de memória.", "ocupa até 1,3 GB de memória."), ("takes 700 to 950 MB of memory.", "takes up to 1.3 GB of memory."),
+    // No program outside a sandbox is asked for the microphone: without it there is none.
+    ("Libere o microfone nas permissões para testar.", "Ligue um microfone para testar."),
+    ("Allow the microphone in permissions to test.", "Connect a microphone to test."),
+    ("Microfone sem permissão", "Nenhum microfone encontrado"), ("Microphone not allowed", "No microphone found"),
+    // The words of the Mac, where the pages of Windows have others.
+    ("Voltar à lista", "Lista"), ("Back to list", "List"),
+]
+
+func onLinux(_ text: String) -> String { wordsOfLinux.reduce(text) { $0.replacingOccurrences(of: $1.theirs, with: $1.here) } }
+
+/// What the Permissions page knows of the desktop, as last looked at.
+struct PermissionsPageState {
+    var microphone = PermissionStatus.unknown
+    var readsTheScreen = false
+}
+
+/// Permissions. Nothing here is allowed one by one: the extension of GNOME is on or it is not.
+extension WindowsSettings {
+    func takePermissions(_ id: String, _ value: String) async -> Taken {
+        switch id {
+        case "permission.microphone": await outside.openMicrophoneSettings()
+        case "permission.sound": await outside.openSoundSettings()
+        case "permission.check":
+            await lookAtPermissions()
+            if welcome { await refreshWelcomeState() }
+            return .shown
+        default: return .elsewhere
+        }
+        return .quiet
+    }
+
+    func lookAtPermissions() async {
+        permissions.microphone = await outside.microphone()
+        permissions.readsTheScreen = await GnomeShell().answers()
+    }
+
+    var microphoneButton: SettingsLine { .button("permission.microphone", text("Abrir no sistema", "Open in the system")) }
+
+    private var checkButton: SettingsLine { .button("permission.check", text("Verificar novamente", "Check Again")) }
+
+    var permissionsPage: [SettingsLine] {
+        // Right after a row the button would be of that row. It is of them all.
+        [.page(.permissions, title: text("Permissões", "Permissions"))] + permissionRows
+            + (permissions.readsTheScreen ? [.group("")] : [extensionNote]) + [checkButton]
+    }
+
+    /// The second step of the guide, with how many are allowed under its story.
+    var permissionsContentLines: [SettingsLine] {
+        let all = [permissions.microphone == .granted, permissions.readsTheScreen], done = all.count { $0 }
+        return [
+            .column(.left),
+            .ring(done, of: all.count, label: text("\(done) de \(all.count) permissões concedidas", "\(done) of \(all.count) permissions granted")),
+            checkButton,
+            .column(.right),
+        ] + permissionRows + (permissions.readsTheScreen ? [] : [extensionNote])
+    }
+
+    private var permissionRows: [SettingsLine] {
+        let allowed = SettingsLine.status(.ok, text("Concedida", "Granted")), hears = permissions.microphone == .granted, reads = permissions.readsTheScreen
+        return [
+            .row(text("Ler a tela, clicar e digitar", "Read the screen, click and type"),
+                 text("Pela extensão do GNOME que vem com o Versailles.", "Through the GNOME extension that comes with Versailles."),
+                 mark: reads ? .check : .none, on: .line),
+            reads ? allowed : .status(.bad, text("Desligada", "Off")),
+            // Whoever types needs no microphone.
+            .row(text("Microfone", "Microphone"), text("Opcional · Para ouvir seus pedidos.", "Optional · To hear your requests."),
+                 mark: hears ? .check : .none, on: .line),
+        ] + (hears ? [allowed] : [.status(.plain, text("Sem microfone", "No microphone")), microphoneButton])
+    }
+
+    private var extensionNote: SettingsLine {
+        .note(text("Saia da sua conta e entre de novo para o GNOME ligar a extensão. Se continuar desligada, ligue-a no app Extensões.",
+                   "Log out and in again for GNOME to turn the extension on. If it stays off, turn it on in the Extensions app."))
+    }
+}

@@ -7,10 +7,12 @@ final class PillSignals {
     var level = 0.0
     var pointing = false
     var settled = false
+    /// The buttons of a question take no press that began before this moment (`NSEvent.timestamp`).
+    var clicksFrom: TimeInterval = 0
     var confirmationControlsInstalled = false
     /// How to answer the question on the screen, after a spoken yes that did not count.
     var confirmationHint: String?
-    /// The question can be answered by voice, from its start. Only when both fit in one line each, and until a hint.
+    /// What answers the question by voice, from its start until a hint.
     var invitation: String?
     /// What is being said over the question, with the shortcut held. In the place of the hint.
     var answerWords: String?
@@ -238,13 +240,17 @@ struct DobraPill: View {
                 // the interactive scrolling panel, then hand off to DobraButtons without overlap.
                 if !signals.confirmationControlsInstalled {
                     InvitingQuestion(summary: summary, invitation: signals.invitation, palette: palette) {
-                        Text(verbatim: summary)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(palette.primaryText)
-                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36, alignment: .topLeading)
-                            .clipped()
+                        let height: CGFloat = signals.invitation == nil ? 36 : 20
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: summary)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(palette.primaryText)
+                                .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
+                                .clipped()
+                            if let invitation = signals.invitation { AnswerLine(text: invitation, palette: palette) }
+                        }
                     }
                     .padding(.trailing, 10)
                 } else {
@@ -427,8 +433,8 @@ struct DobraButtons: View {
                 .opacity(visible ? 1 : 0)
             case .confirmation(let summary):
                 let heard = signals?.answerWords
-                let hint = heard ?? signals?.confirmationHint
-                InvitingQuestion(summary: summary, invitation: hint == nil ? signals?.invitation : nil, palette: palette) {
+                let said = heard ?? signals?.confirmationHint, hint = said ?? signals?.invitation
+                InvitingQuestion(summary: summary, invitation: said == nil ? signals?.invitation : nil, palette: palette) {
                     VStack(alignment: .leading, spacing: 1) {
                         ScrollView {
                             Text(verbatim: summary)
@@ -437,23 +443,16 @@ struct DobraButtons: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .scrollBounceBehavior(.basedOnSize)
-                        if let hint {
-                            Text(verbatim: hint)
-                                .font(.system(size: 12))
-                                .foregroundStyle(palette.detailText)
-                                .lineLimit(1)
-                                .truncationMode(heard == nil ? .tail : .head)
-                                .minimumScaleFactor(0.8)
-                        }
+                        if let hint { AnswerLine(text: hint, truncation: heard == nil ? .middle : .head, palette: palette) }
                     }
                 }
                 Group {
                     Text(PillButtons.cancel)
                         .modifier(PillLabel(width: 90, palette: palette))
-                        .overlay { ConfirmationClick { respond(false) } }
+                        .overlay { ConfirmationClick(notBefore: { signals?.clicksFrom ?? 0 }) { respond(false) } }
                     Text(PillButtons.confirm)
                         .modifier(PillLabel(width: 100, primary: true, palette: palette))
-                        .overlay { ConfirmationClick { respond(true) } }
+                        .overlay { ConfirmationClick(notBefore: { signals?.clicksFrom ?? 0 }) { respond(true) } }
                 }
                 .opacity(visible ? 1 : 0)
             }
@@ -464,7 +463,23 @@ struct DobraButtons: View {
     }
 }
 
-/// The question with the invitation under it, when it fits in one line; as `plain` draws it otherwise.
+/// The one line under a question. One longer than the widest pill loses its middle: it ends with the word to say.
+private struct AnswerLine: View {
+    let text: String
+    var truncation = Text.TruncationMode.middle
+    let palette: DobraPalette
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(size: 12))
+            .foregroundStyle(palette.detailText)
+            .lineLimit(1)
+            .truncationMode(truncation)
+            .minimumScaleFactor(0.8)
+    }
+}
+
+/// The question with the invitation under it, when it fits in one line; as `plain` draws them otherwise.
 private struct InvitingQuestion<Plain: View>: View {
     let summary: String
     let invitation: String?

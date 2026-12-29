@@ -20,6 +20,8 @@ final class WindowsLiveSpeech {
     private let isRequest: @Sendable (_ words: String, _ soundPlaying: Bool) -> Bool
     /// The session's own pill, without this in front of it (`absorb`).
     private let pill: any Overlay
+    /// Tells the session that the whole sentence was said.
+    var endsUtterance: @Sendable () async -> Void
     /// Tells whoever waits for the end of the request what the session, already at rest, will not: `.idle`, that it ended here, and
     /// before that `.error`, that something about it is on the pill to be read.
     private let tell: @Sendable (AgentState) async -> Void
@@ -29,10 +31,14 @@ final class WindowsLiveSpeech {
     private var isHeld = false
     private var isReleased = false
     private var preparesForSpeech = false
+    /// The last sentence taken here for what of it ran, and not as an answer.
+    private(set) var lastThatRan: UUID?
     /// Words came, and not their final.
     private(set) var isMidSentence = false
     /// What ran last was a part of a sentence, or a stop said in it: no turn of the session ends the request.
     private var owesTheEnd = false { didSet { voice?.setMidRequest(owesTheEnd) } }
+    /// The final came, and what is left of it is on its way to the queue: the end of the part before it ends nothing.
+    private var bringsTheRest = false
     /// A stop said here is on its way, or arrived: the session being stopped is no reason to drop what is said after it.
     private var stopsItself = false
     private var correction: String?
@@ -59,6 +65,7 @@ final class WindowsLiveSpeech {
         self.grammar = grammar
         self.isRequest = isRequest
         self.tell = tell
+        endsUtterance = { await session.endUtterance() }
         live = InvocationLiveSpeech(coordinator: InvocationCoordinatorAdapter(session: session), speechTime: speechTime,
                                     frontmostLimit: .seconds(2), frontmostApplication: frontmostApplication)
         live.host = self
@@ -200,14 +207,20 @@ final class WindowsLiveSpeech {
         }
         live.logFinal(requests, finalCharacters: final.text.count)
         endSentence()
-        await session.endUtterance()
+        lastThatRan = final.id
+        let runs = live.queueTask != nil
+        bringsTheRest = true
+        await endsUtterance()
+        bringsTheRest = false
         live.enqueue(requests)
+        // The part before it ended meanwhile, and nothing is left.
+        if runs, live.queueTask == nil { await queueEnded() }
         return true
     }
 
     /// The session has a whole sentence. The person is done talking for it too: a question about it may open a microphone of its own.
     func handedOver() async {
-        if preparesForSpeech { await session.endUtterance() }
+        if preparesForSpeech { await endsUtterance() }
     }
 
     /// The silence after a sentence. Its final came before, unless nobody could read it or it was for somebody else.
@@ -341,6 +354,8 @@ extension WindowsLiveSpeech: InvocationLiveSpeechHost {
         // The hand stopped what ran: what waited behind it was stopped too.
         if await session.wasStopped, !stopsItself { return giveUp() }
         await drawing?.value
+        // Given up meanwhile, as the screen locked: it will not run, and nobody would end it.
+        guard !Task.isCancelled else { return }
         (stopsItself, owesTheEnd, pillStays) = (false, early, early)
         kept = (nil, nil)
     }
@@ -365,7 +380,7 @@ extension WindowsLiveSpeech: InvocationLiveSpeechHost {
     func corrected(_ detail: String) { correction = detail }
 
     func queueEnded() async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !bringsTheRest else { return }
         if let correction { return await fail(correction) }
         // The person is still talking, even when all that ran was taken back for the whole sentence to do.
         if isMidRequest { return resume() }

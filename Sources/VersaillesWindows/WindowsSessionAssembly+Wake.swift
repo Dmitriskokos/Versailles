@@ -4,25 +4,6 @@ import VersaillesPlatform
 import VersaillesProviders
 import VersaillesRuntime
 
-/// What the Voice page shows of the listening for the name: its test, and what keeps it from running.
-struct WindowsWakeTestSnapshot: Equatable, Sendable {
-    var isTesting = false
-    var canTest = false
-    var test = WakeVoiceTest()
-    var unavailability: WakeUnavailability?
-    var downloadProgress: Double?
-    var downloadProblem: WakeDownloadProblem?
-
-    /// The Mac asks its spelling dictionary whether a word is ordinary. Windows has no
-    /// equivalent shared dictionary, so only the app's own spoken vocabulary counts here.
-    /// A proper name outside it may still be offered as another way to call the app.
-    static func isCommonWord(_ word: String) -> Bool {
-        let normalized = TextNormalizer.normalize(word)
-        return WakeLexicon.standard.leadIns.contains(normalized)
-            || WakeLexicon.standard.greetings.contains(normalized)
-    }
-}
-
 /// The listening for the name, connected to the same session, microphone tail and pill as a request.
 /// Off by default: nothing is made until `applyWake(_:)` turns it on.
 extension WindowsSessionAssembly {
@@ -36,8 +17,17 @@ extension WindowsSessionAssembly {
         let wake = wakeOnMain
         if wake.controller == nil { connectWake(wake) }
         // Whoever turns the listening for the name off is done talking: the next request does not go on with the last one.
-        if wake.chosen.isActive, !settings.isActive { recentRequest.conversation.forget() }
+        if wake.chosen.isActive, !settings.isActive {
+            recentRequest.conversation.forget()
+            forgetSound(sparingARequest: true)
+        }
         wake.apply(settings)
+    }
+
+    /// The sound kept to judge the last words.
+    func forgetSound(sparingARequest: Bool = false) {
+        VoiceInTheRoom.forgetSound(sparingARequest: sparingARequest)
+        stateLock.withLock { test.soundForgotten }?(sparingARequest)
     }
 
     func stopWake() {
@@ -325,6 +315,7 @@ extension WindowsSessionAssembly {
         controller.measureBySound = { call in
             measuredForTest ?? VoiceInTheRoom.measureBySound(inTheWindow: call)
         }
+        controller.decided = { VoiceInTheRoom.decided($0) }
         controller.personLeft = { [weak self, weak wake] in
             wake?.inDoubt.leave()
             self?.recentRequest.conversation.personLeft()
@@ -458,7 +449,7 @@ extension WindowsSessionAssembly {
             startedAt: now, updatedAt: now, providerID: "windows-wake",
             origin: call.origin, soundWhileSaid: call.soundWhileSaid,
             isJudgedRequest: call.isJudgedRequest, wordTimes: call.wordTimes)
-        transcript.measured = call.measured
+        (transcript.measured, transcript.wasRaised) = (call.measured, call.wasRaised)
         transcript.goesOn = call.goesOn
         await current.runTurn(transcript: transcript)
         guard currentSession() === current else {
@@ -507,7 +498,7 @@ extension WindowsSessionAssembly {
                 startedAt: now, updatedAt: now, providerID: "windows-wake",
                 origin: call.origin, soundWhileSaid: call.soundWhileSaid,
                 isJudgedRequest: call.isJudgedRequest, wordTimes: call.wordTimes)
-            transcript.measured = call.measured
+            (transcript.measured, transcript.wasRaised) = (call.measured, call.wasRaised)
             transcript.goesOn = call.goesOn
             transcript.continuesLastAction = call.continuesLastAction
             transcript.isStillBeingSaid = call.isStillBeingSaid

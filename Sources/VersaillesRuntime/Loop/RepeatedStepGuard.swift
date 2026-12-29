@@ -19,6 +19,8 @@ enum RepeatedStepGuard {
         var byModel = true
         /// Its line in the history the model is shown.
         var stepID: UUID?
+        /// Another page, application or window came with it, or with the wait after it.
+        var leads = false
     }
 
     enum Kind: Equatable, Sendable {
@@ -53,6 +55,14 @@ enum RepeatedStepGuard {
         return done >= asked
     }
 
+    /// Whether `action` would send, pay for or delete, in a later answer, what an earlier one already did, whatever ran in between.
+    static func repeatsForGood(
+        _ action: Action, scene: StepScene, focusTakesText: Bool, after worked: [Worked], round: Int, on system: HostSystem = .current
+    ) -> Bool {
+        kind(of: action, scene: scene, focusTakesText: focusTakesText, on: system) == .once
+            && worked.contains { $0.round < round && isSame(action, scene, $0) }
+    }
+
     /// The same plain key, alone in this many answers of the model in a row, is a request already done.
     static let sameKeyRounds = 3
 
@@ -75,8 +85,8 @@ enum RepeatedStepGuard {
             return .onceIfItWorked
         case let .press(combo):
             let modifiers = Set(combo.modifiers)
-            // What deletes an item there is Del, and Ctrl+D in the Explorer and in the mail.
-            if system == .windows, !focusTakesText, combo.mayDelete(on: system) { return .once }
+            // What deletes an item off the Mac is Del, and Ctrl+D in the Explorer and in the mail.
+            if system != .mac, !focusTakesText, combo.mayDelete(on: system) { return .once }
             guard modifiers.contains(.command) else {
                 return combo.key == "delete" && modifiers.isEmpty && !focusTakesText ? .once : nil
             }

@@ -38,13 +38,15 @@ private final class CountingClock: Clock, @unchecked Sendable {
 
 @Suite("Opening an app waits for the window of one just launched", .timeLimit(.minutes(5)))
 struct LaunchedWindowTests {
-    private func open(running: [AppRef], reader: FakeAccessibilityReader, clock: CountingClock) async -> ActionOutcome {
+    private func open(running: [AppRef], reader: FakeAccessibilityReader, clock: CountingClock, isForItsWindow: Bool = false,
+                      on system: HostSystem = .current) async -> ActionOutcome {
         let executor = ActionExecutor(
             input: FakeInputDriver(), applications: FakeApplicationController(runningApplications: running),
             accessibility: reader, clock: clock,
-            style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) })
-        return await executor.execute(ActionStep(id: UUID(), action: .openApplication(name: "Calculadora"),
-                                                 origin: .fastPath))
+            style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) }, system: system)
+        var step = ActionStep(id: UUID(), action: .openApplication(name: "Calculadora"), origin: .fastPath)
+        step.isForItsWindow = isForItsWindow
+        return await executor.execute(step)
     }
 
     @Test func theWindowAndItsFocusAreWaitedFor() async {
@@ -57,10 +59,25 @@ struct LaunchedWindowTests {
         #expect(clock.waits == 6)
     }
 
+    /// An application may never say what has the focus.
+    @Test func toPutTheWindowInAPlaceTheWindowIsEnough() async {
+        let reader = FakeAccessibilityReader(snapshots: [screen([])], frontmost: calculator)
+        let clock = CountingClock { if $0 == 4 { reader.setSnapshots([screen([window])], frontmost: calculator) } }
+        #expect(await open(running: [], reader: reader, clock: clock, isForItsWindow: true, on: .mac) == .success)
+        #expect(clock.waits == 4)
+    }
+
     @Test func anAppAlreadyRunningIsNotWaitedFor() async {
         let clock = CountingClock()
         let reader = FakeAccessibilityReader(snapshots: [screen([])], frontmost: calculator)
         #expect(await open(running: [calculator], reader: reader, clock: clock) == .success)
+        #expect(clock.waits == 0)
+    }
+
+    @Test func onLinuxTheShellKnowsOfTheWindowAndNothingIsWaitedForHere() async {
+        let clock = CountingClock()
+        let reader = FakeAccessibilityReader(snapshots: [screen([])], frontmost: calculator)
+        #expect(await open(running: [], reader: reader, clock: clock, isForItsWindow: true, on: .linux) == .success)
         #expect(clock.waits == 0)
     }
 

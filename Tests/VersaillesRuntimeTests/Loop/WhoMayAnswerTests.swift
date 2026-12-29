@@ -11,15 +11,19 @@ struct WhoMayAnswerTests {
     private struct Silence: MediaPlaybackProbing {
         func isAudioPlaying() async -> Bool? { false }
         func isAnySoundPlaying() async -> Bool? { false }
+        func isInACall() async -> Bool? { false }
     }
 
     private struct Bench {
         let coordinator: SessionCoordinator
-        let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang), listener = FakeStopListener()
+        let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang), listener: FakeStopListener
 
-        let time = ManualTimeSource()
+        let time: ManualTimeSource
+        let onTheirWay = WordsOnTheirWay()
 
         init(_ label: String, router: any TurnRouter = TurnRouterEngine()) {
+            let time = ManualTimeSource()
+            (self.time, listener) = (time, FakeStopListener(now: time.source.now, onTheirWay: onTheirWay))
             let app = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 41)
             let button = ScreenElement(id: ElementID(rawValue: "b"), role: .button, rawRole: "AXButton", title: label,
                                        frame: Rect(x: 0, y: 0, width: 90, height: 30), isEnabled: true, actions: ["AXPress"], app: app)
@@ -27,16 +31,16 @@ struct WhoMayAnswerTests {
             coordinator = SessionCoordinator(dependencies: .init(
                 router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(snapshot: snapshot), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
-                stopListener: listener, mediaPlayback: Silence()), timeSource: time.source)
+                stopListener: listener, mediaPlayback: Silence(), hostTime: { time.host }, onTheirWay: onTheirWay), timeSource: time.source)
         }
 
         /// The question is on the screen, and the microphone that hears the answer is open.
         func question() async {
             #expect(await waitUntil { await !overlay.confirmationRequests.isEmpty })
-            #expect(await waitUntil {
-                time.advance(by: .milliseconds(50))
-                return await listener.isOpen
-            })
+            time.advance(by: SessionCoordinator.requestStopDelay)
+            #expect(await waitUntil { await listener.isOpen })
+            // Even the earliest possible start of the answer must follow the question.
+            time.advance(by: StopOnlyListener.wordStartError)
         }
 
         /// The words of the open conversation, as the panel hands them over.
@@ -44,6 +48,7 @@ struct WhoMayAnswerTests {
             var said = LoopTestFixtures.transcript(words, isFinal: isFinal)
             said.origin = .openMicrophone
             said.conversation = .silence
+            said.heardSince = time.host
             await coordinator.handleVoiceEvent(.transcript(said))
         }
 
@@ -61,21 +66,39 @@ struct WhoMayAnswerTests {
         }
     }
 
-    @Test(arguments: [
-        ("Esvaziar Lixeira", "pode esvaziar"), ("Esvaziar Lixeira", "pode apagar"), ("Excluir conta", "pode excluir"), ("Excluir conta", "pode apagar"),
-        ("Encerrar conta", "pode"), ("Formatar disco", "pode"), ("Enviar", "sim"), ("Pagar agora", "pode"),
-    ])
+    /// Another act than the one asked for.
+    @Test(arguments: [("Esvaziar Lixeira", "pode mandar"), ("Excluir conta", "pode pagar"), ("Enviar", "pode apagar"), ("Pagar agora", "pode mandar")])
     func theQuestionStays(label: String, words: String) async {
         let bench = Bench(label)
         let turn = bench.ask("clica em \(label)")
         await bench.question()
         await bench.listener.hearAnswer(words)
-        // The pill says how to answer only when the words were weighed and refused.
+        #expect(await waitUntil { !bench.onTheirWay.hasWords(since: 0) })
+        await bench.listener.hearAnswer("ok")
         #expect(await waitUntil { await !bench.overlay.hints.isEmpty })
         #expect(await bench.executor.executedSteps.isEmpty)
         #expect(await bench.coordinator.state == .awaitingConfirmation)
         await bench.coordinator.stop()
         await turn.value
+    }
+
+    @Test("in silence, a voice that says yes, or the act, erases for good", arguments: [
+        ("Esvaziar Lixeira", "sim"), ("Esvaziar Lixeira", "pode"), ("Excluir conta", "confirmar"), ("Encerrar conta", "pode"), ("Formatar disco", "sim"),
+        ("Enviar", "sim"), ("Pagar agora", "pode"),
+        ("Esvaziar Lixeira", "pode esvaziar"), ("Esvaziar Lixeira", "pode apagar"), ("Excluir conta", "pode excluir"), ("Excluir conta", "pode apagar"),
+    ])
+    func theActIsSaid(label: String, words: String) async {
+        let bench = Bench(label)
+        let turn = bench.ask("clica em \(label)")
+        await bench.question()
+        #expect(await bench.executor.executedSteps.isEmpty)
+        await bench.listener.hearAnswer(words)
+        #expect(await waitUntil {
+            if await !bench.overlay.hints.isEmpty { return true }
+            return await !bench.executor.executedSteps.isEmpty
+        })
+        #expect(await !bench.executor.executedSteps.isEmpty)
+        await bench.end(turn)
     }
 
     @Test func aYesFromBeforeTheQuestionDoesNotAnswerIt() async {
@@ -86,10 +109,9 @@ struct WhoMayAnswerTests {
             return .planner(stream: makePlannedStream([.action(step), .control(.done)]))
         })
         let turn = bench.ask("manda oi pra Ana")
-        #expect(await waitUntil {
-            bench.time.advance(by: .milliseconds(50))
-            return await bench.listener.isOpen
-        })
+        #expect(await thinking.waitUntilEntered())
+        bench.time.advance(by: SessionCoordinator.requestStopDelay)
+        #expect(await waitUntil { await bench.listener.isOpen })
         await bench.listener.hearAnswer("pode mandar")
         await thinking.open()
         #expect(await waitUntil { await !bench.overlay.confirmationRequests.isEmpty })

@@ -447,6 +447,15 @@ struct ConfigurationTests {
         }
     }
 
+    /// The words of the person go to the voice over the internet as `prompt`, in memory only.
+    @Test func thePromptIsForMemoryOnly() throws {
+        var provider = ConfiguredProvider.openAI()
+        provider.options = ["prompt": "Kowalski, NSApplicationDelegateAdaptor2"]
+        #expect(ConfigurationValidator.validate(provider) == nil)
+        let file = try JSONEncoder().encode(ProvidersConfiguration(providers: [provider]))
+        #expect(throws: VersaillesError.self) { try ConfigurationStore.decode(file) }
+    }
+
     @Test func enforcesClosedFormatsForIdSecretRefModelURLAndLimits() throws {
         // id format: ^[a-z0-9][a-z0-9._-]{0,63}$
         var badID = ConfiguredProvider.openAI()
@@ -473,6 +482,16 @@ struct ConfigurationTests {
             #expect(!ConfigurationValidator.isValidSecretRef(SecretRef(name: "provider.quebragalho.apiKey" + end)))
             #expect(!ConfigurationValidator.isValidSecretRef(SecretRef(name: "provider.custom.key" + end)))
             #expect(!ConfigurationValidator.isValidIdentifier("quebragalho" + end))
+        }
+
+        // However short, a key of QuebraGalho is no name.
+        for text in ["qg-sk-a", "x-qg-sk-a.b"] {
+            var named = ConfiguredProvider.openAI()
+            named.model = text
+            #expect(ConfigurationValidator.validate(named) != nil)
+            named = .openAI()
+            named.displayName = text
+            #expect(ConfigurationValidator.validate(named) != nil)
         }
 
         // model format: no spaces, max 128 chars, valid chars.

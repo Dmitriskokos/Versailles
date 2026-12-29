@@ -18,7 +18,7 @@ public enum WindowsUIAction: Sendable, Equatable {
     /// Tray "Ativar escuta".
     case listenRequested
     /// Text submitted in the invocation bar.
-    case invocationTextSubmitted(String)
+    case invocationTextSubmitted(String, answering: QuestionOnScreen? = nil)
     /// Invocation bar "Falar" button.
     case invocationVoiceToggle
     /// The icon by the clock, or "Digitar comando…" in its menu.
@@ -230,7 +230,12 @@ public final class WindowsUIHost: @unchecked Sendable {
         case 2: action = .confirmationResolved(requestID: text, approved: true)
         case 3: action = .confirmationResolved(requestID: text, approved: false)
         case 4: action = .hotkeyPressed
-        case 5: action = .invocationTextSubmitted(text)
+        case 5:
+            // "question<TAB>ms<TAB>text": the question empty when none was on the screen.
+            let parts = text.unicodeScalars.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map { String($0) }
+            guard parts.count == 3 else { return }
+            let question = Foundation.UUID(uuidString: parts[0]).map { QuestionOnScreen(id: $0, drawnFor: Int(parts[1]) ?? 0) }
+            action = .invocationTextSubmitted(parts[2], answering: question)
         case 6: action = .invocationVoiceToggle
         case 9: action = .closedFromOutside
         case 12: action = .invocationCancelled
@@ -418,6 +423,17 @@ public final class WindowsUIHost: @unchecked Sendable {
         announce(text, on: .pill)
     }
 
+    /// For the tests: what a press at that point of the pill's window reaches. Only a hand can make a real one.
+    func pillButton(atX x: Int32, y: Int32) -> Int32 {
+        var button: Int32 = 0
+        withHandle { button = versailles_win_ui_pill_button_at($0, x, y) }
+        return button
+    }
+
+    public func overlayConfirmMoreTime(seconds: Int) {
+        withHandle { versailles_win_ui_overlay_confirm_more_time($0, Int32(seconds)) }
+    }
+
     public func overlayAnswer(_ text: String, isComplete: Bool) {
         withHandle { versailles_win_ui_overlay_answer($0, text, isComplete ? 1 : 0) }
         if isComplete { announce(text, on: .pill) }
@@ -524,6 +540,7 @@ public final class WindowsUIHost: @unchecked Sendable {
     /// Opens Settings, or brings it to the front with what was typed in it. `section`: nil keeps the one it shows.
     /// `hidden`: beyond every screen and never active, for tests.
     func openSettings(_ description: String, section: SettingsSection?, hidden: Bool = false) {
+        WindowsDrawnKeys.connect()
         withHandle { versailles_win_ui_open_settings($0, description, section?.rawValue, hidden ? 1 : 0) }
     }
 
@@ -620,15 +637,20 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
-        await ask(request)
+        await ask(request) {}
+    }
+
+    public func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
+        await ask(request, onScreen: onScreen)
     }
 
     @MainActor
-    private func ask(_ request: ConfirmationRequest) async -> Bool {
+    private func ask(_ request: ConfirmationRequest, onScreen: @Sendable () -> Void) async -> Bool {
         var presentation: Foundation.UUID?
         let approved = await gate.ask(request) { token in
             presentation = token
             present(request, token)
+            onScreen()
         }
         // A newer question may have taken this one's place: its card stays.
         let wasOnScreen = lock.withLock { () -> Bool in
@@ -654,13 +676,26 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func showConfirmationHint(_ text: String) async {
-        let active = lock.withLock { () -> Bool in
-            guard presentedToken != nil else { return false }
-            (currentHint, answerWords) = (text, nil)
-            return true
+        let shown = lock.withLock { () -> (token: Foundation.UUID, again: Bool)? in
+            guard let presentedToken else { return nil }
+            defer { (currentHint, answerWords) = (text, nil) }
+            return (presentedToken, currentHint == text)
         }
-        guard active else { return }
+        guard let shown else { return }
+        // The same words again: the line goes out for a moment, or nobody would see that they were heard.
+        if shown.again {
+            host?.overlayConfirmHint(" ")
+            try? await Task.sleep(for: ConfirmationGate.blink)
+            guard lock.withLock({ presentedToken == shown.token && currentHint == text }) else { return }
+        }
         host?.overlayConfirmHint(text)
+    }
+
+    public func giveMoreTime(to question: Foundation.UUID, until deadline: Date) async {
+        guard let token = lock.withLock({ presentedQuestion == question ? presentedToken : nil }) else { return }
+        await gate.giveMoreTime(until: deadline, token: token)
+        guard !headless else { return }
+        host?.overlayConfirmMoreTime(seconds: max(1, Int(deadline.timeIntervalSinceNow.rounded(.up))))
     }
 
     public func inviteSpokenAnswer(_ text: String?, to question: Foundation.UUID) async {

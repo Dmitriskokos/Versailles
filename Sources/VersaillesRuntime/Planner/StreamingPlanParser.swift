@@ -10,6 +10,8 @@ public enum PlannerControl: Hashable, Sendable {
     case ask(String)
     /// The request cannot be done on this computer; the reason is shown to the person as is.
     case cannot(String)
+    /// `cannot` in the app's own words. Never written by a model, and never doubted (`EndCheck`).
+    case appCannot(String)
     /// The request was a question, and this is the answer: words for the person, never an instruction.
     case answer(PlannerAnswer)
     /// The words were for somebody else in the room. Read only when the request offered it (`GoingOn.perhaps`).
@@ -22,10 +24,13 @@ public struct PlannerAnswer: Hashable, Sendable {
     /// Whether it may say something the screen showed. False only when the model noted, before it, that this is a fact
     /// that does not change: such an answer holds on any screen.
     public var readsScreen: Bool
+    /// Whether the app wrote it, not a model: such words are never doubted (`EndCheck`).
+    public var byTheApp: Bool
 
-    public init(text: String, readsScreen: Bool = true) {
+    public init(text: String, readsScreen: Bool = true, byTheApp: Bool = false) {
         self.text = text
         self.readsScreen = readsScreen
+        self.byTheApp = byTheApp
     }
 }
 
@@ -59,6 +64,17 @@ public enum PlannedStep: Hashable, Sendable {
     /// A single invalid line. Consecutive line errors can still abort the stream.
     case lineError(PlannerLineError)
 
+    /// An end the app wrote itself, marked as such.
+    var writtenByTheApp: PlannedStep {
+        switch self {
+        case var .control(.answer(answer)):
+            answer.byTheApp = true
+            return .control(.answer(answer))
+        case let .control(.cannot(reason)): return .control(.appCannot(reason))
+        default: return self
+        }
+    }
+
     /// The snapshot provenance attached to an action step; controls and line errors have none.
     public var provenance: StepProvenance? {
         guard case let .action(step) = self else { return nil }
@@ -83,6 +99,9 @@ public struct StreamingPlanParserConfiguration: Hashable, Sendable {
     public var maxOutputBytes: Int
     /// The model writes Windows shortcuts (`KeyCombo.fromWindows`). By default, as on the system this runs on.
     public var isWindows: Bool
+    /// The same on Linux (`KeyCombo.fromLinux`).
+    public var isLinux: Bool
+    var system: HostSystem { isWindows ? .windows : isLinux ? .linux : .mac }
     /// After a step that may bring another screen, a target told by name is one of that screen (`StepByName`).
     public var namesAhead: Bool
 
@@ -92,6 +111,7 @@ public struct StreamingPlanParserConfiguration: Hashable, Sendable {
         maxOutputLines: Int = 256,
         maxOutputBytes: Int = 262_144,
         isWindows: Bool = HostSystem.current == .windows,
+        isLinux: Bool = HostSystem.current == .linux,
         namesAhead: Bool = NamesAheadSettings.isEnabled()
     ) {
         self.namesAhead = namesAhead
@@ -100,6 +120,7 @@ public struct StreamingPlanParserConfiguration: Hashable, Sendable {
         self.maxOutputLines = maxOutputLines
         self.maxOutputBytes = maxOutputBytes
         self.isWindows = isWindows
+        self.isLinux = isLinux
     }
 }
 
@@ -809,9 +830,9 @@ struct PlannerStreamCore {
         }
 
         guard !CopiedMarker.stands(in: line),
-              let written = ((TurnRouterEngine.isCalculator(snapshot.app) ? KeyByAnotherName.signOfASum(in: line) : nil)
-                ?? Action(line: line, on: configuration.isWindows ? .windows : .mac) ?? Self.scrollWithoutPoint(line) ?? Self.openWithActivateFields(line)
-                ?? Self.typeWithTargetFirst(line) ?? actionOnNamedElement(line) ?? KeyByAnotherName.press(in: line, on: configuration.isWindows ? .windows : .mac))?
+              var written = ((TurnRouterEngine.isCalculator(snapshot.app) ? KeyByAnotherName.signOfASum(in: line) : nil)
+                ?? Action(line: line, on: configuration.system) ?? Self.scrollWithoutPoint(line) ?? Self.openWithActivateFields(line)
+                ?? Self.typeWithTargetFirst(line) ?? actionOnNamedElement(line) ?? KeyByAnotherName.press(in: line, on: configuration.system))?
                 .renamingElement(realReferences) else {
             recordInvalidLine(line, reason: Self.whatIsWrong(with: line), into: &batch)
             return
@@ -824,9 +845,18 @@ struct PlannerStreamCore {
             }
             return
         }
+        if configuration.isLinux, case let .press(combo) = written {
+            let keys = CommonCommand(macKeys: combo, in: snapshot.app, on: .linux)?.keys(on: .linux) ?? [combo.fromLinux]
+            guard keys.count < 2 else {
+                for key in keys { append(.press(key), citing: [], into: &batch) }
+                return
+            }
+            guard let key = keys.first else { recordInvalidLine(line, reason: "no key for this shortcut on Linux", into: &batch); return }
+            written = .press(key)
+        }
 
         do {
-            try written.validate(on: configuration.isWindows ? .windows : .mac)
+            try written.validate(on: configuration.system)
         } catch {
             recordInvalidLine(line, reason: "action validation failed", into: &batch)
             return

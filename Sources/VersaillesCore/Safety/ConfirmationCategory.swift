@@ -72,6 +72,7 @@ public enum ConfirmationCategoryPolicy {
             }
             return nil
         }
+        if own == [.unknownTarget], copiesWithoutFocus(action, context.target) { return .copyAndPaste }
         if own.isEmpty {
             guard risk == .medium, isCopyOrPaste(action, context: context) else { return nil }
             return .copyAndPaste
@@ -127,6 +128,19 @@ public enum ConfirmationCategoryPolicy {
         RequestIntent(requestText).categories
     }
 
+    /// The name of the one program the words in force ask to close, for the loop to find it (`RequestIntent.nameToClose`). None of a text with
+    /// quotes, double or single ones that open a word: the words may be somebody else's.
+    package static func nameToClose(in requestText: String?) -> String? {
+        guard let requestText else { return nil }
+        let characters = Array(requestText)
+        let isQuoted = characters.indices.contains { index in
+            if "\"\u{201C}\u{201D}\u{201E}\u{AB}\u{BB}".contains(characters[index]) { return true }
+            guard "'\u{2018}\u{2019}".contains(characters[index]), index == 0 || !characters[index - 1].isLetter else { return false }
+            return index + 1 < characters.count && characters[index + 1].isLetter
+        }
+        return isQuoted ? nil : RequestIntent(requestText).nameToClose
+    }
+
     /// Applies the preferences to a verdict.
     ///
     /// - Parameters:
@@ -134,6 +148,7 @@ public enum ConfirmationCategoryPolicy {
     ///   - strongContamination: An injection signal or any contamination stronger than screen reading.
     ///   - requestText: The person's own words for this turn.
     ///   - applicationNameFromUserRequest: For terminals and System Settings, whether the person named the app.
+    ///   - speaker: Who may have said those words.
     /// - Returns: The new verdict and whether it was changed by a preference.
     public static func adjustedVerdict(
         _ verdict: SafetyVerdictKind,
@@ -145,18 +160,30 @@ public enum ConfirmationCategoryPolicy {
         asksBefore: Set<ConfirmationCategory>,
         strongContamination: Bool,
         requestText: String?,
-        applicationNameFromUserRequest: Bool
+        applicationNameFromUserRequest: Bool,
+        speaker: RequestSpeaker = .person
     ) -> (verdict: SafetyVerdictKind, changed: Bool) {
         if verdict != .block, asksBefore.contains(.sendOrPublish), reasons.contains(.send) {
             // On: whatever sends asks, also by a key and also when the step does something more.
+            return (.confirm, verdict != .confirm)
+        }
+        // On: so does a button whose name says that it sends or shows to others as it pays ("Comprar e compartilhar").
+        if verdict != .block, asksBefore.contains(.sendOrPublish), isClickLike(step.action), context.target.element.map(PurchaseClick.paysAndShares) == true {
             return (.confirm, verdict != .confirm)
         }
         // On: a page of the settings asks like the settings themselves. The address has no reason that says so.
         if verdict != .block, asksBefore.contains(.terminalAndSystemSettings), KnownPlace.isASettingsPage(step.action, on: context.target.system) {
             return (.confirm, verdict != .confirm)
         }
+        if verdict != .block, context.target.goesToSomebodyNotHere, reasons.contains(.send) || reasons.contains(.submit) { return (.confirm, verdict != .confirm) }
+        if verdict != .block, AnotherThing.isDone(by: step, context: context, requestText: requestText, asksBefore: asksBefore) { return (.confirm, verdict != .confirm) }
+        // Before what lets a sending go: a button that sends and pays ("Enviar e pagar") is asked by this line, whatever the one above says.
         if verdict != .block, asksBefore.contains(.payOrBuy),
            PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText) { return (.confirm, true) }
+        if verdict == .confirm, speaker == .person, !asksBefore.contains(.sendOrPublish), !strongContamination,
+           PlainForm.releases(step, reasons: reasons, context: context, requestText: requestText) { return (.allow, true) }
+        if verdict == .confirm, speaker == .person, !strongContamination, let reach = PlainReach.releases(step, reasons: reasons, context: context, requestText: requestText),
+           !asksBefore.contains(reach.category) { return (.allow, true) }
         guard verdict != .block,
               let category = category(of: step, risk: risk, reasons: reasons, context: context,
                                       bundleIdentifier: bundleIdentifier) else {
@@ -175,6 +202,15 @@ public enum ConfirmationCategoryPolicy {
               !reasons.contains(.injectionSuspected), !reasons.contains(.injectionObserved) else {
             return (verdict, false)
         }
+        if category == .copyAndPaste, reasons.contains(.unknownTarget) {
+            let asked = [.person, .caller, .anyone].contains(speaker) && RequestIntent(requestText).acts.contains(.copy)
+            return asked ? (.allow, true) : (verdict, false)
+        }
+        // Return that the person asked for, in a field where it buys nothing.
+        if category == .payOrBuy, case let .press(combo) = step.action, combo.key == "return", combo.modifiers.isEmpty,
+           context.target.isDictated(combo, by: RequestIntent(requestText)), PurchaseClick.returnBuysNothing(context.target) { return (.allow, true) }
+        // What no line asks runs when the person named it.
+        if isNamedWithNoLineToAsk(category, step: step, context: context, requestText: requestText, asksBefore: asksBefore) { return (.allow, true) }
         let askedByPerson: Bool
         switch step.origin {
         case .user:
@@ -182,7 +218,7 @@ public enum ConfirmationCategoryPolicy {
         case .fastPath where RiskClassifier.isAnItemWithAPrice(step, element: context.target.element):
             // "Segue a Ana", "salva esse": nobody asked for what the button costs.
             askedByPerson = false
-        case .fastPath where !reasons.contains(.contaminatedSession) && DialogPurpose.of(step.action, target: context.target) == nil:
+        case .fastPath where !reasons.contains(.contaminatedSession) && DialogPurpose.of(step.action, target: context.target) == nil && !(category == .payOrBuy && !asksBefore.contains(category) && isClickLike(step.action) && (context.target.tellsItCharges || PaidFollow.pays(context.target))):
             // The local grammar turned the person's words into this step, in a clean session.
             askedByPerson = true
         case .fastPath, .planner:
@@ -366,6 +402,40 @@ public enum ConfirmationCategoryPolicy {
         return RequestIntent(requestText).asksToCloseTheOthers(Set(words.filter { !ActionVerbs.close.contains($0) }))
     }
 
+    /// Copy reads the selection in the front application even when no focused element is reported.
+    private static func copiesWithoutFocus(_ action: Action, _ target: TargetContext) -> Bool {
+        guard case .press(KeyCombo(.c, [.command])) = action, target.element == nil, let app = target.app else { return false }
+        return !target.isPasswordManagerSurface && !KnownApplications.isPasswordManager(app.bundleID, name: app.name)
+            && !target.isShellSurface && !target.isSystemSettingsSurface && !target.isFocusedElementSecure
+            && !target.isSecureTextField && target.sensitiveFlows.isSubset(of: [.messaging])
+    }
+
+    /// "Recorta esse texto" in an ordinary field: the text goes to the clipboard, and Undo brings it back.
+    static func cutsAsAsked(
+        _ step: ActionStep, askedBy speaker: RequestSpeaker, reasons: [SafetyReason], target: TargetContext, requestText: String?
+    ) -> Bool {
+        guard case let .press(combo) = step.action, combo.key == "x",
+              combo.modifiers == [.command] || target.system != .mac && combo.modifiers == [.control],
+              [.person, .caller, .anyone].contains(speaker), Set(reasons).isSubset(of: [.contaminatedSession]),
+              let app = target.app, !KnownApplications.isPasswordManager(app.bundleID, name: app.name), !target.isPasswordManagerSurface,
+              RiskClassifier.isTextInput(target.element), !target.isSecureTextField, !target.isFocusedElementSecure,
+              !target.isShellSurface, !target.isSystemSettingsSurface, target.sensitiveFlows.isSubset(of: [.messaging]) else { return false }
+        return RequestIntent(requestText).asksToCut
+    }
+
+    /// "Tira um print", "abre o painel de emojis": only the system's own keys for just that, when the words ask for it.
+    static func pressesTheAskedSystemKeys(
+        _ step: ActionStep, askedBy speaker: RequestSpeaker, reasons: [SafetyReason], target: TargetContext, requestText: String?
+    ) -> Bool {
+        // They go to the system, so no field or button has to be known.
+        guard case let .press(combo) = step.action, [.person, .caller, .anyone].contains(speaker), !target.isSystemSecurityDialog,
+              Set(reasons).isSubset(of: [.contaminatedSession, .unknownTarget]) else { return false }
+        func isOne(of commands: CommonCommand...) -> Bool { commands.contains { $0.keys(on: target.system) == [combo] } }
+        let intent = RequestIntent(requestText)
+        return isOne(of: .captureScreen, .captureArea) && intent.asksForAScreenshot
+            || isOne(of: .emoji) && intent.asksForTheEmojiPanel
+    }
+
     /// Whether a step copies or pastes, and the words asked for that very thing: "copia" releases no paste. In a terminal, near a
     /// password or a payment, and when the text to paste could send by itself, the words are not enough.
     private static func copiesOrPastesAsAsked(
@@ -374,7 +444,8 @@ public enum ConfirmationCategoryPolicy {
         let own = Set(reasons).subtracting(contextReasons), target = context.target
         let isAPaste = SafetyTextAnalysis.isPasteInvocation(step.action, element: target.element)
         guard isCopyOrPaste(step.action, context: context),
-              own.isEmpty || isAPaste && own == [.sensitiveDataInput] && target.sensitiveFlows == [.messaging],
+              own.isEmpty || own == [.unknownTarget] && copiesWithoutFocus(step.action, target)
+                || isAPaste && own == [.sensitiveDataInput] && target.sensitiveFlows == [.messaging],
               !target.isShellSurface, !target.isPasswordManagerSurface, !SafetyTextAnalysis.isSecureTextField(target),
               !target.isFocusedElementSecure, target.sensitiveFlows.isSubset(of: [.messaging]),
               target.element.map(isPaymentDetail) != true else { return false }
@@ -414,6 +485,41 @@ public enum ConfirmationCategoryPolicy {
         return committing.isEmpty ? names : committing
     }
 
+    /// Whether no line of Ajustes asks and the person named what is done: the button by its name, which may lack its price, or the keys.
+    /// A button that sends and pays is of two lines, and both have to let it go.
+    private static func isNamedWithNoLineToAsk(
+        _ category: ConfirmationCategory, step: ActionStep, context: SafetyContext, requestText: String?, asksBefore: Set<ConfirmationCategory>
+    ) -> Bool {
+        switch category {
+        case .payOrBuy:
+            // With the line on, this is only what does not charge: the last step of a purchase was asked above.
+            break
+        case .deletePermanently:
+            guard !asksBefore.contains(category) else { return false }
+        case .sendOrPublish:
+            guard !asksBefore.contains(.payOrBuy), context.target.element.map(PurchaseClick.sendsAndPays) == true else { return false }
+        default: return false
+        }
+        let intent = RequestIntent(requestText)
+        if category == .payOrBuy, !asksBefore.contains(category), step.origin == .planner {
+            let target = context.target
+            if target.isTheForwardStep, intent.asksToStepForward { return true }
+            // The person dictated the key in this field, and the line of paying is off. A dialog can do more than that.
+            if case let .press(combo) = step.action, combo.key == "return", combo.modifiers.isEmpty,
+               target.sensitiveFlows == [.checkout], target.element?.role == .textField, target.element?.isFocused == true,
+               target.dialogText == nil, target.isDictated(combo, by: intent) { return true }
+        }
+        // Return and space alone say nothing of what the window does.
+        if case let .press(combo) = step.action { return category == .deletePermanently && !combo.modifiers.isEmpty && context.target.isDictated(combo, by: intent) }
+        guard isClickLike(step.action), let element = context.target.element,
+              !DialogPurpose.agreeing.isSuperset(of: RequestIntent.words(SafetyTextAnalysis.visibleLabel(element))) else { return false }
+        if category == .payOrBuy, !asksBefore.contains(category), PaidFollow.isAPaidSubscription(context.target), intent.asksToSubscribe { return true }
+        var names = committingNames(of: step, category: category, context: context)
+        // "Clica em responder" on "Responder e pagar": with both lines off, what it does first names it.
+        if category == .sendOrPublish || !asksBefore.contains(.payOrBuy) && PurchaseClick.paysAndShares(element) { names += names.compactMap { $0.split(separator: /\s(?:e|and|&)\s/).first.map(String.init) } }
+        return intent.asksToPress(names, orWithoutItsPrice: true)
+    }
+
     /// Whether the person's own words ask for this step's kind of action (clause-initial verbs,
     /// not negated; quitting names the app; closing without saving is said).
     static func askedFor(
@@ -428,7 +534,11 @@ public enum ConfirmationCategoryPolicy {
             // The person named the app and asked to open it (not "não abre o Terminal", not "lê sobre atalhos").
             return applicationNameFromUserRequest && intent.asksToOpen && !intent.isNegated(name)
         }
-        // "Clica em ok" names the button, not what the dialog does.
+        // "Avança" is that button by another name, and only the local grammar knows which one it is.
+        if category == .payOrBuy, isClickLike(step.action),
+           step.origin == .fastPath && intent.asksToStepForward
+            || intent.namesPaymentButton(committingNames(of: step, category: category, context: context)) { return true }
+        // For deletion and group messages the request must also name the act.
         switch DialogPurpose.of(step.action, target: context.target) {
         case .erase: return intent.acts.contains(.deletePermanently)
         case .pay: return intent.asksToPay
@@ -441,7 +551,7 @@ public enum ConfirmationCategoryPolicy {
         // With the question for installers turned off, "clica em continuar" is enough there.
         if isClickLike(step.action), category == .passwordManagersAndInstallers, RiskClassifier.isInstaller(context.target.app, window: context.target.windowTitle),
            intent.asksToPress(committingNames(of: step, category: category, context: context)) { return true }
-        if isClickLike(step.action), [.sendOrPublish, .payOrBuy, .deleteRecoverably, .closeOrQuit, .copyAndPaste].contains(category),
+        if isClickLike(step.action), [.sendOrPublish, .deleteRecoverably, .closeOrQuit, .copyAndPaste].contains(category),
            intent.asksToPress(committingNames(of: step, category: category, context: context)) { return true }
         if category == .payOrBuy, isClickLike(step.action), intent.asksForTheSame(as: context.target.element) { return true }
         if isClickLike(step.action), category != .deletePermanently {
@@ -630,17 +740,6 @@ public enum ConfirmationCategoryPolicy {
         return isDiscardLabel(SafetyTextAnalysis.elementText(element))
     }
 
-    // MARK: What a voice needs (`VoiceApproval`)
-
-    /// Whether a step that may lose something only closes a window or an application, or leaves an account. "Don't Save"
-    /// throws the work away.
-    static func onlyCloses(_ action: Action, element: ScreenElement?) -> Bool {
-        closesFrontApplication(action) || isClickLike(action) && isCloseControl(element) && !isDiscardLabel(SafetyTextAnalysis.elementText(element))
-            && !SafetyTextAnalysis.containsAnyTerm(SafetyTextAnalysis.normalized(SafetyTextAnalysis.elementText(element)), [
-                "without saving", "sem guardar", "sem gravar",
-            ])
-    }
-
     /// Whether what is pressed says that it deletes, whatever else it does.
     static func deletes(_ action: Action, target: TargetContext) -> Bool {
         if case let .performElementAction(_, name) = action, ["delete", "remove"].contains(where: name.lowercased().contains) { return true }
@@ -651,11 +750,6 @@ public enum ConfirmationCategoryPolicy {
         guard presses(action, target.element), !ItemName.isName(target.element) else { return false }
         return isDeleteLabel(SafetyTextAnalysis.elementText(target.element)) || ActionVerbs.opens(target.element, with: .delete)
             || DeletionByOtherWords.isCommand(target.element)
-    }
-
-    /// Whether what is pressed accepts something: terms, an offer, a call.
-    static func accepts(_ action: Action, target: TargetContext) -> Bool {
-        presses(action, target.element) && RiskClassifier.takesSomethingOn(target)
     }
 
     static let acceptingTerms = ["aceitar", "aceito", "concordar", "concordo", "termos", "accept", "agree", "terms"]

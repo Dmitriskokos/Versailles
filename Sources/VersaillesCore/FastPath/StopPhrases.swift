@@ -109,7 +109,7 @@ public enum StopPhrases: Sendable {
         let words = withoutTheName(TextNormalizer.words(TextNormalizer.normalize(asked)), config: config).words.map { recognizerSpellings[$0] ?? $0 }
         guard let first = words.first, !["pausa", "pausar", "pause"].contains(first) else { return false }
         // "Cancela o pedido e abre o Notas": what is asked after the stop has its turn. "Cancela tudo, para" is two stops.
-        let end = LiveSpeechSegmenter.clauseEnd(in: said, from: name)
+        let end = LiveSpeechSegmenter.clauseEnd(in: said, from: name, apps: nil)
         if let next = said.words[end...].firstIndex(where: { !LiveSpeechSegmenter.connectors.contains($0) }) {
             return onlyStopsTheWork(said.text(of: 0..<end), config: config) && onlyStopsTheWork(said.text(from: next), config: config)
         }

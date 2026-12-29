@@ -49,8 +49,12 @@ extension HiddenSettings {
         let all = kinds.flatMap { kind in
             controls(kind).filter { GetWindowLongW($0, GWL_STYLE) & WS_VISIBLE != 0 }.map { control in
                 var r = place(of: control)
-                if kind == "EDIT" { InflateRect(&r, Int32(px(11)), Int32(px(6))) } // the box drawn around it
-                if kind == "LISTBOX" { InflateRect(&r, Int32(px(4)), Int32(px(4))) }
+                if GetParent(control) == popover, let pageWindow { // over the page: in its places, to compare with the margins
+                    withUnsafeMutablePointer(to: &r) { $0.withMemoryRebound(to: POINT.self, capacity: 2) { _ = MapWindowPoints(popover, pageWindow, $0, 2) } }
+                } else {
+                    if kind == "EDIT" { InflateRect(&r, Int32(px(11)), Int32(px(6))) } // the box drawn around it
+                    if kind == "LISTBOX" { InflateRect(&r, Int32(px(4)), Int32(px(4))) }
+                }
                 return (name: "\(kind) \(text(control))", control: control, at: r)
             }
         }
@@ -63,7 +67,8 @@ extension HiddenSettings {
             if Int(one.at.left) < px(20) || Int(one.at.right) > Int(page.right) - px(20) { wrong.append("\(one.name) leaves the page") }
             for other in all[(index + 1)...] {
                 var (a, b, both) = (one.at, other.at, RECT())
-                if IntersectRect(&both, &a, &b) { wrong.append("\(one.name) is over \(other.name)") }
+                // What is in the popover is over the page on purpose.
+                if GetParent(one.control) == GetParent(other.control), IntersectRect(&both, &a, &b) { wrong.append("\(one.name) is over \(other.name)") }
             }
             if one.name.hasPrefix("STATIC"), Int(one.at.right - one.at.left) < px(150), width(of: text(one.control), in: one.control) > Int(one.at.right - one.at.left) {
                 wrong.append("\(one.name) has little room")
@@ -184,7 +189,7 @@ extension WindowsPillTests {
         await bench.take("provider.back\t", "provider.edit:anthropic\t", "provider.edit.models\t")
         await bench.settings.provider.activeTask?.value
         let searchLines = await bench.settings.lines
-        #expect(searchLines.contains { if case .search("provider.edit.modelSearch", _, _, _, _, _, _) = $0 { true } else { false } })
+        #expect(searchLines.contains { if case .search("provider.edit.modelSearch", _, _, _, _, _, _, _) = $0 { true } else { false } })
         // Add provider chooser.
         await bench.take("provider.back\t", "provider.add\t")
         let addLines = await bench.settings.lines
@@ -202,6 +207,34 @@ extension WindowsPillTests {
             let ofThePage = read.dropFirst(settings.tabs.count - 1)
             let alike = ofThePage.count - Set(ofThePage).count, arrows = max(0, settings.controls("COMBOBOX").count - 1)
             #expect(!read.contains { $0.contains(" | ?") } && alike == arrows, "\(name): \(read)")
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_PICTURES"] != nil))
+    func generalPictures() async throws {
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_PICTURES"]))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let words = UpdateText(preferredLanguages: ["pt-BR"])
+        for after in [false, true] {
+            let bench = try Bench {
+                $0.version = "0.3.0"
+                if after { $0.loginItem = WindowsLoginItem(program: "Versailles.exe", root: "Software\\Versailles-Test-\(UUID().uuidString)") }
+            }
+            defer { bench.end() }
+            await bench.settings.applyUpdates(status: words.status(.idle, restartsWhenFree: false, lastCheck: nil),
+                                              action: words.lookNow, actionId: "general.updates.look", automatic: true, canReplace: true)
+            let lines = await bench.settings.lines
+            for light in [true, false] {
+                try withWindows(light: light) {
+                    let settings = HiddenSettings(lines, .general)
+                    defer { settings.host.stop() }
+                    settings.size(864, 554, scale: 96)
+                    settings.open(lines, .general)
+                    #expect(settings.misplaced(scale: 96) == [])
+                    let file = "general-\(after ? "after" : "before")-\(light ? "light" : "dark").png"
+                    try picture(of: #require(settings.window)).write(to: folder.appendingPathComponent(file))
+                }
+            }
         }
     }
 

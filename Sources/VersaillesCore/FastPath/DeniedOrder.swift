@@ -45,6 +45,11 @@ public enum DeniedOrder {
         // "Chega, não rola pra baixo", "pode cancelar, não desce a página".
         "chega", "ja", "enough", "pode", "can", "cancelar", "cancel",
     ]
+    static func isUnfinished(_ words: [String]) -> Bool {
+        guard let last = words.lastIndex(where: { !between.contains($0) }) else { return false }
+        return isDenial(words[last]) || ["don t", "do not"].contains(words[...last].suffix(2).joined(separator: " "))
+    }
+
     private static let between: Set<String> = ["me", "se", "nos", "o", "a", "mais", "ever"]
     /// Every order, in the forms said after a denial, and what asks for one: "não quero que role", "não precisa rolar", "não é
     /// pra rolar".

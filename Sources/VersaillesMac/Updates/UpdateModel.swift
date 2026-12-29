@@ -12,6 +12,10 @@ public final class UpdateModel {
         case waiting(AppVersionNumber)
         /// Checked and on this computer.
         case ready(AppVersionNumber)
+        /// Going in with this app still open, where the system asks for the password. Only on Linux, as the next one.
+        case installing(AppVersionNumber)
+        /// In its place, and used from the next login on.
+        case installed(AppVersionNumber)
         /// Only by hand, from the page: this copy cannot replace itself, or something about the new one did not check.
         case available(AppVersionNumber)
     }
@@ -40,7 +44,14 @@ public final class UpdateModel {
         /// The new version is open: forgets the old one. Gives the version it came to, once.
         var confirm: @Sendable () async -> AppVersionNumber?
         var hasPower: @Sendable () -> Bool = { true }
+        /// It goes in with this app open, which stays as it was until the next login.
+        var staysOpen = false
     }
+
+    /// An app that came up with the session keeps quiet this long, or until the person first uses it.
+    public static let quietAfterSignIn: TimeInterval = 10 * 60
+    /// After the quiet, a notice with no room for it is tried this many more times, this far apart.
+    private static let tries = 12, between: TimeInterval = 10
 
     public private(set) var phase = Phase.idle
     /// The person asked for the restart while something was going on.
@@ -68,6 +79,10 @@ public final class UpdateModel {
     private let settings: UpdateSettings
     private let work: Work
     private let now: () -> Date
+    private let pause: @MainActor (TimeInterval) async -> Void
+    @ObservationIgnored private var quietUntil: Date?
+    /// Comes back to a notice the quiet held.
+    @ObservationIgnored private var telling: Task<Void, Never>?
     @ObservationIgnored let schedule = UpdateSchedule()
     @ObservationIgnored private var checking: Task<Void, Never>?
     @ObservationIgnored private var started = false
@@ -76,8 +91,10 @@ public final class UpdateModel {
     @ObservationIgnored private var powerOff: AnyObject?
 
     init(current: AppVersionNumber?, canReplace: Bool, settings: UpdateSettings, work: Work,
-         now: @escaping () -> Date = Date.init) {
+         now: @escaping () -> Date = Date.init,
+         pause: @escaping @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
         (self.current, self.canReplace, self.settings, self.work, self.now) = (current, canReplace, settings, work, now)
+        self.pause = pause
         automatic = settings.automatic
         lastCheck = settings.lastCheck
         updatedTo = settings.updatedTo
@@ -100,6 +117,18 @@ public final class UpdateModel {
         }
         arrange()
     }
+
+    /// Nothing is announced over the person signing in.
+    public func openedAtSignIn() { quietUntil = now().addingTimeInterval(Self.quietAfterSignIn) }
+
+    /// Ends the quiet. A notice it held comes after what the person is starting.
+    public func personUsedTheApp() {
+        guard quietLeft > 0 else { return }
+        quietUntil = nil
+        if telling != nil { tellLater(after: Self.between) }
+    }
+
+    private var quietLeft: TimeInterval { max(0, quietUntil?.timeIntervalSince(now()) ?? 0) }
 
     public func setAutomatic(_ on: Bool) {
         settings.automatic = on
@@ -138,6 +167,10 @@ public final class UpdateModel {
 
     public func look(asked: Bool) async {
         guard checking == nil, let current else { return }
+        switch phase {
+        case .installing, .installed: return
+        default: break
+        }
         let before = phase
         let task = Task { await self.look(asked: asked, current: current, before: before) }
         checking = task
@@ -149,7 +182,9 @@ public final class UpdateModel {
         set(.checking)
         let offer: UpdateOffer?
         do { offer = try await work.offer() } catch {
-            return set(asked && !Task.isCancelled ? .failed : before)
+            let isTold = asked && !Task.isCancelled
+            if isTold { lastRefusal = error as? UpdateRefusal ?? lastRefusal }
+            return set(isTold ? .failed : before)
         }
         settings.lastCheck = now()
         lastCheck = settings.lastCheck
@@ -176,6 +211,10 @@ public final class UpdateModel {
             found(version)
         } catch UpdateTransferError.networkNotForThis {
             set(.waiting(version))
+        } catch let refusal as UpdateRefusal where [.connectionLost, .noRoom].contains(refusal) && !Task.isCancelled {
+            // Brought again at the next look, or when the person asks.
+            lastRefusal = refusal
+            set(.waiting(version))
         } catch let refusal as UpdateRefusal {
             lastRefusal = refusal
             log("not brought", refusal)
@@ -199,7 +238,9 @@ public final class UpdateModel {
     private func set(_ next: Phase, told: Bool = false) {
         phase = next
         switch next {
-        case .ready, .upToDate: lastRefusal = nil
+        case .ready, .upToDate, .installing, .installed: lastRefusal = nil
+        // Of the last look, and not of this one.
+        case .checking where [.offline, .connectionLost, .noRoom].contains(lastRefusal): lastRefusal = nil
         default: break
         }
         // Asked for the version that was ready, not for whatever comes later.
@@ -211,15 +252,37 @@ public final class UpdateModel {
         if told { settled() }
     }
 
+    private var untold: AppVersionNumber? {
+        switch phase {
+        case let .ready(version), let .available(version): settings.announced == version ? nil : version
+        default: nil
+        }
+    }
+
     /// One notice for each version, when there is room for it.
     private func tellOnce() {
-        let version: AppVersionNumber
-        switch phase {
-        case let .ready(v), let .available(v): version = v
-        default: return
+        guard automatic, let version = untold else { return }
+        guard quietLeft == 0 else {
+            if telling == nil { tellLater(after: quietLeft) }
+            return
         }
-        guard automatic, settings.announced != version, isFree(), announce(UpdateText().notice(phase)) else { return }
+        guard isFree(), announce(UpdateText().notice(phase)) else { return }
         settings.announced = version
+    }
+
+    /// Once the quiet is over, and a few times more while there is no room; then the end of a request asks, as always.
+    private func tellLater(after first: TimeInterval) {
+        telling?.cancel()
+        telling = Task { [weak self, pause] in
+            var wait = first
+            for _ in 0...Self.tries {
+                await pause(wait)
+                guard !Task.isCancelled, let self, self.untold != nil else { break }
+                self.tellOnce()
+                wait = max(Self.between, self.quietLeft)
+            }
+            if !Task.isCancelled { self?.telling = nil }
+        }
     }
 
     // MARK: Putting it in
@@ -256,17 +319,23 @@ public final class UpdateModel {
         guard case let .ready(version) = phase else { return true }
         let opensAgain = restarting
         restarting = false
+        if work.staysOpen { set(.installing(version)) }
         do {
             try await work.install(version, opensAgain)
         } catch let refusal as UpdateRefusal {
-            lastRefusal = refusal
             log("not installed", refusal)
-            set(.available(version))
+            set(refusal.mayBeTriedAgain ? .ready(version) : .available(version))
+            lastRefusal = refusal
+            changed()
             return !opensAgain
         } catch {
             log("not installed", error)
             set(.available(version))
             return !opensAgain
+        }
+        if work.staysOpen {
+            set(.installed(version))
+            return false
         }
         // Installed all the same: without it, the person opens the new version by hand.
         if opensAgain {

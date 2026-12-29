@@ -2,6 +2,8 @@ import Foundation
 import Testing
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif canImport(VersaillesLinux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
@@ -36,6 +38,7 @@ private final class LearningCanceller: EchoCancelling, @unchecked Sendable {
         factors.append(factor)
         room *= factor
     }
+    func forgetTheSound() {}
     func reset() {
         learned = 0
         room = 0.5

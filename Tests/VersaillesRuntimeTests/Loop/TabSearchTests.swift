@@ -18,6 +18,7 @@ private final class SearchBrowser: TabSearchSurface, MenuCommandPressing, @unche
         var tabs: [String]
         var current = 0
         var menu = Menu.opens
+        var menuRefusal: ScreenOutOfReach?
         var isOpen = false
         var query = ""
         var filtered: [String] = []
@@ -80,8 +81,9 @@ private final class SearchBrowser: TabSearchSurface, MenuCommandPressing, @unche
 
     private static let field = TabSearchFocus(id: "field", rawRole: "AXTextField", names: ["Search Tabs"])
 
-    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
-        with { state in
+    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
+        if let reason = with({ $0.menuRefusal }) { throw reason }
+        return with { state in
             state.presses += 1
             switch state.menu {
             case .missing:
@@ -557,6 +559,15 @@ struct TabSearchTests {
         #expect(app.with { $0.left } == [false], "a request that is stopped waits for it too")
     }
 
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func aMenuRefusedForTheScreenEndsTheSearchForThatReason(_ reason: ScreenOutOfReach) async {
+        let app = SearchBrowser(wikipedia) { $0.menuRefusal = reason }
+        await #expect(throws: reason) {
+            _ = try await search(app).run(name: ["brasil"], query: "brasil", closing: false, in: browser)
+        }
+        #expect(app.sent.isEmpty)
+    }
+
     /// A browser that just opened takes longer to narrow its list: the rows that do not answer to the name say that it has not yet.
     @Test func onWindowsAListThatIsStillWholeIsWaitedFor() async throws {
         let app = SearchBrowser(wikipedia) { $0.narrowsAfter = .milliseconds(900) }
@@ -567,6 +578,35 @@ struct TabSearchTests {
         let never = SearchBrowser(wikipedia) { $0.narrowsAfter = .seconds(60) }
         _ = try await search(never, system: .windows).run(name: ["brasil"], query: "brasil", closing: false, in: browser)
         #expect(never.with { $0.now } < .milliseconds(1_700), "and not for ever")
+    }
+
+    /// A list can change before it is narrowed, as when a page takes its title. Taken for the narrowed one, its row is
+    /// no longer where the arrows left it by the time of Return.
+    @Test func onWindowsAListThatChangedButIsStillWholeIsWaitedFor() async throws {
+        let app = SearchBrowser(wikipedia) {
+            $0.narrowsAfter = .milliseconds(75)
+            $0.onSleep = { state in
+                if !state.query.isEmpty, state.now < state.narrowsAt { state.listed[2] = "Caixa de entrada (1)" }
+            }
+        }
+        let report = try await search(app, system: .windows).run(name: ["brasil"], query: "brasil", closing: false, in: browser)
+        #expect(report.end == .switched && report.rows == 2, "\(report.logLine)")
+        #expect(app.title == "Brasil – Wikipédia")
+    }
+
+    /// A browser also finds a tab by its address, so a narrowed list can hold a title that does not have the name. Fewer
+    /// rows than before say that it was narrowed.
+    @Test func onWindowsAListThatGotShorterIsNotWaitedForThoughATitleDoesNotHaveTheName() async throws {
+        let app = SearchBrowser(wikipedia) {
+            $0.onSleep = { state in
+                if !state.query.isEmpty, !state.filtered.contains("Caixa de entrada") { state.filtered.append("Caixa de entrada") }
+            }
+        }
+        let report = try await search(app, system: .windows).run(name: ["brasil"], query: "brasil", closing: false, in: browser)
+        #expect(report.end == .switched && report.rows == 3, "\(report.logLine)")
+        // Narrowed at 90 ms and quiet for 60 more.
+        let returned = try #require(app.with { $0.returnedAt })
+        #expect(returned <= .milliseconds(160), "\(returned)")
     }
 
     @Test func whatTheSearchChangedIsPutBackHoweverItEnds() async throws {

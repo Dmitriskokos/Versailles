@@ -165,7 +165,7 @@ public struct KeyCombo: Hashable, Codable, Sendable {
 
     static func isValidKeyName(_ key: String, on system: HostSystem) -> Bool {
         KeyName(rawValue: key.lowercased()) != nil || SystemSetting(key: key) != nil
-            || WindowsCommand(rawValue: key.lowercased()).map { system == .windows || $0.isOnAMac } == true
+            || WindowsCommand(rawValue: key.lowercased())?.isKnown(on: system) == true
     }
 
     /// A key named in the code.
@@ -559,6 +559,24 @@ public struct StepProvenance: Hashable, Codable, Sendable {
     }
 }
 
+/// A single attempt to resume a pause made by this app. A later media request can revoke it even after routing.
+package final class MediaKeyPause: Sendable, Hashable {
+    package let programs: Set<Int32>
+    private let check: @Sendable (Bool) -> Bool
+    package let allows: @Sendable (Bool?) -> Bool
+
+    package init(programs: Set<Int32>, allows: @escaping @Sendable (Bool?) -> Bool = { $0 == false }, check: @escaping @Sendable (Bool) -> Bool) {
+        self.allows = allows
+        self.programs = programs
+        self.check = check
+    }
+
+    package var isCurrent: Bool { check(false) }
+    package func take() -> Bool { check(true) }
+    package static func == (lhs: MediaKeyPause, rhs: MediaKeyPause) -> Bool { lhs === rhs }
+    package func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+}
+
 /// One proposed or executed action with provenance and optional risk metadata.
 public struct ActionStep: Hashable, Codable, Sendable {
     public var id: UUID
@@ -579,6 +597,17 @@ public struct ActionStep: Hashable, Codable, Sendable {
     /// The local grammar read a request about the media in the person's words ("tela cheia", "avança 10 segundos") and found
     /// the player's own control for it. Set by the router, never decoded, as above: a model cannot grant it.
     public var movesThePlayer: Bool = false
+    /// A bare resume needs a final check before pressing a button or key. Never decoded.
+    public var resumesAPlayer: Bool = false
+    /// Only a recent pause by the media key allows a bare resume to send that key. Never decoded.
+    package var resumesAPause: MediaKeyPause?
+    /// A Play label alone needs silence and no evidence of progress right up to the press. Never decoded.
+    package var silentPlayerFrame: Rect?
+    package var playerReadAt: Date?
+    package var resumePosition: Int?
+    /// The order left after this opening. Only the live turn owns these words, never the journal.
+    package var remainingOrder: String?
+    package var remainingPlayerIntent: ScreenIntent?
     /// The press only opens where a comment is written: the person asked to comment, and the local grammar found the button. Set by
     /// the router, never decoded, as above; the gate takes it back when the screen shows something the press could send.
     public var opensAReply: Bool = false
@@ -608,6 +637,9 @@ public struct ActionStep: Hashable, Codable, Sendable {
     /// The item this step deletes, to be looked at again right before it goes: another one there, or another one chosen, and nothing is sent.
     /// Set by the loop, never decoded, as above. It only refuses.
     public var deletedItem: AskedDeletion.Item?
+    /// For opening an application: the next step only puts its window in a place, which needs the window and nothing that has the focus in it.
+    /// Set by the loop, never decoded, as above. It only waits for less.
+    public var isForItsWindow: Bool = false
 
     /// What this step takes out of a field, and what it puts in its place: a whole text of the assistant's, or the one stretch that changes
     /// in a text of the person's (`TextChange.difference`). Nil when it takes nothing away, as when a correction found nothing wrong.

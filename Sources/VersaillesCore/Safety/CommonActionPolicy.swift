@@ -60,8 +60,8 @@ public enum CommonActionPolicy {
         switch step.action {
         case .wait, .activate, .openApplication: return !target.isSystemSecurityDialog
         case let .openURL(url): return !target.isSystemSecurityDialog && !urlCarriesPersonalData(url)
-        // On Windows the system's own keys do not reach that window either.
-        case let .press(combo) where target.system == .windows && combo.isSystemKey
+        // On Windows and Linux the system's own keys do not reach that window either.
+        case let .press(combo) where target.system != .mac && combo.isSystemKey
             && combo.windowsCommand.map([.printScreen, .showDesktop, .startMenu].contains) != false: return !target.isSystemSecurityDialog
         default: break
         }
@@ -95,6 +95,15 @@ public enum CommonActionPolicy {
         case .drag, .wait, .activate, .openApplication, .openURL:
             return false
         }
+    }
+
+    /// "Abre uma nova aba" leaves the cart or the payment as it was, in the tab behind. No page can take these keys from a browser.
+    static func opensATabAsAsked(_ step: ActionStep, target: TargetContext, requestText: String?) -> Bool {
+        guard case let .press(combo) = step.action, combo.key == "t",
+              combo.modifiers == [.command] || target.system != .mac && combo.modifiers == [.control],
+              KnownApplications.isBrowser(target.app?.bundleID, on: target.system) else { return false }
+        return RequestIntent(requestText).asksToOpen
+            && !Set(RequestIntent.words(TextNormalizer.normalize(requestText ?? ""))).isDisjoint(with: ["aba", "guia", "tab"])
     }
 
     private static func isTypingWithoutLineBreak(_ step: ActionStep) -> Bool {

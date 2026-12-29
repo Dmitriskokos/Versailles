@@ -30,6 +30,35 @@ struct PlayedWordsTests {
         for late in [-0.3, 0, 0.3] { #expect(origin(heard, over: played, late: late) == .loudspeaker, "\(late)") }
     }
 
+    /// Where hardly anything is heard a recognizer still writes something, and nobody asks for anything with these alone.
+    @Test("what a recognizer makes up out of noise is told from a request", arguments: [
+        ("Thank you.", true), ("Mm-hmm.", true), ("Yeah, yeah.", true), ("Okay.", true), ("Ha ha ha.", true), ("Obrigado.", true),
+        ("sim", false), ("não", false), ("yes", false), ("thank Marina", false), ("ok, abre o Notas", false), ("abre o You Tube", false),
+    ])
+    func madeUp(heard: String, isMadeUp: Bool) throws {
+        for played in ["", "o preço subiu no último ano"] {
+            #expect(try #require(PlayedWords.compare(said(heard), played: said(played))).isMadeUp == isMadeUp, "\(played)")
+        }
+    }
+
+    /// "Thank you. Sim." is one word heard, not three.
+    @Test("what a recognizer makes up proves nothing for the words next to it", arguments: [
+        ("Thank you. Sim.", 1, false), ("Okay. Yes.", 1, false), ("Hum, confirmar.", 1, true), ("Obrigado. Yeah. Abre o Notas.", 2, false),
+        ("Thank you.", 2, false),
+    ])
+    func madeUpNextToWords(heard: String, compared: Int, isOneClearWord: Bool) throws {
+        let comparison = try #require(PlayedWords.compare(said(heard), played: said("o preço subiu no último ano")))
+        #expect(comparison.origin == .room && comparison.compared == compared && comparison.isOneClearWord == isOneClearWord)
+    }
+
+    /// "Last week. Send the message." may be read as "Last week." alone.
+    @Test("it says whether anything was read of the moment of the words", arguments: [(9.0, false), (9.8, true), (10.4, true), (12.0, false)])
+    func readsAroundTheWords(at moment: Double, isRead: Bool) throws {
+        let comparison = try #require(PlayedWords.compare(said("abre o Notas"), played: [SpokenWord("semana", at: moment)]))
+        #expect(comparison.isOverWords == isRead)
+        #expect(PlayedWords.compare(said("abre o Notas"), played: [])?.isOverWords == false)
+    }
+
     @Test func oneWordInCommonIsNoProof() {
         #expect(origin("abre o Notas", over: "abre a massa com o rolo") == .partly)
         #expect(origin("abre o Notas", over: "coloca o arroz no fogo") == .room, "an article is nothing in common")

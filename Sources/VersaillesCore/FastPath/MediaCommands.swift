@@ -331,7 +331,7 @@ enum MediaCommands {
     ]
     private static let volumeNouns: Set<String> = ["volume", "som", "audio", "sound"]
     private static let volumeAmounts: Set<String> = [
-        "um", "pouco", "pouquinho", "mais", "muito", "bastante", "bem", "a", "bit", "little", "lot",
+        "um", "pouco", "pouquinho", "mais", "muito", "bastante", "bem", "a", "bit", "little", "lot", "more",
     ]
     private static let belonging: Set<String> = ["do", "da", "no", "na", "de", "of", "on"]
 
@@ -439,6 +439,7 @@ enum MediaCommands {
     private static let skipFiller: Set<String> = [
         "pra", "para", "pro", "frente", "tras", "atras", "adiante", "ahead", "back", "forward", "backward", "mais", "do",
         "da", "no", "na", "de", "the", "this", "of", "o", "a", "esse", "essa", "este", "esta",
+        "nesse", "nessa", "neste", "nesta", "desse", "dessa", "deste", "desta",
     ]
     /// Right before a time: it is where to go, not how far.
     private static let destinationWords: Set<String> = ["para", "pra", "pro", "to", "ate", "ao", "em", "no", "at"]
@@ -480,8 +481,8 @@ enum MediaCommands {
                 index = next
                 continue
             }
-            // "1 minuto e 20": the seconds go without saying.
-            if size == 60, let rest = Int(word(next)), (1...59).contains(rest) { return (total + rest, next + 1) }
+            // "1 minuto e 20", "1 hora e 5": the unit below goes without saying.
+            if size > 1, let rest = Int(word(next)), (1...59).contains(rest) { return (total + rest * (size / 60), next + 1) }
             break
         }
         return total > 0 ? (total, index) : nil
@@ -494,6 +495,10 @@ enum MediaCommands {
         if let first = Int(word(start)), let second = two(word(start + 1)) {
             if let third = two(word(start + 2)) { return (first * 3600 + second * 60 + third, start + 3) }
             return (first * 60 + second, start + 2)
+        }
+        // "Dois e quinze", as "two fifteen", where no unit says that the second number is of something else.
+        if let first = Int(word(start)), ["e", "and"].contains(word(start + 1)), let second = two(word(start + 2)), unit(word(start + 3)) == nil {
+            return (first * 60 + second, start + 3)
         }
         if ["minuto", "minute"].contains(word(start)), let minutes = Int(word(start + 1)) ?? count(word(start + 1)) {
             var index = start + 2
@@ -515,7 +520,12 @@ enum MediaCommands {
         else { return nil }
         for start in words.indices.dropFirst() {
             guard let length = duration(words, at: start) else { continue }
-            let rest = Array(words[1..<start] + words[length.end...])
+            var after = words[length.end...]
+            // "10 seconds in the video": only before the thing playing. "go back in 10 seconds" says when.
+            if let first = after.first, ["in", "on"].contains(first), after.dropFirst().contains(where: mediaNouns.contains) {
+                after = after.dropFirst()
+            }
+            let rest = Array(words[1..<start]) + after
             guard only(rest, skipFiller.union(mediaNouns)) else { continue }
             let saysBack = rest.contains { ["tras", "atras", "back", "backward"].contains($0) }
             let saysForward = rest.contains { ["frente", "adiante", "ahead", "forward"].contains($0) }
@@ -847,6 +857,7 @@ public extension FastPathEngine {
     /// Whether some part of the request plays or pauses, also as one of two commands ("volta para o Notas e pausa a
     /// música"). Needs no list of apps: it is only for knowing whether to ask the system what is playing.
     func saysPlayOrPause(_ transcript: Transcript) -> Bool {
+        if saysResumeAlone(transcript) { return true }
         let body = requestWords(transcript)
         if MediaCommands.whenStopped(words: body) != nil { return true }
         return body.split(whereSeparator: { ["e", "and", "depois", "then"].contains($0) }).contains { part in

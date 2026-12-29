@@ -32,6 +32,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -139,6 +140,7 @@ struct UiEngine {
     std::string confirmHint;
     std::string confirmInvitation;
     double confirmReady = 0;    // dobra::seconds(): nobody has read it before
+    std::optional<DWORD> confirmPainted; // GetTickCount() as the question was first drawn whole
     double confirmDeadline = 0; // the same clock
     std::atomic<float> audioLevel{0.0f};
     std::mutex pillRectMutex;
@@ -233,6 +235,7 @@ struct UiEngine {
     bool invocationListening = false; // the microphone is open for it
     HWND invocationTips = nullptr;
     bool invocationSendPressed = false;
+    DWORD invocationSendPressedAt = 0; // the time of the press that the button answers
     bool invocationSendArmed = false;
     bool invocationHadText = false;
     int invocationLastH = 0;
@@ -469,7 +472,7 @@ HFONT makeFont(HWND hwnd, int px, int weight, const wchar_t* face = L"Segoe UI")
 enum BarButton { kBtnGlassMic, kBtnGlassSend, kBtnGlassClose };
 
 bool fromTheHand();
-void submitInvocation(UiEngine* e);
+void submitInvocation(UiEngine* e, DWORD pressedAt);
 
 // Hover, the hand cursor, and hardware-input gating on the Send button.
 LRESULT CALLBACK barButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR refData) {
@@ -485,6 +488,7 @@ LRESULT CALLBACK barButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                 return 0;
             }
             e->invocationSendPressed = true;
+            e->invocationSendPressedAt = GetMessageTime();
         } else if (msg == WM_LBUTTONUP) {
             const bool hand = e->invocationSendPressed && fromTheHand();
             e->invocationSendPressed = false;
@@ -495,6 +499,8 @@ LRESULT CALLBACK barButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             return result;
         } else if (msg == WM_CAPTURECHANGED) {
             e->invocationSendPressed = false;
+        } else if (msg == WM_KEYDOWN && wParam == VK_SPACE) {
+            if (!(lParam & (1 << 30))) e->invocationSendPressedAt = GetMessageTime(); // held down, it repeats
         } else if (msg == WM_KEYUP && wParam == VK_SPACE) {
             if (GetFocus() == hwnd && fromTheHand()) {
                 e->invocationSendArmed = true;
@@ -504,7 +510,7 @@ LRESULT CALLBACK barButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             }
             return 0;
         } else if (msg == WM_KEYDOWN && wParam == VK_RETURN) {
-            if (GetFocus() == hwnd && fromTheHand()) submitInvocation(e);
+            if (GetFocus() == hwnd && fromTheHand()) submitInvocation(e, GetMessageTime());
             return 0;
         }
     }
@@ -1244,6 +1250,12 @@ void renderPill(UiEngine* e) {
         const bool newWords = !e->pillOnScreen || motion.closing || e->pillDrawnState != e->pillState;
         const double width = layout.width / s, height = layout.height / s;
         if (newWords || motion.toWidth != width || motion.toHeight != height) {
+            // A line under a question can make the pill wider or higher, which moves its buttons: a click on its way
+            // there, or to where they were, answers nothing, and whoever pressed before lets go over nothing.
+            if (!newWords && e->pillState == 4) {
+                e->confirmReady = now + 0.85;
+                e->pillPressed = e->pillHoverButton = 0;
+            }
             motion = dobra::Motion::transition(e->pillOnScreen ? &motion : nullptr, now, width, height, false, newWords);
         }
         e->pillDrawnState = e->pillState;
@@ -1263,6 +1275,7 @@ void renderPill(UiEngine* e) {
                       if (e->answerLeaving) drawAnswerFace(e, g, card, s, now);
                       else drawPillFace(e, g, card, layout, fonts, s, now);
                   })) return;
+    if (e->pillState == 4 && !motion.closing && frame.content >= 0.99 && !e->confirmPainted) e->confirmPainted = GetTickCount();
     {
         std::lock_guard<std::mutex> lock(e->pillRectMutex);
         const int left = place.middle - layout.width / 2;
@@ -2052,8 +2065,19 @@ void thinkInPlace(UiEngine* e) {
 }
 
 // What was typed goes, whole, only while the bar is visible on screen.
-void submitInvocation(UiEngine* e) {
+void submitInvocation(UiEngine* e, DWORD pressedAt) {
     if (!e || !e->invocationShown || !e->invocationHwnd || !IsWindowVisible(e->invocationHwnd)) return;
+    // The question on the screen as this was entered, and for how long it had been drawn. By the time of the press itself: one that
+    // waited for this thread does not count the wait, and one made before the question was drawn is to none.
+    std::string question;
+    LONG drawnFor = 0;
+    if (e->pillState == 4 && e->pillVisible.load() && e->confirmPainted) {
+        const LONG seen = min(static_cast<LONG>(GetTickCount() - *e->confirmPainted), static_cast<LONG>(pressedAt - *e->confirmPainted));
+        if (seen >= 0) {
+            question = e->confirmId;
+            drawnFor = seen;
+        }
+    }
     std::wstring raw(static_cast<size_t>(GetWindowTextLengthW(e->invocationEdit)) + 1, L'\0');
     raw.resize(static_cast<size_t>(GetWindowTextW(e->invocationEdit, raw.data(), static_cast<int>(raw.size()))));
     std::wstring words;
@@ -2067,7 +2091,7 @@ void submitInvocation(UiEngine* e) {
     if (asks) thinkInPlace(e);
     // Hidden first: the request must find the person's app in front, not this bar.
     hideInvocationBar(e);
-    if (asks) fireAction(e, 5, utf8FromWide(words).c_str());
+    if (asks) fireAction(e, 5, (question + '\t' + std::to_string(drawnFor) + '\t' + utf8FromWide(words)).c_str());
 }
 
 // Esc, the button and the shortcut that opened it: nothing is asked for.
@@ -2403,7 +2427,7 @@ LRESULT CALLBACK invocationEditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 SendMessageW(hwnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"\r\n"));
                 return 0;
             }
-            if (e->invocationShown && IsWindowVisible(e->invocationHwnd) && GetFocus() == hwnd) submitInvocation(e);
+            if (e->invocationShown && IsWindowVisible(e->invocationHwnd) && GetFocus() == hwnd) submitInvocation(e, GetMessageTime());
             return 0;
         }
         if (wParam == VK_ESCAPE) {
@@ -2773,7 +2797,7 @@ LRESULT CALLBACK invocationBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
             // Only a hardware click or keyboard press on the Send button arms submission; a forged WM_COMMAND 2003 does nothing.
             if (eng->invocationSendArmed) {
                 eng->invocationSendArmed = false;
-                submitInvocation(eng);
+                submitInvocation(eng, eng->invocationSendPressedAt);
             }
             return 0;
         }
@@ -3325,6 +3349,9 @@ void* versailles_win_ui_start(int enable_shell, int portuguese, versailles_win_u
     e->portuguese = portuguese != 0;
     e->callback = callback;
     e->callbackContext = context;
+    // These are of the whole process, and a host can stop before its thread takes the command that gives them back.
+    liquid::barTheme = 0;
+    liquid::highContrastOverride = -1;
     e->readyEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     e->thread = CreateThread(nullptr, 0, uiThreadProc, e, 0, &e->threadId);
     if (!e->thread) {
@@ -3397,6 +3424,21 @@ int versailles_win_ui_overlay_notice(void* handle, const char* title_utf8, const
         shown->set_value(free ? 1 : 0);
     });
     return answer.wait_for(std::chrono::seconds(1)) == std::future_status::ready ? answer.get() : 0;
+}
+
+int versailles_win_ui_pill_button_at(void* handle, int x, int y) {
+    UiEngine* e = static_cast<UiEngine*>(handle);
+    return e ? pillButtonAt(e, MAKELPARAM(x, y)) : 0;
+}
+
+void versailles_win_ui_overlay_confirm_more_time(void* handle, int seconds) {
+    UiEngine* e = static_cast<UiEngine*>(handle);
+    if (!e) return;
+    postCommand(e, [e, seconds] {
+        if (e->pillState != 4 || !e->pillVisible.load() || seconds <= 0) return;
+        e->confirmDeadline = dobra::seconds() + seconds;
+        showPill(e);
+    });
 }
 
 void versailles_win_ui_overlay_confirm_hint(void* handle, const char* hint_utf8) {
@@ -3611,6 +3653,7 @@ void versailles_win_ui_overlay_confirm(void* handle, const char* request_id_utf8
         // A press on what was there before answers nothing, and as on the Mac neither does a click that was on its way.
         e->pillPressed = 0;
         e->confirmReady = dobra::seconds() + 0.85;
+        e->confirmPainted.reset();
         e->confirmDeadline = dobra::seconds() + (timeout_seconds > 0 ? timeout_seconds : 30);
         e->pillState = 4;
         showPill(e);

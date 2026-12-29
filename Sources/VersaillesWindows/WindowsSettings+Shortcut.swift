@@ -88,9 +88,9 @@ extension WindowsSettings {
             text("\(name) também troca o idioma do teclado no Windows. Para não abrir o app sem querer, escolha outra combinação.",
                  "\(name) also changes the keyboard language in Windows. So it does not open the app by accident, choose another combination.")
         case .taken where refused.key == 0:
-            text("Outro programa já usa essa combinação com \(name). Tente outra.", "Another program already uses that combination with \(name). Try another.")
+            text("Talvez outro programa já use essa combinação com \(name). Tente outra.", "Another program may use that combination with \(name). Try another.")
         case .taken:
-            text("Outro programa já usa \(name). Tente outra combinação.", "Another program already uses \(name). Try another combination.")
+            text("Talvez outro programa já use \(name). Tente outra combinação.", "Another program may be using \(name). Try another combination.")
         }
     }
 
@@ -102,10 +102,10 @@ extension WindowsSettings {
     var shortcutEditorLines: [SettingsLine] {
         var lines: [SettingsLine] = [
             shortcut.inForce.map { .keys(name(of: $0).split(separator: "+").map(String.init)) }
-                ?? .row(text("Nenhum", "None"), text("Outros programas já usam os de fábrica. Grave um seu.", "Other programs already use the default ones. Record your own.")),
+                ?? .row(text("Nenhum", "None"), text("Os de fábrica podem estar em uso. Grave um seu.", "The default ones may be in use. Record your own.")),
             .row(text("Segure para falar, toque para digitar", "Hold to talk, tap to type")),
         ]
-        if let inForce = shortcut.inForce { lines.append(.status(.ok, name(of: inForce))) }
+        if let inForce = shortcut.inForce { lines.append(.status(.current, name(of: inForce))) }
         lines.append(.recorder(
             "shortcut.record", text("Clique e pressione o novo atalho", "Click and press the new shortcut"),
             recording: text("Pressione as teclas…", "Press the keys…"), wide: true,

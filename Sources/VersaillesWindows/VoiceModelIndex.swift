@@ -23,6 +23,12 @@ struct VoiceModelIndex: Equatable, Sendable {
         case opening, openingAgain, refused, opened
     }
 
+    private struct Note {
+        var state: State?
+        /// A note from before the hash was recorded gets one trial, as an opening interrupted once.
+        var isOld = false
+    }
+
     /// Calls `load` with the encoder to open: the index, or the model itself when there is any trouble with the index.
     func open(in folder: URL, load: (_ encoder: String) -> UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {
         Self.lock.withLock {
@@ -30,7 +36,7 @@ struct VoiceModelIndex: Equatable, Sendable {
             if isReady(in: folder) {
                 if let handle = load(Self.name) {
                     WindowsTrace.log("parakeet: index in use")
-                    if state(in: note) != .opened {
+                    if state(in: note).state != .opened {
                         // Left as it was, it would count as an opening that ended the app.
                         do { try write(.opened, to: note) } catch { try? FileManager.default.removeItem(at: note) }
                     }
@@ -60,17 +66,19 @@ struct VoiceModelIndex: Equatable, Sendable {
     private func isReady(in folder: URL) -> Bool {
         let index = folder.appendingPathComponent(Self.name), note = folder.appendingPathComponent(Self.note)
         let known = state(in: note)
-        if known == .openingAgain || known == .refused {
-            WindowsTrace.log("parakeet: index not in use: \(known == .refused ? "the engine did not open it before" : "the app ended twice while it opened")")
+        if !known.isOld && (known.state == .openingAgain || known.state == .refused) {
+            WindowsTrace.log("parakeet: index not in use: \(known.state == .refused ? "the engine did not open it before" : "the app ended twice while it opened")")
             return false
         }
-        let isThere = known != nil && isPinned(index)
-        if known == .opened, isThere { return true }
+        let isThere = known.state != nil && isPinned(index)
+        if known.state == .opened && isThere { return true }
         do {
             // Before the note: an app that ends while it is made has not tried it.
             if !isThere { try make(index, from: folder.appendingPathComponent(Self.encoder)) }
-            // The engine may end the app, and nothing after that would run.
-            try write(known == .opening ? .openingAgain : .opening, to: note)
+            // The engine may end the app, and nothing after that would run. An old note that was not known to open
+            // gets its one unknown trial; an old `opened` follows the normal two-opening trial.
+            let tried = known.state == .opening || (known.isOld && known.state != .opened)
+            try write(tried ? .openingAgain : .opening, to: note)
             return true
         } catch {
             WindowsTrace.log("parakeet: index not in use: \(type(of: error))")
@@ -79,15 +87,18 @@ struct VoiceModelIndex: Equatable, Sendable {
         }
     }
 
-    /// Nil when there is no note, or it was written with another engine or for another model: it says nothing of these.
-    private func state(in note: URL) -> State? {
+    /// A note of another engine, model or index hash says nothing of these. One from before the hash was recorded
+    /// says only that there was a state, and gets one trial.
+    private func state(in note: URL) -> Note {
         guard let words = (try? String(contentsOf: note, encoding: .utf8))?.split(separator: " ").map(String.init),
-              words.count == 3, words[0] == engine, words[1] == model else { return nil }
-        return State(rawValue: words[2])
+              words.count == 3 || words.count == 4, words[0] == engine, words[1] == model else { return Note(state: nil) }
+        if words.count == 3 { return Note(state: State(rawValue: words[2]), isOld: true) }
+        guard words[2] == sha256 else { return Note(state: nil) }
+        return Note(state: State(rawValue: words[3]))
     }
 
     private func write(_ state: State, to note: URL) throws {
-        try Data("\(engine) \(model) \(state.rawValue)".utf8).write(to: note)
+        try Data("\(engine) \(model) \(sha256) \(state.rawValue)".utf8).write(to: note)
     }
 
     private func isPinned(_ file: URL) -> Bool {

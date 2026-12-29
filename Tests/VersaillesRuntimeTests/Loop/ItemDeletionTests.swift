@@ -76,6 +76,7 @@ private final class ListWindow: Observer, MenuCommandPressing, @unchecked Sendab
     var chosenOutOfSight: Int?
     /// What happens in it while its menu is read.
     var duringTheMenu: ((ListWindow) -> Void)?
+    var menuRefusal: ScreenOutOfReach?
     /// As the Finder in a list: the name is in a field, which the reading hides, and the line is called after the date beside it.
     var namesAreFields = false
     /// As the Finder: every cell claims the focus, those of the places on the left first.
@@ -225,8 +226,9 @@ private final class ListWindow: Observer, MenuCommandPressing, @unchecked Sendab
         draw()
     }
 
-    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
-        lock.withLock {
+    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
+        if let reason = lock.withLock({ menuRefusal }) { throw reason }
+        return lock.withLock {
             duringTheMenu?(self)
             guard app == reader.app, let command = menu.first(where: { shown in titles.contains { ScreenIntentResolver.normalizedName($0) == ScreenIntentResolver.normalizedName(shown) } }) else {
                 return .notPressed
@@ -297,7 +299,7 @@ private actor Router: TurnRouter, ScreenlessRouting {
     private(set) var askedModel = 0
     init(_ steps: [ActionStep]? = nil, on system: HostSystem) {
         self.steps = steps
-        engine = TurnRouterEngine(plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows)))
+        engine = TurnRouterEngine(plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux)))
     }
 
     nonisolated func screenNeed(_ transcript: Transcript, context: RoutingContext) -> ScreenNeed { engine.screenNeed(transcript, context: context) }
@@ -381,6 +383,7 @@ private struct Sound: MediaPlaybackProbing {
     let isPlaying: Bool
     func isAudioPlaying() async -> Bool? { false }
     func isAnySoundPlaying() async -> Bool? { isPlaying }
+    func isInACall() async -> Bool? { false }
 }
 
 @Suite("Deleting one item, end to end", .timeLimit(.minutes(5)))
@@ -569,6 +572,16 @@ struct ItemDeletionTests {
             #expect(window.ways == ["menu \(menu)"], "\(said)")
             #expect(await session.questions == [])
         }
+    }
+
+    @Test("a menu refused for the screen ends the request for that reason", arguments: ScreenOutOfReach.allCases)
+    func theMenuIsRefusedForTheScreen(_ reason: ScreenOutOfReach) async {
+        let window = ListWindow(ListWindow.reminders, [.init(title: "Um"), .init(title: "Dois")], chosen: ["Dois"])
+        (window.menu, window.isInTheText, window.menuRefusal) = (["Apagar"], false, reason)
+        let session = Session(window)
+        await session.say("joga fora esse lembrete")
+        #expect(window.deleted == [] && window.ways == [])
+        #expect(await session.said == reason.message())
     }
 
     @Test("with the cursor in the text, a bare \"Apagar\" of the menu is about the text")
@@ -1284,6 +1297,20 @@ struct ItemDeletionTests {
 
     /// The keys that throw a file away on each system. A turn takes Ctrl+D for one of them only where it runs.
     private static let keysForAFile = HostSystem.allCases.map { ($0, "cmd+delete") } + (HostSystem.current == .windows ? [(.windows, "cmd+d")] : [])
+
+    /// It has no menu to press and gives the focus to the file itself. Whether it has a Trash nobody knows, so it asks.
+    @Test("a file manager of Linux", .enabled(if: HostSystem.current == .linux), arguments: ["org.gnome.Nautilus", "org.kde.dolphin"])
+    func aFileManagerOfLinux(_ bundle: String) async {
+        let window = ListWindow(AppRef(bundleID: bundle, name: "Arquivos", pid: 507), [.init(title: "ata.txt"), .init(title: "lista.txt")], chosen: ["lista.txt"])
+        (window.title, window.places, window.place) = ("pasta-teste", ["Recentes"], "Recentes")
+        (window.isInTheText, window.focusedOn) = (false, "line.lista.txt")
+        window.change { _ in }
+        let session = Session(window)
+        await session.say("apaga esse arquivo")
+        #expect(window.deleted == ["lista.txt"] && window.ways == ["tecla"])
+        #expect(await session.router.askedModel == 0)
+        #expect(await session.questions == [localizedText("Apagar o item “lista.txt” em Arquivos?", "Delete the item “lista.txt” in Arquivos?")])
+    }
 
     @Test("a file in a list is called by its name, and never by its date or by what hides it", arguments: [false, true])
     func aFileInAList(_ isAsked: Bool) async {

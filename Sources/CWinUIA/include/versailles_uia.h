@@ -2,6 +2,10 @@
 
 #include <stdint.h>
 
+// Asked by an action once its element was found, right before acting on it: the search takes long enough for the screen to
+// change. 0 leaves the element as it is, and the action answers 4. NULL asks nothing.
+typedef int (*versailles_uia_gate)(void* context);
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -56,8 +60,10 @@ char* versailles_uia_focused_element(void);
 char* versailles_uia_page_address(uintptr_t hwnd);
 // Where the password fields of a window are, wherever in it: x, y, width and height each. How many were written,
 // or -1 when they could not be checked (no answer, a page still to come, a failed read, an unusable position): the
-// caller covers the whole window then. Zero is a complete read that found none.
-int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity);
+// caller covers the whole window then. Zero is a complete read that found none. A window of a browser (`is_browser`)
+// is read only once its page is there, however long that takes; where only a notice of it is read, or a notice is told as
+// modal, the window around the notice comes back too, to be covered.
+int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity, int is_browser);
 // For tests: as if no program had been asked for its page. `patience_ms`: how long until one with none is taken to have none,
 // 0 for the usual.
 void versailles_uia_forget_pages(unsigned int patience_ms);
@@ -86,7 +92,7 @@ char* versailles_uia_link_address(const char* runtime_id);
 // with the ends of lines as the program has them. NULL for a password.
 char* versailles_uia_writing(const char* runtime_id);
 // Selects from `start` to `end` in it. 0 the program took it, which may show only a moment later; 1 not known; 2 it cannot; 3 it failed.
-int versailles_uia_select_text(const char* runtime_id, int start, int end);
+int versailles_uia_select_text(const char* runtime_id, int start, int end, versailles_uia_gate may_act, void* context);
 // What is selected in a list, the ones out of sight too: {"count":int,"first":runtime-id|null}.
 char* versailles_uia_selected_items(const char* runtime_id);
 // These three as the JSON of a reading. Every field someone writes in, of the page that holds the element or else of its window, in
@@ -113,9 +119,9 @@ int versailles_uia_events_ready(void* handle);
 // The callback is never called after this returns.
 void versailles_uia_events_stop(void* handle);
 
-int versailles_uia_perform(const char* runtime_id, const char* action);
-int versailles_uia_set_value(const char* runtime_id, const char* value_utf8);
-int versailles_uia_set_focus(const char* runtime_id);
+int versailles_uia_perform(const char* runtime_id, const char* action, versailles_uia_gate may_act, void* context);
+int versailles_uia_set_value(const char* runtime_id, const char* value_utf8, versailles_uia_gate may_act, void* context);
+int versailles_uia_set_focus(const char* runtime_id, versailles_uia_gate may_act, void* context);
 // Tells the screen reader what changed in one of our windows, without moving focus.
 // 1 = sent, 0 = no window, no provider or no screen reader active.
 int versailles_uia_notify(uintptr_t hwnd, const char* text_utf8);

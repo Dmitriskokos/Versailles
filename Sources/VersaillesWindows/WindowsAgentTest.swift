@@ -209,6 +209,8 @@ extension WindowsSessionAssembly {
         /// What the room measurement says, when the test must not depend on what this computer plays while the
         /// whole suite runs beside it. Nil: measured from the machine, as in the app.
         var measured: MeasuredVoice?
+        /// Told when the sound kept to judge the last words is forgotten, and whether a request that listens is spared.
+        var soundForgotten: (@Sendable (_ sparingARequest: Bool) -> Void)?
         /// Takes the lines of what happens to a request, in the place of the record of this computer.
         var log: (@Sendable (String) -> Void)?
     }
@@ -343,7 +345,7 @@ final class WindowsAgentTestHost: AgentTestHost, AgentTestVoiceSurface {
         await recording.stop()
         if audio.mode == .wake { ShortcutTrace.observe(nil) }
         for line in await audioReport()?.summary ?? [] { WindowsTrace.log(line) }
-        problem = problem ?? (timeline.routed ? nil : "no request was routed")
+        problem = problem ?? (!timeline.routed ? "no request was routed" : audio.mode == .wake ? nil : timeline.unserved)
         return AgentTestTurnOutcome(succeeded: problem == nil, notice: problem)
     }
 

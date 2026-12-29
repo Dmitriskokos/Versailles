@@ -205,12 +205,9 @@ void versailles_win_parakeet_unload(void* handle);
 char* versailles_win_detect_language(const char* text_utf8);
 
 // --- Downloads --------------------------------------------------------------
-// Runs a program of Windows' own System32 (curl.exe, tar.exe) in folder_utf8, with no window. It ends with this
-// process. NULL when it did not start; release with versailles_win_tool_end, which stops it if it still runs.
-void* versailles_win_tool_start(const char* program_utf8, const char* arguments_utf8, const char* folder_utf8);
-// The exit code, or -1 when it still runs after wait_ms.
-int versailles_win_tool_wait(void* handle, int wait_ms);
-void versailles_win_tool_end(void* handle);
+// Reads the voice archive into an empty staging directory. Only the two expected libraries can be written.
+// Discard the directory on failure (0). On success (1) verify both hashes before installation.
+int versailles_win_unpack_voice(const char* archive, const char* staging, const char* source);
 // SHA-256 of a file, in lowercase hex. 0 when it cannot be read.
 int versailles_win_sha256(const char* path_utf8, char hex[65]);
 // SHA-256 of a byte buffer, in lowercase hex. 0 on failure.
@@ -262,7 +259,8 @@ int versailles_win_set_output_muted(const char* device_id_utf8, int muted);
 //   2 = confirmation approved (payload = request_id)
 //   3 = confirmation denied (payload = request_id)
 //   4 = hotkey pressed
-//   5 = invocation text submitted (payload = user text)
+//   5 = invocation text submitted (payload = "question<TAB>ms<TAB>text": the question on the screen as it was entered, empty
+//       when none, and for how long it had been drawn)
 //   6 = invocation voice toggle (payload = "toggle")
 //   9 = asked from outside to close: the installer, or the end of the session of Windows
 //  12 = invocation cancelled
@@ -304,6 +302,10 @@ void versailles_win_ui_overlay_pointer_intent(void* handle, double x, double y);
 // mode: 0=hidden, 1=moving, 2=clicking, 3=typing; settled starts the idle float.
 void versailles_win_ui_pointer_update(void* handle, double x, double y, int mode, double angle, int settled);
 void versailles_win_ui_overlay_confirm(void* handle, const char* request_id_utf8, const char* summary_utf8, const char* risk_utf8, int timeout_seconds);
+// The question on the screen waits this long from now; does nothing without one.
+void versailles_win_ui_overlay_confirm_more_time(void* handle, int seconds);
+// For the tests: the button of the pill that a press at that point of its window reaches, 0 for none.
+int versailles_win_ui_pill_button_at(void* handle, int x, int y);
 // One line under the question on the screen; does nothing without one.
 void versailles_win_ui_overlay_confirm_hint(void* handle, const char* hint_utf8);
 // Invitation under the question saying how to answer by voice; hint takes precedence, NULL/empty clears it.

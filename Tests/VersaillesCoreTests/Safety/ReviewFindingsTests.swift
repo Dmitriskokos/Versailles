@@ -206,6 +206,63 @@ struct ReviewFindingsTests {
         #expect(KnownApplications.isPasswordManager("com.apple.Passwords"))
     }
 
+    /// On Linux a program is known by its desktop file, which seldom names the company the way a bundle identifier does.
+    @Test func theProgramsOfLinuxAreInTheSameLists() {
+        for id in ["firefox_firefox", "google-chrome", "org.gnome.Epiphany", "chromium_chromium"] {
+            #expect(KnownApplications.isBrowser(id), "\(id)")
+        }
+        for id in ["org.gnome.Ptyxis", "org.gnome.Terminal", "org.kde.konsole", "debian-xterm"] {
+            #expect(KnownApplications.isTerminal(id), "\(id)")
+            #expect(RiskClassifier.explicitConfirmationReason(name: "x", bundleIdentifier: id) == .remoteCodeExecution)
+        }
+        for id in ["org.gnome.seahorse.Application", "org.keepassxc.KeePassXC", "com.bitwarden.desktop"] {
+            #expect(KnownApplications.isPasswordManager(id), "\(id)")
+        }
+        for id in ["snap-store_snap-store", "org.gnome.Software", "org.gnome.Settings", "org.gnome.DiskUtility"] {
+            #expect(RiskClassifier.changesTheSystem(id), "\(id)")
+        }
+        #expect(KnownApplications.isFileManager("org.gnome.Nautilus"))
+        for id in ["org.gnome.Calculator", "org.gnome.TextEditor", "org.gnome.Settings.Clone"] {
+            #expect(!KnownApplications.isBrowser(id) && !KnownApplications.isTerminal(id) && !KnownApplications.isFileManager(id), "\(id)")
+            #expect(!KnownApplications.isPasswordManager(id) && !RiskClassifier.changesTheSystem(id), "\(id)")
+        }
+    }
+
+    @Test(arguments: [
+        ("in.sinew.Enpass-Desktop.App", "Enpass"),
+        ("com.nordsec.nordpass", "NordPass"),
+        ("me.proton.pass.electron", "ProtonPass"),
+    ])
+    func passwordManagersAreRecognizedByBundleAndWindowsProgram(bundle: String, program: String) {
+        #expect(KnownApplications.isPasswordManager(bundle))
+        #expect(KnownApplications.isPasswordManager("C:\\Apps\\\(program).exe"))
+        #expect(KnownApplications.isPasswordManager(nil, name: program))
+    }
+
+    @Test func protonPassIsRecognizedAcrossDesktopVariants() {
+        #expect(KnownApplications.isPasswordManager("me.proton.pass"))
+        #expect(KnownApplications.isPasswordManager("me.proton.pass.beta"))
+        #expect(!KnownApplications.isPasswordManager("me.proton.passport"))
+    }
+
+    @Test func onLinuxTheNameStartsAPartOfTheIdentifier() {
+        for id in ["enpass", "in.sinew.Enpass", "io.enpass.Enpass", "enpass_enpass", "/opt/enpass/Enpass", "nordpass_nordpass",
+                   "com.nordpass.NordPass", "proton-pass_proton-pass", "protonpass"] {
+            #expect(KnownApplications.isPasswordManager(id, on: .linux), "\(id)")
+        }
+        for id in ["openpass", "org.example.OpenPass", "C:\\Apps\\OpenPass.exe"] {
+            #expect(!KnownApplications.isPasswordManager(id, on: .linux), "\(id)")
+        }
+    }
+
+    @Test func onlyThePasswordManagerIsRecognizedByItsProgramName() {
+        #expect(KnownApplications.isPasswordManager(nil, name: "Proton Pass"))
+        #expect(!KnownApplications.isPasswordManager("C:\\Apps\\OpenPass.exe", name: "OpenPass"))
+        // Linux knows these by a piece of the name, and has no paths like this one.
+        if HostSystem.current != .linux { #expect(!KnownApplications.isPasswordManager("C:\\NordPass\\Editor.exe", name: "Editor")) }
+        #expect(!KnownApplications.isPasswordManager("ch.protonmail.desktop", name: "Proton Mail"))
+    }
+
     // MARK: E9: setValue with a line break on the web
 
     @Test func setValueWithALineBreakOnTheWebIsLikeReturn() {

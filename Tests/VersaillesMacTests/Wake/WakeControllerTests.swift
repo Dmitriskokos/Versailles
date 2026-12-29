@@ -5,6 +5,8 @@ import VersaillesProviders
 @testable import VersaillesRuntime
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif canImport(VersaillesLinux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
@@ -613,6 +615,37 @@ struct WakeControllerTests {
         await controller.settleForTesting()
     }
 
+    /// The sound of a call is there until the call is judged. The request of a name said alone, or of a call still being said, is yet to come.
+    @Test("a call is told as judged once nothing more asks about its words", arguments: [
+        ("abre o Notas" as String?, false, true), ("abre o", true, false), (nil, false, false),
+    ])
+    func whenACallIsJudged(request: String?, isUnfinished: Bool, isJudged: Bool) async {
+        var steps: [String] = []
+        controller.measure = { _ in steps.append("measured"); return .room }
+        controller.decided = { steps.append("decided \($0.wordTimes ?? [])") }
+        bench.playing.value = true
+        await bench.turnOn()
+        var call = WakeActivation(source: .wakePhrase, phrase: "Versailles", request: request, soundWhileSaid: true)
+        call.wordTimes = [1, 2, 3]
+        call.isUnfinished = isUnfinished
+        await controller.called(call)
+        #expect(steps == (request == nil ? [] : ["measured"]) + (isJudged ? ["decided [1, 2, 3]"] : []))
+        controller.shutdown()
+        await controller.settleForTesting()
+    }
+
+    @Test func whatIsNoCallIsJudgedToo() async {
+        var decided: [[UInt64]?] = []
+        controller.decided = { decided.append($0.wordTimes) }
+        await bench.turnOn()
+        var talk = WakeActivation(source: .wakePhrase, phrase: nil, request: nil, soundWhileSaid: true)
+        (talk.isMention, talk.wordTimes) = (true, [1, 2, 3])
+        controller.mentioned(talk)
+        #expect(decided == [[1, 2, 3]])
+        controller.shutdown()
+        await controller.settleForTesting()
+    }
+
     @Test("what this Mac said in the open window is ignored, media included, and a stop waits for no proof", arguments: [
         ("pausa a música", MeasuredVoice.loudspeaker as MeasuredVoice?, false, 1), ("pausa a música", .partly, true, 1), ("pausa a música", nil, true, 1),
         ("abre o Notas", .loudspeaker, false, 1), ("abre o Notas", .partly, false, 1), ("abre o Notas", nil, true, 1),
@@ -835,8 +868,8 @@ struct WakeControllerTests {
         controller.requestEnded(madeRequest: true)
         #expect(controller.requestRunning, "the voice goes on, and so does the wait for its end")
         bench.speaking.value = false
-        await until { bench.windows == [true] }
-        #expect(bench.audio.isOpen && !controller.requestRunning)
+        await until { bench.windows == [true] && bench.audio.isOpen }
+        #expect(!controller.requestRunning)
         controller.shutdown()
         await controller.settleForTesting()
     }
@@ -888,9 +921,7 @@ struct WakeControllerTests {
         bench.speaking.value = false
         bench.clock.advance(by: .milliseconds(100))
         await bench.afterSpeech()
-        await waitWhile { bench.windows != [true] }
-        #expect(bench.audio.isOpen)
-        #expect(bench.windows == [true])
+        await waitWhile { bench.windows != [true] || !bench.audio.isOpen }
         controller.endWindow()
         await waitWhile { bench.windows != [true, false] }
         #expect(bench.windows == [true, false], "a click on the indicator ends it")

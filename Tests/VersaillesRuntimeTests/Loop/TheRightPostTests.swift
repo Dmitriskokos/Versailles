@@ -488,7 +488,13 @@ struct TheRightPostTests {
         await session.microphone.give(SpokenAnswer(words: talk, isByName: true, began: session.waits.time))
         try #require(await waitUntil { session.microphone.lines.value.contains { $0.contains("reason=noAnswer") } })
         #expect(await session.coordinator.hasPendingConfirmation)
-        try await session.answerWithTheShortcut("confirmar")
+        // Its first word is a no all the same: the first yes after it has the question asked again, and the next one counts.
+        for _ in 1...2 {
+            session.waits.pass(.milliseconds(500))
+            #expect(await session.reposted == [false, false, false])
+            try await session.answerWithTheShortcut("confirmar")
+            #expect(await session.overlay.hints.count == 1)
+        }
         await turn.value
         #expect(await session.reposted == [false, true, false])
     }
@@ -513,7 +519,8 @@ struct TheRightPostTests {
     @Test func withoutTheNameItCorrectsNothing() async throws {
         let (session, turn) = try await asking()
         await session.microphone.give(SpokenAnswer(words: "não, o da Débora", isByName: false, began: session.waits.time))
-        try #require(await waitUntil { session.microphone.lines.value.contains { $0.contains("reason=noAnswer") } })
+        // The pill says how to answer, and nothing is corrected.
+        try #require(await waitUntil { session.microphone.lines.value.contains { $0.contains("reason=notTheWords") } })
         #expect(await session.overlay.confirmationRequests.count == 1)
         await session.coordinator.interrupt(source: .escapeKey)
         await turn.value
@@ -568,10 +575,79 @@ struct TheRightPostTests {
     }
 
     @Test func itSaysSoInBothLanguages() {
-        let request = ItemRequest(action: .repost), undo = ItemRequest(action: .repost, undoes: true)
-        #expect(SpokenMessages.itemSeenAlreadySo(request, "o post de Débora Lima", preferredLanguages: ["pt-BR"]) == "Você já repostou o post de Débora Lima. Pode haver outro.")
-        #expect(SpokenMessages.itemSeenAlreadySo(undo, "o post de Débora Lima", preferredLanguages: ["pt-BR"]) == "Você não repostou o post de Débora Lima. Pode haver outro.")
-        #expect(SpokenMessages.itemSeenAlreadySo(request, "the post by Débora Lima", preferredLanguages: ["en"]) == "You already reposted the post by Débora Lima. There may be another one.")
-        #expect(SpokenMessages.itemSeenAlreadySo(undo, "the post by Débora Lima", preferredLanguages: ["en"]) == "You haven't reposted the post by Débora Lima. There may be another one.")
+        let repost = ItemRequest(action: .repost), undoRepost = ItemRequest(action: .repost, undoes: true)
+        #expect(SpokenMessages.itemSeenAlreadySo(repost, "o post de Débora Lima", preferredLanguages: ["pt-BR"]) == "Você já repostou o post de Débora Lima. Pode haver outro.")
+        #expect(SpokenMessages.itemSeenAlreadySo(undoRepost, "o post de Débora Lima", preferredLanguages: ["pt-BR"]) == "Você não repostou o post de Débora Lima. Pode haver outro.")
+        #expect(SpokenMessages.itemSeenAlreadySo(repost, "the post by Débora Lima", preferredLanguages: ["en"]) == "You already reposted the post by Débora Lima. There may be another one.")
+        #expect(SpokenMessages.itemSeenAlreadySo(undoRepost, "the post by Débora Lima", preferredLanguages: ["en"]) == "You haven't reposted the post by Débora Lima. There may be another one.")
+        let like = ItemRequest(action: .like), save = ItemRequest(action: .save)
+        #expect(SpokenMessages.itemSeenAlreadySo(like, "o post de Débora Lima", preferredLanguages: ["pt-BR"]) == "O post de Débora Lima já está curtido. Pode haver outro.")
+        #expect(SpokenMessages.itemSeenAlreadySo(save, "o post de Débora Lima", preferredLanguages: ["pt-BR"]) == "O post de Débora Lima já está salvo. Pode haver outro.")
+        #expect(SpokenMessages.itemSeenAlreadySo(like, "the post by Débora Lima", preferredLanguages: ["en"]) == "The post by Débora Lima is already liked. There may be another one.")
+        #expect(SpokenMessages.itemSeenAlreadySo(save, "the post by Débora Lima", preferredLanguages: ["en"]) == "The post by Débora Lima is already saved. There may be another one.")
+        let photoLike = ItemRequest(action: .like, thing: .photo), photoSave = ItemRequest(action: .save, thing: .photo)
+        #expect(SpokenMessages.itemSeenAlreadySo(photoLike, "a foto de Ana", preferredLanguages: ["pt-BR"]) == "A foto de Ana já está curtida. Pode haver outra.")
+        #expect(SpokenMessages.itemSeenAlreadySo(photoSave, "a foto de Ana", preferredLanguages: ["pt-BR"]) == "A foto de Ana já está salva. Pode haver outra.")
+    }
+
+    @Test func theParticipleAndTheDoubtAgreeWithTheItem() {
+        let cases: [(ItemRequest, String)] = [
+            (ItemRequest(action: .like, thing: .photo), "A foto de Ana já está curtida. Pode haver outra."),
+            (ItemRequest(action: .like, undoes: true, thing: .photo), "A foto de Ana não está curtida. Pode haver outra."),
+            (ItemRequest(action: .save, thing: .photo), "A foto de Ana já está salva. Pode haver outra."),
+            (ItemRequest(action: .save, undoes: true, thing: .photo), "A foto de Ana não está nos itens salvos. Pode haver outra."),
+        ]
+        for (request, expected) in cases {
+            let item = request.item(named: "Ana", isPerson: true, portuguese: true)
+            #expect(SpokenMessages.itemSeenAlreadySo(request, item, preferredLanguages: ["pt-BR"]) == expected)
+        }
+    }
+
+    /// Of a page read halfway, the name in the doubt is one line and 40 characters at most, whatever the page holds.
+    @Test(arguments: [
+        ("Débora\n" + String(repeating: "a", count: 200), "Débora " + String(repeating: "a", count: 32) + "…"),
+        ("📣 Débora", "📣 Débora"),
+    ])
+    func aHalfReadNameIsOneLineAndShort(_ author: String, _ name: String) async {
+        let posts = Self.posts { $0[0].author = author; $0[0].reposted = true }
+        let session = Session(posts: posts, isCut: true)
+        await session.say("Dá RT no post da Débora", .shortcut)
+        #expect(await session.page.pressed == [])
+        let expected = SpokenMessages.isPortuguese()
+            ? "Você já repostou o post de \(name). Pode haver outro."
+            : "You already reposted the post by \(name). There may be another one."
+        #expect(await session.overlay.answers.last?.text == expected)
+    }
+
+    /// On a page read halfway, the doubt names the action asked for, one case per action, in both languages.
+    @Test func halfwayItNamesTheActionItSaw() {
+        let pt: [(ItemRequest, String, String)] = [
+            (ItemRequest(action: .like), "o post de Débora Lima", "O post de Débora Lima já está curtido. Pode haver outro."),
+            (ItemRequest(action: .like, undoes: true), "o post de Débora Lima", "O post de Débora Lima não está curtido. Pode haver outro."),
+            (ItemRequest(action: .save), "o post de Débora Lima", "O post de Débora Lima já está salvo. Pode haver outro."),
+            (ItemRequest(action: .save, undoes: true), "o post de Débora Lima", "O post de Débora Lima não está nos itens salvos. Pode haver outro."),
+            (ItemRequest(action: .repost), "o post de Débora Lima", "Você já repostou o post de Débora Lima. Pode haver outro."),
+            (ItemRequest(action: .repost, undoes: true), "o post de Débora Lima", "Você não repostou o post de Débora Lima. Pode haver outro."),
+            (ItemRequest(action: .comment), "o post de Débora Lima", "Você já comentou o post de Débora Lima. Pode haver outro."),
+            (ItemRequest(action: .follow), "Débora Lima", "Você já segue Débora Lima. Pode haver outro."),
+            (ItemRequest(action: .follow, undoes: true), "Débora Lima", "Você não segue Débora Lima. Pode haver outro."),
+        ]
+        for (request, item, expected) in pt {
+            #expect(SpokenMessages.itemSeenAlreadySo(request, item, preferredLanguages: ["pt-BR"]) == expected)
+        }
+        let en: [(ItemRequest, String, String)] = [
+            (ItemRequest(action: .like), "the post by Débora Lima", "The post by Débora Lima is already liked. There may be another one."),
+            (ItemRequest(action: .like, undoes: true), "the post by Débora Lima", "The post by Débora Lima isn't liked. There may be another one."),
+            (ItemRequest(action: .save), "the post by Débora Lima", "The post by Débora Lima is already saved. There may be another one."),
+            (ItemRequest(action: .save, undoes: true), "the post by Débora Lima", "The post by Débora Lima isn't in your saved items. There may be another one."),
+            (ItemRequest(action: .repost), "the post by Débora Lima", "You already reposted the post by Débora Lima. There may be another one."),
+            (ItemRequest(action: .repost, undoes: true), "the post by Débora Lima", "You haven't reposted the post by Débora Lima. There may be another one."),
+            (ItemRequest(action: .comment), "the post by Débora Lima", "You already commented on the post by Débora Lima. There may be another one."),
+            (ItemRequest(action: .follow), "Débora Lima", "You already follow Débora Lima. There may be another one."),
+            (ItemRequest(action: .follow, undoes: true), "Débora Lima", "You don't follow Débora Lima. There may be another one."),
+        ]
+        for (request, item, expected) in en {
+            #expect(SpokenMessages.itemSeenAlreadySo(request, item, preferredLanguages: ["en"]) == expected)
+        }
     }
 }

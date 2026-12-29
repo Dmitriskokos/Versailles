@@ -515,6 +515,19 @@ private func waitUntil(
     }
 }
 
+/// The elements of a screen, counting each time one is read.
+private final class CountedElements: RandomAccessCollection {
+    private let elements: [ScreenElement]
+    private(set) var reads = 0
+    init(_ elements: [ScreenElement]) { self.elements = elements }
+    var startIndex: Int { elements.startIndex }
+    var endIndex: Int { elements.endIndex }
+    subscript(position: Int) -> ScreenElement {
+        reads += 1
+        return elements[position]
+    }
+}
+
 /// Times CPU-bound workloads for the scaling tests without the two noise sources that made
 /// wall-clock ratios flaky on loaded machines:
 /// - preemption: each run is timed with the measuring thread's own CPU clock, and the workloads
@@ -1859,7 +1872,7 @@ struct ScreenObserverTests {
         }
     }
 
-    @Test func classifyingFlatElementsScalesLinearlyNotQuadratically() async {
+    @Test func classifyingFlatElementsScalesLinearlyNotQuadratically() {
         func makeFlatSnapshot(count: Int) -> AccessibilitySnapshot {
             let app = makeApp("LargeApp", pid: 610)
             var elements: [ScreenElement] = []
@@ -1885,35 +1898,16 @@ struct ScreenObserverTests {
             return makeSnapshot(app: app, elements: elements)
         }
 
-        // Scaling check over doubling scales. A linear pass roughly doubles per step; a
-        // quadratic pass roughly quadruples. Wall-clock time made this flaky under a loaded
-        // parallel suite; `fastestThreadCPUTimes` explains the measurement that replaces it.
-        // The 1 ms floor only stabilizes a tiny measured denominator on very fast machines --
-        // every ceiling below is a multiple of a measured time, never an independent absolute
-        // bound, so a quadratic mutant cannot hide under a fixed floor.
-        let denominatorFloor = Duration.milliseconds(1)
-        let scales = [2_000, 4_000, 8_000]
-        let snapshots = scales.map { makeFlatSnapshot(count: $0) }
-        let durations = await fastestThreadCPUTimes(snapshots.map { snapshot in
-            { @Sendable in _ = ObservationValuePolicy.classify(snapshot) }
-        })
-        let largestResult = ObservationValuePolicy.classify(makeFlatSnapshot(count: scales[scales.count - 1]))
-
-        #expect(largestResult.hiddenElementIDs.contains(ElementID(rawValue: "tf-0")))
-        #expect(largestResult.hiddenElementIDs.contains(ElementID(rawValue: "tf-5"))) // flat neighbor of tf-0
-        #expect(!largestResult.hiddenElementIDs.contains(ElementID(rawValue: "tf-15")))
-        for step in 0..<(durations.count - 1) {
-            let base = max(durations[step], denominatorFloor)
-            #expect(
-                durations[step + 1] < base * 3,
-                "classification scaling regressed between \(scales[step]) and \(scales[step + 1]) elements: \(durations[step]) -> \(durations[step + 1]) (linear step must stay below 3x, quadratic would be ~4x; fastest CPU times: \(durations))"
-            )
+        // Work, not time: how many times an element is read. A pass reads each one once; looking for a neighbor or a parent among all of
+        // them, for each, reads thousands of times more. A slow or busy computer changes neither number.
+        for count in [2_000, 4_000, 8_000] {
+            let elements = CountedElements(makeFlatSnapshot(count: count).elements)
+            let result = ObservationValuePolicy.classify(elements: elements)
+            #expect(elements.reads <= 10 * count, "\(elements.reads) reads of \(count) elements: \(elements.reads / count) each")
+            #expect(result.hiddenElementIDs.contains(ElementID(rawValue: "tf-0")))
+            #expect(result.hiddenElementIDs.contains(ElementID(rawValue: "tf-5"))) // flat neighbor of tf-0
+            #expect(!result.hiddenElementIDs.contains(ElementID(rawValue: "tf-15")))
         }
-        let overallBase = max(durations[0], denominatorFloor)
-        #expect(
-            durations[durations.count - 1] < overallBase * 8,
-            "classification scaling regressed between \(scales[0]) and \(scales[scales.count - 1]) elements: \(durations[0]) -> \(durations[durations.count - 1]) (linear 4x input must stay below 8x, quadratic would be ~16x; fastest CPU times: \(durations))"
-        )
     }
 
     // MARK: - Review re-review 3 probes (OBS2f: unified Unicode normalization)

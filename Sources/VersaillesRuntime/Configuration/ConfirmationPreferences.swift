@@ -137,6 +137,15 @@ public enum ConfirmationPreferencesStrings: Sendable {
         locale == .ptBR ? "Restaurar padrão" : "Restore defaults"
     }
 
+    /// The switch under the questions: ``StopOnUserInput``.
+    public static func stopOnInputTitle(locale: OnboardingLocale) -> String {
+        locale == .ptBR ? "Parar quando eu usar o mouse ou o teclado" : "Stop when I use the mouse or keyboard"
+    }
+
+    public static func stopOnInputDetail(locale: OnboardingLocale) -> String {
+        locale == .ptBR ? "Esc e “Versailles, para” sempre param." : "Esc and “Versailles, stop” always stop it."
+    }
+
     public static func blockedTitle(locale: OnboardingLocale) -> String {
         locale == .ptBR ? "Sempre bloqueado" : "Always blocked"
     }
@@ -186,7 +195,7 @@ public enum ConfirmationPreferencesStrings: Sendable {
         case (.payOrBuy, .en): return "Buy or pay"
         case (.deletePermanently, .ptBR): return "Apagar para sempre"
         case (.deletePermanently, .en): return "Delete permanently"
-        case (.deleteRecoverably, .ptBR): return "Mover para a Lixeira"
+        case (.deleteRecoverably, .ptBR): return "Mover para \(names.theBin)"
         case (.deleteRecoverably, .en): return system == .mac ? "Move to Trash" : "Move to \(names.englishTheBin)"
         case (.closeOrQuit, .ptBR): return "Fechar janela ou sair de app"
         case (.closeOrQuit, .en): return "Close a window or quit an app"
@@ -211,7 +220,7 @@ public enum ConfirmationPreferencesStrings: Sendable {
         case (.payOrBuy, .en): return "Purchases, payments and subscriptions."
         case (.deletePermanently, .ptBR): return "Apagar sem poder recuperar."
         case (.deletePermanently, .en): return "Delete for good."
-        case (.deleteRecoverably, .ptBR): return "Ex.: mandar um arquivo ou um e-mail para a Lixeira."
+        case (.deleteRecoverably, .ptBR): return "Ex.: mandar um arquivo ou um e-mail para \(names.theBin)."
         case (.deleteRecoverably, .en): return "E.g. moving a file or an e-mail to \(names.englishTheBin)."
         case (.closeOrQuit, .ptBR): return "Ex.: fechar uma aba (\(closeTab)) ou sair de um app (\(quit))."
         case (.closeOrQuit, .en): return "E.g. closing a tab (\(closeTab)) or quitting an app (\(quit))."

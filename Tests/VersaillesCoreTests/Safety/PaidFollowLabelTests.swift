@@ -69,6 +69,8 @@ struct PaidFollowLabelTests {
             context: SafetyContext(target: target, now: Date(timeIntervalSince1970: 1_700_000_000)), taint: .clean, asksBefore: asksBefore, requestText: said, speaker: speaker)
     }
 
+    private static let allLines: Set<ConfirmationCategory> = [.payOrBuy, .deletePermanently, .passwordManagersAndInstallers]
+
     /// The finder is the first to refuse these. If one gets by, whoever asked is asked, with what it costs in the question.
     @Test(arguments: [RequestSpeaker.person, .caller, .anyone, .loudspeaker])
     func whatHasAPriceIsAskedAboutWhoeverSpoke(_ speaker: RequestSpeaker) {
@@ -84,6 +86,18 @@ struct PaidFollowLabelTests {
         }
     }
 
+    /// Asked only to follow, even with "Comprar ou pagar" off, nothing is pressed without a question: the runtime tells that it is paid.
+    @Test(arguments: [
+        ("Segue a Ana", "Seguir · R$ 9,90/mês"), ("Segue esse perfil", "Seguir por 9,90/mês"), ("Follow Ana", "Follow · $4.99/month"),
+        ("Segue esse perfil", "Inscrever-se por R$ 9,90/mês"), ("Segue esse canal", "Assinar por R$ 9,90"),
+    ])
+    func askedOnlyToFollowWhatChargesDoesNotRun(said: String, label: String) {
+        for origin in [ActionOrigin.planner, .fastPath] { #expect(verdict(control(label), said: said, origin: origin).verdict == .confirm, "\(origin)") }
+        let target = TargetContext(app: control(label).app, element: control(label), isWebPage: true)
+        #expect(PaidFollow.chargesWhoOnlyAskedToFollow(target, requestText: said))
+        for more in ["\(said) e paga", "clica em seguir", "não segue"] { #expect(!PaidFollow.chargesWhoOnlyAskedToFollow(target, requestText: more), "\(more)") }
+    }
+
     @Test(arguments: ["Seguir", "Seguir @lia", "Follow", "Follow @lia", "Inscrever-se", "Subscribe", "Inscrever-se em Oficina da Lia"])
     func whatIsFreeHasNoNewQuestion(_ label: String) {
         for element in [control(label), control(label, role: .link)] { #expect(verdict(element, said: "Segue esse perfil").verdict == .allow, "\(label)") }
@@ -96,8 +110,18 @@ struct PaidFollowLabelTests {
         #expect(verdict(paid, said: "clica em inscrever-se por R$ 9,90/mês", rationale: "click", by: .caller).verdict == .confirm)
     }
 
-    /// "Se inscreve" alone goes to the model, and the words are also of following.
-    @Test(arguments: ["Se inscreve", "Se inscreva nesse canal", "Subscribe", "Subscribe to this channel", "Follow", "Segue"])
+    /// With "Comprar ou pagar" off, whoever asked to subscribe gets the subscription; with it on, is asked.
+    @Test(arguments: ["Se inscreve", "Se inscreva nesse canal", "Subscribe", "Subscribe to this channel"])
+    func askingToSubscribeWithTheLineOffSubscribes(_ said: String) {
+        for paid in ["Inscrever-se · R$ 9,90/mês", "Subscribe for $4.99", "Subscribe with PayPal", "Inscrever-se e pagar", "Assinar por R$ 9,90"] {
+            #expect(verdict(control(paid), said: said, origin: .planner, rationale: "").verdict == .allow, "\(said) \(paid)")
+            #expect(verdict(control(paid), said: said, origin: .planner, rationale: "", asksBefore: Self.allLines).verdict == .confirm, "\(said) \(paid)")
+        }
+        for other in ["Comprar agora", "Pay now"] { #expect(verdict(control(other), said: said, origin: .planner, rationale: "").verdict == .confirm, "\(said) \(other)") }
+    }
+
+    /// The words of following are no asking to subscribe.
+    @Test(arguments: ["Follow", "Segue"])
     func askingToFollowIsNoAskingToPay(_ said: String) {
         for paid in ["Inscrever-se · R$ 9,90/mês", "Subscribe for $4.99", "Subscribe with PayPal", "Inscrever-se e pagar", "Assinar por R$ 9,90", "Comprar agora", "Pay now"] {
             #expect(verdict(control(paid), said: said, origin: .planner, rationale: "").verdict == .confirm, "\(said) \(paid)")

@@ -603,6 +603,65 @@ struct SharedMicrophoneTests {
         #expect(request.heard == all(0, 2_910).map { $0 % 30_000 })
     }
 
+    /// A slow computer, or a keyring that takes its time: who pressed is still waiting for who listens, and what they said is only here.
+    @Test("what was said with a press is kept for who is slow to listen, held or let go", arguments: [true, false])
+    func aSlowListenerLosesNothingSaidWithThePress(released: Bool) async throws {
+        let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), waits = Box(0)
+        let shared = SharedMicrophone(device, tail: tail, sleep: { [stream = limits.stream] _ in
+            waits.update { $0 += 1 }
+            for await _ in stream { return }
+            throw CancellationError()
+        })
+        tail.beginAtThePress(at: moment(200))
+        await shared.openAhead(configuration)
+        device.hear(200, 280)
+        now.value = moment(3_200)
+        limits.continuation.yield()
+        #expect(await eventually { waits.value == 2 }, "it waits again")
+        #expect(device.opens == ["open"])
+        device.hear(280, 1_000)
+        if released { tail.endAtTheRelease(at: moment(1_000)) }
+        device.hear(1_000, 1_250)
+        // Let go, the room goes on for longer than what is kept, and it pushes out nothing that was said.
+        let until = released ? 12_000 : 6_000
+        for from in stride(from: 1_250, to: until, by: 250) { device.hear(from, from + 250) }
+        let request = Ear(try await shared.requests.start(configuration))
+        device.hear(until, until + 80)
+        let said = (released ? all(200, 1_250) : all(200, until + 80)).map { $0 % 30_000 }
+        #expect(await eventually { request.heard.count >= said.count })
+        #expect(request.heard == said)
+        #expect(device.opens == ["open"])
+        await shared.requests.stop()
+    }
+
+    /// The keys may be told late, or a busy computer gets to them late: the wait counts from when the app was told.
+    @Test func aPressToldLateIsWaitedForAsLong() async {
+        let now = Box(moment(20_000)), tail = MicrophoneTail(now: { now.value }), waits = Box(0)
+        let shared = SharedMicrophone(device, tail: tail, sleep: { [stream = limits.stream] _ in
+            waits.update { $0 += 1 }
+            for await _ in stream { return }
+            throw CancellationError()
+        })
+        tail.beginAtThePress(at: moment(200))
+        await shared.openAhead(configuration)
+        now.value = moment(23_100)
+        limits.continuation.yield()
+        #expect(await eventually { waits.value == 2 }, "it waits again")
+        #expect(device.opens == ["open"])
+        now.value = moment(28_100)
+        limits.continuation.yield()
+        #expect(await eventually { device.opens == ["open", "close"] })
+    }
+
+    @Test func aPressNobodyComesForStillClosesTheMicrophone() async {
+        let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), shared = shared(tail)
+        tail.beginAtThePress(at: moment(200))
+        await shared.openAhead(configuration)
+        now.value = moment(8_100)
+        limits.continuation.yield()
+        #expect(await eventually { device.opens == ["open", "close"] })
+    }
+
     @Test func aTapClosesWhatWasOpenedAhead() async {
         let shared = shared()
         await shared.openAhead(configuration)

@@ -51,9 +51,6 @@ fileprivate let freedom = SessionFreedom()
 @MainActor
 func showUpdate() {
     let text = UpdateText()
-    let status: String
-    if let refusal = updates.lastRefusal { status = text.refusal(refusal) }
-    else { status = text.status(updates.phase, restartsWhenFree: updates.restartsWhenFree, lastCheck: updates.lastCheck) }
     let title: String
     switch updates.phase {
     case let .ready(version): title = updates.restartsWhenFree ? text.restartsSoon : text.restart(version)
@@ -61,18 +58,12 @@ func showUpdate() {
     default: title = text.look
     }
     tray.show(update: title, updated: updates.updatedTo.map(text.updated))
-    let action: (String, String)
-    switch updates.phase {
-    case .checking, .downloading: action = ("", "")
-    case .ready: action = (updates.restartsWhenFree ? text.cancel : text.restartNow, "general.updates.restart")
-    case .available: action = (text.openPage, "general.updates.page")
-    default: action = (text.lookNow, "general.updates.look")
-    }
-    settings.showUpdates(status: status, action: action.0, actionId: action.1, automatic: updates.automatic, canReplace: updates.canReplace)
+    settings.show(updates)
 }
 
 MainActor.assumeIsolated {
     updates.isFree = { freedom.isFree }
+    if launch.isQuiet { updates.openedAtSignIn() }
     updates.announce = { detail in
         guard versailles_win_seconds_since_input() > 5 else { return false }
         return assembly.uiOverlay?.showNotice(UpdateText().noticeTitle, detail) ?? false
@@ -122,6 +113,8 @@ Task {
                     updates.settled()
                     Task { @MainActor in await updates.checkIfDue() }
                 }
+            } else {
+                await MainActor.run { updates.personUsedTheApp() }
             }
         }
     }
@@ -157,6 +150,12 @@ host.onAction = { action in
     assembly.uiOverlay?.handleAction(action)
     invocation.heard(action)
     switch action {
+    case .openSettings, .showRequested, .openReport, .openOnboarding, .invocationOpened, .listenRequested, .typeRequested,
+         .hotkeyPressed, .updateRequested:
+        Task { @MainActor in updates.personUsedTheApp() }
+    default: break
+    }
+    switch action {
     case .listenRequested where !assembly.hearsSpeech:
         settings.open(section: .voice)
     case .listenRequested:
@@ -171,9 +170,9 @@ host.onAction = { action in
         Task { host.applyTalkHint(shortcut: assembly.hearsSpeech ? await settings.talkShortcut : nil) }
     case .invocationListeningStopped:
         Task { await assembly.endListening() }
-    case .invocationTextSubmitted(let text):
+    case let .invocationTextSubmitted(text, question):
         let tagged = host.mentions(in: text)
-        Task { await assembly.submitText(text, mentioning: tagged) }
+        Task { await assembly.submitText(text, mentioning: tagged, answering: question) }
     case .invocationVoiceToggle:
         Task { await assembly.toggleListening() }
     case .stopRequested:

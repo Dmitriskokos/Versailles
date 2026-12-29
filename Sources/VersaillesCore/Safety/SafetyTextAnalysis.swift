@@ -29,24 +29,18 @@ enum SafetyTextAnalysis {
 
     private static let termWordsCache = TermWordsCache()
 
-    /// Normalizes case, diacritics, whitespace, quotes and invisible Unicode characters.
-    /// ASCII fast path for `normalized`: every step of the general path is an
-    /// identity or a plain ASCII transform on ASCII input (curly quotes and
-    /// confusables are non-ASCII; folding only lowercases; the scalar filter
-    /// drops ASCII controls, which already removes tab/newline/VT/FF/CR, and
-    /// the whitespace split then only collapses spaces). The output is
-    /// byte-for-byte the general path's result on ASCII text.
+    /// Like the Unicode path, keep whitespace as a word boundary and drop other controls.
     private static func normalizedASCIIFastPath(_ text: String) -> String? {
         guard text.utf8.count <= 1024, text.utf8.allSatisfy({ $0 < 128 }) else { return nil }
         var result: [UInt8] = []
         result.reserveCapacity(text.utf8.count)
         var pendingSpace = false
         for byte in text.utf8 {
-            if byte < 0x20 || byte == 0x7F { continue }
-            if byte == 0x20 {
+            if byte == 0x20 || (0x09...0x0D).contains(byte) {
                 pendingSpace = !result.isEmpty
                 continue
             }
+            if byte < 0x20 || byte == 0x7F { continue }
             if pendingSpace {
                 result.append(0x20)
                 pendingSpace = false
@@ -70,6 +64,8 @@ enum SafetyTextAnalysis {
         let confusableMapped = replaceCommonConfusables(in: folded)
         let scalars = confusableMapped.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
             switch scalar.value {
+            case 0x09...0x0D:
+                return " "
             case 0x00AD, 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x206F, 0xFEFF:
                 return nil
             case 0xFF01...0xFF5E:
@@ -205,6 +201,18 @@ enum SafetyTextAnalysis {
     /// Whether a key combo is any common copy shortcut. Additional modifiers do not make copy safe.
     static func isCopy(_ combo: KeyCombo) -> Bool {
         combo.key == "c" && combo.modifiers.contains(.command)
+    }
+
+    static func isCut(_ combo: KeyCombo) -> Bool {
+        combo.key == "x" && combo.modifiers.contains(.command)
+    }
+
+    static func isCutControl(_ element: ScreenElement?) -> Bool {
+        guard let element, element.role.isPressed || isMenuItem(element) else { return false }
+        return [element.title, element.label, element.help].contains { label in
+            guard let label, let first = label.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).first else { return false }
+            return ["cut", "recortar", "cortar", "couper", "ausschneiden", "taglia"].contains(normalized(String(first)))
+        }
     }
 
     /// Whether the target is a secure text field by resolver flag or by direct element evidence.
@@ -402,6 +410,37 @@ enum SafetyTextAnalysis {
             .compactMap { $0.map(ShortcutHint.removed) }.joined(separator: " "))
     }
 
+    /// "R$ 0,00", "$0.00": what costs nothing is no purchase. Beside a trial or a period it may charge later, and the zero stays.
+    /// `setApart`: only a price after a mark or "por", not one that ends the name of whoever receives.
+    static func withoutZeroPrices(_ text: String, setApart: Bool = false) -> String {
+        guard text.contains("0"), !chargesLater(text) else { return text }
+        let pattern = setApart ? #"(?:[·•|—–-]|\bpor\b|\bfor\b)\s*(?:"# + zeroPrice + ")" : zeroPrice
+        return SecretPatternMatcher.replacingMatches(pattern: pattern, in: text, template: " ").text
+    }
+    private static let zeroPrice = #"(?:(?:r|us|u|a|c|nz|hk|mx)?\$|€|£|¥|\b(?:brl|usd|eur|gbp))\s?0+(?:[.,]0+)*(?![.,]?\d)"#
+        + #"|(?<![\d.,])0+(?:[.,]0+)*\s?(?:(?:€|£|\$)(?!\s?\d)|(?:brl|usd|eur|gbp|reais|real|dolares|dolar|dollars?|euros?)\b)"#
+    /// An amount of money above zero, whatever else is written.
+    static func namesAPositiveAmount(_ text: String) -> Bool {
+        RiskClassifier.namesAnAmount(SecretPatternMatcher.replacingMatches(pattern: zeroPrice, in: text, template: " ").text)
+    }
+    /// "por R$ 0,99", "for $5": what is paid to have it done.
+    static func namesAPriceAfterFor(_ text: String) -> Bool {
+        let priced = SecretPatternMatcher.replacingMatches(pattern: zeroPrice, in: text, template: " ").text
+        var rest = priced.startIndex..<priced.endIndex
+        while let word = priced.range(of: #"\b(?:por|for) +"#, options: .regularExpression, range: rest) {
+            // The amount right there, as `namesAPositiveAmount` knows one.
+            if RiskClassifier.moneyAmountRegex?.firstMatch(in: priced, options: .anchored, range: NSRange(word.upperBound..., in: priced)) != nil { return true }
+            rest = word.upperBound..<priced.endIndex
+        }
+        return false
+    }
+    static func chargesLater(_ text: String) -> Bool { containsAnyTerm(text, laterCharges) }
+    private static let laterCharges = [
+        "trial", "teste", "experimente", "experimentar", "avaliacao", "depois", "then", "after", "primeiro", "first", "mes", "month", "ano", "year",
+        "assinar", "assine", "assinatura", "subscribe", "subscription", "inscrever", "inscreva", "plano", "plan",
+        "try", "testar", "dia", "dias", "day", "days", "semana", "semanas", "week", "weeks", "meses", "months", "anos", "years",
+    ]
+
     /// Whether the label carries an amount of money: "R$ 90,00", "$9.99".
     static func namesAnAmount(_ element: ScreenElement) -> Bool {
         let label = [element.title, element.label].compactMap { $0 }.joined(separator: " ")
@@ -583,7 +622,8 @@ enum SafetyTextAnalysis {
     /// Returns whether raw or Unicode-normalized text contains a credential shape.
     static func containsSecretRespectingEvasion(_ text: String) -> Bool {
         if SecretPatternMatcher.containsSecret(text) { return true }
-        let normalizedText = normalized(text)
+        // A control inside a credential can split its prefix. Keep reading the joined form too.
+        let normalizedText = normalized(text.components(separatedBy: .controlCharacters).joined())
         return normalizedText != text && SecretPatternMatcher.containsSecret(normalizedText)
     }
 
@@ -599,6 +639,8 @@ enum SafetyTextAnalysis {
                 "applescript", "jar", "workflow", "action", "shortcut", "service"].contains(pathExtension)
             || system == .windows && ["msi", "msp", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "com", "bat", "cmd", "ps1", "vbs", "vbe", "js",
                                       "jse", "wsf", "hta", "scr", "pif", "cpl", "msc", "reg", "lnk"].contains(pathExtension)
+            // Packages, and a program that comes in one file or in the words of a launcher.
+            || system == .linux && ["deb", "rpm", "appimage", "run", "desktop", "flatpak", "flatpakref", "flatpakrepo", "snap"].contains(pathExtension)
     }
 
     /// Whether an http(s) URL is ordinary navigation rather than a custom external scheme.
@@ -697,15 +739,15 @@ enum SafetyTextAnalysis {
     /// A payload-free, user-facing action label suitable for confirmations and logs.
     static func actionDescription(
         _ action: Action, applicationDisplayName: String? = nil,
-        preferredLanguages: [String] = Locale.preferredLanguages
+        preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
     ) -> String {
         PrivacyRedactor().redactText(
-            unredactedActionDescription(action, applicationDisplayName: applicationDisplayName, preferredLanguages)
+            unredactedActionDescription(action, applicationDisplayName: applicationDisplayName, preferredLanguages, system)
         ).text
     }
 
     private static func unredactedActionDescription(
-        _ action: Action, applicationDisplayName: String?, _ languages: [String]
+        _ action: Action, applicationDisplayName: String?, _ languages: [String], _ system: HostSystem
     ) -> String {
         func say(_ portuguese: String, _ english: String) -> String { localizedText(portuguese, english, languages) }
         switch action {
@@ -726,10 +768,11 @@ enum SafetyTextAnalysis {
         case .scroll:
             return say("rolar", "scroll")
         case let .typeText(text, _):
+            let key = SystemNames.on(system).returnKey
             switch returnKeyCount(in: text) {
             case 0: return say("digitar texto", "type text")
-            case 1: return say("digitar texto e apertar Return", "type text and press Return")
-            case let count: return say("digitar texto e apertar Return \(count) vezes", "type text and press Return \(count) times")
+            case 1: return say("digitar texto e apertar \(key)", "type text and press \(key)")
+            case let count: return say("digitar texto e apertar \(key) \(count) vezes", "type text and press \(key) \(count) times")
             }
         case let .press(combo):
             return say("pressionar", "press") + " " + keyComboDescription(combo)
@@ -814,10 +857,11 @@ public enum ControlCharacterPolicy {
     /// For the person: why nothing was typed.
     public static var refusal: String { refusal(in: Locale.preferredLanguages) }
 
-    package static func refusal(in languages: [String]) -> String {
-        localizedText(
-            "Não digitei: o texto tem um caractere de controle invisível, que pode agir como uma tecla, como o Enter.",
-            "I didn't type it: the text has an invisible control character, which can act like a key, such as Enter.",
+    package static func refusal(in languages: [String], on system: HostSystem = .current) -> String {
+        let key = SystemNames.on(system).returnKey
+        return localizedText(
+            "Não digitei: o texto tem um caractere de controle invisível, que pode agir como uma tecla, como o \(key).",
+            "I didn't type it: the text has an invisible control character, which can act like a key, such as \(key).",
             languages)
     }
 

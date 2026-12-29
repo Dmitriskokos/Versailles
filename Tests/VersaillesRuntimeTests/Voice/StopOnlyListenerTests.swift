@@ -14,18 +14,20 @@ final class ScriptedStopSession: SpeechToTextSession, @unchecked Sendable {
     private var cancelled = false
     private var written = "", writtenTimes: [UInt64]?, unwritten: String?, asked = 0
     private var lastEmpty: UInt64?
+    let forgetsWordlessAudio: Duration?
 
-    init() {
+    init(forgetsWordlessAudio: Duration? = nil) {
+        self.forgetsWordlessAudio = forgetsWordlessAudio
         (transcripts, continuation) = AsyncThrowingStream.makeStream(of: Transcript.self)
     }
 
     var wasCancelled: Bool { lock.withLock { cancelled } }
 
-    func say(_ text: String, isFinal: Bool = false, wordTimes: [UInt64]? = nil) {
+    func say(_ text: String, isFinal: Bool = false, wordTimes: [UInt64]? = nil, wasRaised: Bool = false) {
         let now = Date()
         var transcript = Transcript(id: UUID(), text: text, isFinal: isFinal, locale: "pt-BR", confidence: 0.9,
                                     startedAt: now, updatedAt: now, providerID: "on-device")
-        transcript.wordTimes = wordTimes
+        (transcript.wordTimes, transcript.wasRaised) = (wordTimes, wasRaised)
         lock.withLock { (written, writtenTimes) = isFinal ? ("", nil) : (text, wordTimes) }
         continuation.yield(transcript)
     }
@@ -67,8 +69,10 @@ actor ScriptedOnDeviceRecognizer: OnDeviceSpeechRecognizing {
     private(set) var sessions: [ScriptedStopSession] = []
     private let sessionsBeforeFailing: Int
     private let slowAfterFirst: LoopLatch?
+    private let forgetsWordlessAudio: Duration?
 
-    init(fails: Bool = false, sessionsBeforeFailing: Int = .max, slowAfterFirst: LoopLatch? = nil) {
+    init(fails: Bool = false, sessionsBeforeFailing: Int = .max, slowAfterFirst: LoopLatch? = nil, forgetsWordlessAudio: Duration? = nil) {
+        self.forgetsWordlessAudio = forgetsWordlessAudio
         self.sessionsBeforeFailing = fails ? 0 : sessionsBeforeFailing
         self.slowAfterFirst = slowAfterFirst
     }
@@ -78,7 +82,7 @@ actor ScriptedOnDeviceRecognizer: OnDeviceSpeechRecognizing {
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
         if sessions.count >= sessionsBeforeFailing { throw VersaillesError.invalidInput("no recognizer") }
         if !sessions.isEmpty { await slowAfterFirst?.enterAndWait() }
-        let session = ScriptedStopSession()
+        let session = ScriptedStopSession(forgetsWordlessAudio: forgetsWordlessAudio)
         sessions.append(session)
         return session
     }
@@ -241,6 +245,23 @@ struct StopOnlyListenerTests {
         guard case let .answer(answer)? = heard.values.first else { return }
         #expect(answer.isByName && answer.wordTimes == [1, 2, 3, 4], "with them the microphone can say who answered")
         #expect(answer.began == named - StopOnlyListener.recognitionDelay)
+        await listener.close()
+        await reader.value
+    }
+
+    @Test("an answer tells whether it was only understood read louder", arguments: [true, false])
+    func readLouder(wasRaised: Bool) async throws {
+        let recognizer = ScriptedOnDeviceRecognizer()
+        let listener = StopOnlyListener(audioInput: FakeAudioInput.openMicrophone(), recognizer: recognizer,
+                                        names: { WakePhraseDetector(phrases: ["Versailles"]) }, clock: ManualTimeSource().source)
+        let commands = await listener.open(locale: "pt-BR", during: .request)
+        let session = try #require(await recognizer.sessions.first)
+        let heard = HeardCommands()
+        let reader = Task { for await command in commands { heard.add(command) } }
+        session.say("Versailles, pode mandar", isFinal: true, wasRaised: wasRaised)
+        #expect(await eventually { !heard.values.isEmpty })
+        guard case let .answer(answer)? = heard.values.first else { Issue.record("\(heard.values)"); return }
+        #expect(answer.wasRaised == wasRaised)
         await listener.close()
         await reader.value
     }

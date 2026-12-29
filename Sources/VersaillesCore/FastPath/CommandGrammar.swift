@@ -24,6 +24,10 @@ public struct CommandGrammar: Sendable {
     let system: HostSystem
     /// Whether the request asks back or quotes, "open Sound settings?" (`FastPathEngine.isAskedBackOrQuoted`).
     var isAskedBack = false
+
+    func protectedWords(_ words: [String], _ original: String?) -> RequestSpans {
+        RequestSpans(words: words, original: original, apps: appResolver)
+    }
     /// The words are still being said (`FastPathEngine.byNameOnly`).
     var isByNameOnly = false
     /// The words are finished and were said to the app: typed, after its shortcut, or with its name.
@@ -87,8 +91,13 @@ public struct CommandGrammar: Sendable {
         // --- screen commands said whole: full screen, play/pause, seek, leaving the media, continuous scroll
         if let intent = MediaCommands.intent(words: words) { return .intent(intent) }
 
-        // --- composite guard: two action verbs joined by "e"/"and" -> planner/decision
-        if isComposite(words) { return .noMatch(.compositeCommand) }
+        // --- composite guard: two action verbs joined by "e"/"and", or a second order after an application -> planner/decision
+        // "Write" can ask for a composition. If what follows is itself a whole compound command,
+        // leave that ambiguity to the planner without executing any part of it.
+        if ["escreve", "escreva", "write"].contains(words[0]), words.count > 3,
+           CalledByName.isVerbOfAnOrder(words[1]), actionVerbCount(Array(words.dropFirst())) > 1,
+           words.contains(where: CompoundRequest.connectors.contains) { return .noMatch(.openEndedTask) }
+        if isComposite(words, originalRemainder) || namesAnApplicationThenOrders(words, original: originalRemainder) { return .noMatch(.compositeCommand) }
 
         // "vai para o fim da página", "volta para o topo": before the scroll phrases, which would read "desce a
         // pagina ate o fim" as one short scroll.
@@ -179,12 +188,43 @@ public struct CommandGrammar: Sendable {
 
     // MARK: - composite detection
 
-    private func isComposite(_ words: [String]) -> Bool {
+    private static let closingVerbs: Set<String> = ["fecha", "feche", "fechar", "close", "quit", "encerra", "encerre"]
+
+    /// "Abre o Finder. Escreve bom dia", "open Notes then type hello": the name an opening or a closing asks for ends
+    /// where another order starts: after the punctuation the recognizer writes, a word of sequence or the whole name
+    /// of an installed application. Read as part of the name, the second order was lost.
+    private func namesAnApplicationThenOrders(_ words: [String], original: String?) -> Bool {
+        guard words.count >= 3, CompoundRequest.openingVerbs.contains(words[0]) || Self.closingVerbs.contains(words[0]) else { return false }
+        let protected = protectedWords(words, original)
+        if protected.application?.upperBound == words.count { return false }
+        let alignment = OriginalAlignment(words: words, original: original)
+        func isNamed(_ range: Range<Int>) -> Bool {
+            appResolver?.application(wholeNamed: words[range].joined(separator: " ")) != nil
+        }
+        return (2..<words.count).contains { index in
+            CompoundRequest.opensAnOrder(words, at: index)
+                // After "não" or "deixa pra lá" the next order takes the place of the first, and is read as such.
+                // The "Stop" of "Stop Motion Studio" takes nothing back.
+                && !(1..<index).contains {
+                    (CompoundRequest.takingBack.contains(words[$0]) || DeniedOrder.isDenial(words[$0]))
+                        && !protected.contains($0) && !protected.contains($0 + 1)
+                }
+                && !protected.contains(index)
+                && (alignment.startsClause(atWord: index) || ["depois", "then", "entao"].contains(words[index])
+                    // "Abre o Finder escreve bom dia": a name, then an order, and the two together name nothing.
+                    || (1..<index).contains { isNamed($0..<index) && !isNamed($0..<words.count) })
+        }
+    }
+
+    private func isComposite(_ words: [String], _ original: String?) -> Bool {
         guard words.count >= 5 else { return false }
         // "abre as configurações de data e hora": one page of the Settings, not two requests.
         if (1...2).contains(where: { settingsPage(Array(words[$0...])) != nil }) { return false }
         // "abre o Safari e digita ..." / "open Safari and type ..."
-        for index in words.indices where words[index] == "e" || words[index] == "and" {
+        let joins = words.indices.filter { words[$0] == "e" || words[$0] == "and" }
+        guard !joins.isEmpty else { return false }
+        let protected = protectedWords(words, original)
+        for index in joins where !protected.contains(index) {
             let before = words[..<index]
             let after = words[(index + 1)...]
             if actionVerbCount(Array(before)) >= 1, actionVerbCount(Array(after)) >= 1 {
@@ -398,15 +438,18 @@ public struct CommandGrammar: Sendable {
 
     // MARK: - navigation
 
-    private static let forwardPhrases: Set<String> = ["avanca", "avance", "go forward"]
-    private static let goingOn: Set<String> = ["avancar", "continuar", "prosseguir", "continue", "proceed"]
+    static let forwardPhrases: Set<String> = ["avanca", "avance", "go forward"]
+    static let goingOn: Set<String> = ["avancar", "continuar", "prosseguir", "continue", "proceed"]
     private static let nextWords: Set<String> = ["proximo", "proxima", "seguinte", "next"]
     private static let steps: Set<String> = ["passo", "etapa", "pergunta", "questao", "step", "stage", "question"]
+
+    /// Whether the person asked to go on, in the words this grammar takes for it. The screen is read only then.
+    public static func asksToStepForward(_ requestText: String?) -> Bool { RequestIntent(requestText).asksToStepForward }
 
     /// What going forward is on a screen with buttons that go on. The only one there, in view and with nothing else in its
     /// name, gets the same click as when it is asked for by name. Which of two, what "Continuar com Google" is for, and one
     /// the person does not see are for the model. Nil with no such button.
-    private static func stepForward(on screen: AccessibilitySnapshot) -> CommandMatch? {
+    public static func stepForward(on screen: AccessibilitySnapshot) -> CommandMatch? {
         let found = stepsForward(on: screen)
         guard let step = found.first else { return nil }
         guard found.count == 1, onlyGoesOn(step), VisibleWindow(screen).shows(step) else { return .decision(.unresolvedTarget) }
@@ -1290,13 +1333,18 @@ public struct CommandGrammar: Sendable {
 
     private func pressAction(words: [String], joined: String) -> CommandMatch? {
         let pressVerbs: Set<String> = ["pressiona", "aperta", "aperte", "press"]
+        // "Dá enter", "dá um enter": Enter is the one key given like that.
+        if let first = words.first, ["da", "de"].contains(first), words.dropFirst().drop(while: { ["um", "o"].contains($0) }).elementsEqual(["enter"]),
+           let action = spokenKeyAction(key: "enter", modifiers: []) { return .local([action]) }
         guard let first = words.first, pressVerbs.contains(first) else { return nil }
         let rest = Array(words.dropFirst())
         guard !rest.isEmpty else { return .noMatch(.incompleteUtterance) }
 
         // Canonical token form: "cmd+t", "escape", "pagedown" style single token.
         if rest.count == 1 {
-            if let action = parseComboToken(rest[0]) { return .local([action]) }
+            // "Aperta Enter" is the key of "aperta o enter". Not every spoken name of one: "aperta mais" may be a button.
+            let alone = ["enter", "esc", "espaco"].contains(rest[0]) ? spokenKeyAction(key: rest[0], modifiers: []) : nil
+            if let action = parseComboToken(rest[0]) ?? alone { return .local([action]) }
             return .decision(.unresolvedTarget)
         }
         // Spoken form: modifiers + final key ("command shift p", "cmd t").
@@ -1346,14 +1394,18 @@ public struct CommandGrammar: Sendable {
 
     /// "Delete" on the keyboard of a PC is the key that deletes a file, called forward delete here, and what is called delete here is "Backspace".
     private func keyName(_ said: String) -> String {
-        guard system == .windows else { return said }
+        guard system != .mac else { return said }
         return ["delete": "forward-delete", "del": "forward-delete", "backspace": "delete"][said] ?? said
     }
 
-    /// The keys the person said. A step has the ones of Windows by the Mac's names for them: "aperta control v" pastes, and is checked as a paste.
+    /// The keys the person said. A step has the ones of a PC by the Mac's names for them: "aperta control v" pastes, and is checked as a paste.
     private func saidCombo(key: String, modifiers: [Modifier] = []) -> Action? {
         guard case let .press(combo)? = comboAction(key: key, modifiers: modifiers) else { return nil }
-        return .press(system == .windows ? combo.fromWindows : combo)
+        switch system {
+        case .mac: return .press(combo)
+        case .windows: return .press(combo.fromWindows)
+        case .linux: return .press(combo.fromLinux)
+        }
     }
 
     private func spokenKeyAction(key: String, modifiers: [Modifier]) -> Action? {
@@ -1367,7 +1419,7 @@ public struct CommandGrammar: Sendable {
             "f1": "f1", "f2": "f2", "f3": "f3", "f4": "f4", "f5": "f5", "f6": "f6",
             "f7": "f7", "f8": "f8", "f9": "f9", "f10": "f10", "f11": "f11", "f12": "f12"
         ]
-        if system == .windows, case let named = keyName(key), named != key { return saidCombo(key: named, modifiers: modifiers) }
+        if system != .mac, case let named = keyName(key), named != key { return saidCombo(key: named, modifiers: modifiers) }
         if let mapped = spoken[key] { return saidCombo(key: mapped, modifiers: modifiers) }
         if key.count == 1 { return saidCombo(key: key, modifiers: modifiers) }
         if KeyCombo.isValidKeyName(key) { return saidCombo(key: key, modifiers: modifiers) }
@@ -1381,8 +1433,13 @@ public struct CommandGrammar: Sendable {
 
     /// `front`: the name of the application in front, which is one whether or not it is installed.
     private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: String?) -> CommandMatch? {
-        let typeVerbs: Set<String> = ["digita", "digite", "escreve", "escreva", "type", "write"]
-        guard let first = words.first, typeVerbs.contains(first) else { return nil }
+        guard let first = words.first, FieldTypingRequest.typingVerbs.contains(first) else { return nil }
+        if let originalRemainder, let split = keyAfterDictation(originalRemainder) {
+            let head = TextNormalizer.normalize(split.head)
+            if case let .local(typed)? = typeAction(normalized: head, words: TextNormalizer.words(head), originalRemainder: split.head, front: front) {
+                return .local(typed + [split.key])
+            }
+        }
         // "Escreva nas notas", "escreve aqui um poema", "escreve outra versão", "escreve mais": where it goes and what to write are not
         // the text. "Escreve: mais" says that it is.
         if originalRemainder.map(WritingRequest.isMarkedAsText) != true, WritingRequest.isNoDictation(words, isPlace: isPlace) {
@@ -1413,15 +1470,14 @@ public struct CommandGrammar: Sendable {
                 tail = text
             } else if verbTokens.count == 2 {
                 let head = TextNormalizer.normalize(String(verbTokens[0]))
-                if ["digita", "digite", "escreve", "escreva", "type", "write"].contains(head) {
+                if FieldTypingRequest.typingVerbs.contains(head) {
                     tail = String(verbTokens[1]).trimmingCharacters(in: .whitespaces)
                 }
             }
             if !tail.isEmpty {
                 // Quoted literal tail is always local.
-                if tail.hasPrefix("\"") || tail.hasPrefix("'") {
-                    let literal = unquote(tail)
-                    if !literal.isEmpty { return .local([.typeText(text: literal, into: nil)]) }
+                if tail.count > 2, let first = tail.first, RequestSpans.pairs[first] == tail.last {
+                    return .local([.typeText(text: String(tail.dropFirst().dropLast()), into: nil)])
                 }
                 // Unquoted tail: short dictation is local; long prose with
                 // composition intent ("um e-mail", "pedindo") goes to planner.
@@ -1443,6 +1499,20 @@ public struct CommandGrammar: Sendable {
             }
         }
         return .noMatch(.openEndedTask)
+    }
+
+    /// "Digita bom dia. Aperta enter": a sentence ends what is dictated, and all that follows it is a key to press. Not between quotes, and
+    /// not after a comma, which the text itself may have.
+    private func keyAfterDictation(_ said: String) -> (head: String, key: Action)? {
+        let tokens = LiveSpeechTokens(said), words = tokens.words
+        guard let verb = protectedWords(words, said).keyVerb else { return nil }
+        var name = words[(verb + 1)...].drop { ["o", "a", "the", "tecla"].contains($0) }
+        if name.count > 1, name.last == "key" { name = name.dropLast() }
+        guard name.count == 1, let key = name.first, ["enter", "return", "tab", "esc", "escape"].contains(key),
+              let action = spokenKeyAction(key: key, modifiers: []) else { return nil }
+        let head = said[..<tokens.tokens[verb].range.lowerBound].trimmingCharacters(in: .whitespaces)
+        // The stop is the recognizer's mark of the end, not a letter of the text.
+        return (head.hasSuffix(".") ? String(head.dropLast()) : head, action)
     }
 
     private func isPlace(_ name: String) -> Bool {
@@ -1470,16 +1540,6 @@ public struct CommandGrammar: Sendable {
         case .end: .atEnd
         case .top: .atTop
         }
-    }
-
-    private func unquote(_ text: String) -> String {
-        var value = text.trimmingCharacters(in: .whitespaces)
-        if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2 {
-            value = String(value.dropFirst().dropLast())
-        } else if value.hasPrefix("'"), value.hasSuffix("'"), value.count >= 2 {
-            value = String(value.dropFirst().dropLast())
-        }
-        return value
     }
 
     // MARK: - click

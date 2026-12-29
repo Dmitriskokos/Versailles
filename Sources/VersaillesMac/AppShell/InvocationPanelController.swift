@@ -56,6 +56,8 @@ public final class InvocationPanelController {
     private var failureTask: Task<Void, Never>?
     /// Speech started but no endpoint (and so no transcript) came back in time.
     private var voiceWatchdog: Task<Void, Never>?
+    /// The recognizer's last words were written as final, with nothing said after them.
+    private var lastWordsAreFinal = false
     private let voiceLimit: Duration
     /// Opening the microphone (permission, voice processing, engine) must return within this.
     private let microphoneLimit: Duration
@@ -160,6 +162,9 @@ public final class InvocationPanelController {
     private let microphoneCircumstances: @Sendable () -> MicrophoneCircumstances
 
     public var isActive: Bool { isOpen }
+    /// The time the recognizer has to write what was said is running (read by tests).
+    var isWaitingOnTheRecognizer: Bool { voiceWatchdog != nil }
+
     /// The shortcut came up and what was said with it is not text yet. Another press then is no order to cancel it.
     public var isWaitingForWords: Bool { isOpen && awaitsWords && failureTask == nil && session?.state == .voice }
     /// Open in hold mode with the keys still down.
@@ -312,6 +317,7 @@ public final class InvocationPanelController {
         finishWhenListening = false
         microphoneListening = false
         finalVoiceTranscript = nil
+        lastWordsAreFinal = false
         live.startOver()
         conversing = conversation != nil && live.grammar != nil && !holding
             && !voiceSkippedInOnboarding && mode != .textOnly
@@ -391,6 +397,7 @@ public final class InvocationPanelController {
             live.interruptRunning(source: .shortcut, reason: "tap")
             giveUpSpeech()
             finalVoiceTranscript = nil
+            lastWordsAreFinal = false
             resetLiveSpeech()
             stopMicrophone()
             releaseVoice("tap")
@@ -556,6 +563,7 @@ public final class InvocationPanelController {
             case .discardAudio:
                 giveUpSpeech()
                 finalVoiceTranscript = nil
+                lastWordsAreFinal = false
             case let .submitText(text):
                 submit(
                     makeTranscript(
@@ -683,8 +691,10 @@ public final class InvocationPanelController {
     }
 
     private func subscribeToVoice() {
+        let session = (coordinator as? InvocationCoordinatorAdapter)?.session
         voiceTask = Task { [weak self, voice] in
-            for await event in voice.events {
+            // A "não" does not wait behind the words this reader is still busy with.
+            for await event in voice.events.telling(session?.onTheirWay, { await session?.heard($0) }) {
                 guard !Task.isCancelled else { break }
                 if let delivery = self?.liveSpeechDelivery {
                     if case let .transcript(said) = event, said.isFinal, self?.isOnlyAStop(said) == true { self?.live.stop() }
@@ -743,7 +753,8 @@ public final class InvocationPanelController {
                 guard !Task.isCancelled else { break }
                 ShortcutTrace.log("listening error: \(ShortcutTrace.describe(error))", level: .error)
                 guard self?.isTyping != true else { continue }
-                self?.fail(appText("A escuta foi interrompida por um erro.", "An error interrupted listening."))
+                self?.fail(OfflineSpeechToText.warning(for: error)
+                    ?? appText("A escuta foi interrompida por um erro.", "An error interrupted listening."))
             }
         }
     }
@@ -774,6 +785,8 @@ public final class InvocationPanelController {
         switch event {
         case let .transcript(heard):
             if heard.isFinal { awaitsWords = false }
+            lastWordsAreFinal = heard.isFinal
+            if heard.isFinal, holdReleased { armVoiceWatchdog(false) }
             let transcript = conversing ? markedAsConversation(heard) : heard
             // An empty final (released without speaking) is no request: "Não entendi" instead of an empty turn.
             if transcript.isFinal, !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -844,6 +857,7 @@ public final class InvocationPanelController {
         ShortcutTrace.log("speech in another language, set aside chars=\(transcript.text.count)")
         transcripts.record(.discarded, transcript.text)
         finalVoiceTranscript = nil
+        lastWordsAreFinal = false
         guard conversing else { return }
         model.forgetHeard()
         // What a loudspeaker says in its own language is not for the pill to answer.
@@ -912,6 +926,8 @@ public final class InvocationPanelController {
     /// The answer to the question on the screen, or what sounds like a stop, says what it was heard over and what the microphone measured, as a request
     /// does, and whether it had the name.
     func markedAsAnswer(_ heard: Transcript) async -> Transcript {
+        // Read before anything is waited for: the next sentence has marks of its own.
+        let hadHeardSound = utteranceHeardSound
         var answer = markedAsConversation(heard)
         utteranceHeardSound = false
         utteranceHasWords = false
@@ -919,7 +935,11 @@ public final class InvocationPanelController {
             answer.text = words
             answer.origin = .wakePhrase
         }
-        let isAnAnswer = await (coordinator as? InvocationCoordinatorAdapter)?.session.isAnswer(answer.text) ?? ConfirmationMatcher.isAnswer(answer.text)
+        let session = (coordinator as? InvocationCoordinatorAdapter)?.session
+        let isAnAnswer = await session?.isAnswer(answer.text) ?? ConfirmationMatcher.isAnswer(answer.text)
+        // What plays by now began after the words, or during them: the question knows which, for it listened the whole time (`QuietWatch`).
+        // Of a request that would take its place, nobody else knows.
+        if isAnAnswer, await session?.pendingQuestion != nil { answer.conversation = hadHeardSound ? .playing : .silence }
         // Not the rest: whoever is in the room, talk over sound takes no question's place.
         if answer.conversation == .playing, !StopPhrases.stopsTheAssistant(answer.text), isAnAnswer
             || StopPhrases.isStop(normalized: TextNormalizer.normalize(answer.text), config: .default, isAtWork: true) {
@@ -1118,6 +1138,7 @@ public final class InvocationPanelController {
         utteranceHeardSound = false
         utteranceHasWords = false
         finalVoiceTranscript = nil
+        lastWordsAreFinal = false
     }
 
     /// The queue is empty: the pill is back, the next request reads the screen anew, the window starts over, and a
@@ -1256,6 +1277,7 @@ public final class InvocationPanelController {
 
     private func submit(_ transcript: Transcript, kind: InvocationInputKind) {
         finalVoiceTranscript = nil
+        lastWordsAreFinal = false
         resetLiveSpeech()
         stopMicrophone(afterARequestByName: kind == .voice && transcript.origin == .wakePhrase)
         submissionMessage = nil
@@ -1264,6 +1286,7 @@ public final class InvocationPanelController {
             model.showQuestion(nil)
         }
         let entered = ContinuousClock.now
+        coordinator.isComing(transcript)
         submissionTask = Task { [weak self, coordinator, releaseFocus] in
             let started = ContinuousClock.now
             await releaseFocus()
@@ -1323,7 +1346,8 @@ public final class InvocationPanelController {
             }
         }
         // While held, the person decides how long to talk; the limit counts from the release.
-        armVoiceWatchdog(invocation.state == .voice && !holding && !conversing)
+        // Let go with the words written, what takes long is doing them: the transcription is not what failed.
+        armVoiceWatchdog(invocation.state == .voice && !holding && !conversing && !(holdReleased && lastWordsAreFinal))
         if case .closed = invocation.state { return }
         let phase: InvocationPanelModel.Phase = switch invocation.state {
         case .idle, .ready: .ready
@@ -1409,6 +1433,7 @@ public final class InvocationPanelController {
         levelTask = nil
         errorTask = nil
         finalVoiceTranscript = nil
+        lastWordsAreFinal = false
         pendingQuestion = nil
         submissionMessage = nil
         resetLiveSpeech()
@@ -1576,6 +1601,7 @@ extension InvocationPanelController: InvocationLiveSpeechHost {
 
     func corrected(_ detail: String) {
         finalVoiceTranscript = nil
+        lastWordsAreFinal = false
         fail(detail)
     }
 

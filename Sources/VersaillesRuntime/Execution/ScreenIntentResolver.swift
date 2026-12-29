@@ -32,17 +32,28 @@ public enum MenuCommandOutcome: String, Hashable, Sendable {
     case notPressed
 }
 
+/// Why a window did not go to the place it was asked for, when the system can tell.
+public enum WindowPlacementFailure: String, Hashable, Sendable {
+    /// The window or the system refused: it will not move, be resized, or take the size asked.
+    case refused
+    /// The time ran out before the window got there, and it never refused.
+    case timedOut
+    /// The person took the window in the hand meanwhile: nothing more was done to it, and nothing is said of it.
+    case taken
+}
+
 /// Presses an item of an app's menu bar by its title, in the system's language (`AXMenuCommand` on the Mac).
 public protocol MenuCommandPressing: Sendable {
     /// Presses the first enabled direct item of the app's top menus (never the Apple menu) whose title is one of
     /// `titles`, compared without case, accents or a trailing ellipsis. Returns within `timeout`.
-    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome
+    /// Throws `ScreenOutOfReach`, with nothing pressed, when the screen cannot be reached now.
+    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome
 
     /// The same, for an item of a submenu: the first of the top menus' items, from the last menu to the first, whose title is
     /// one of `submenus`.
     func pressMenuItem(
         titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration
-    ) async -> MenuCommandOutcome
+    ) async throws -> MenuCommandOutcome
 
     /// Whether an enabled direct item of the app's top menus has a title that begins with one of `beginnings` ("Desfazer Apagar Lembrete").
     /// Presses nothing.
@@ -66,7 +77,7 @@ public protocol MenuCommandPressing: Sendable {
 
     /// An application that has just opened may still show its window, or put it back where it was the last time. Its window is looked at for some
     /// seconds behind the request, and put in `place` again, once, unless the person touched anything. `isThere`: whether it was placed already.
-    /// False, with nothing done, for one that was open before.
+    /// False for one that was open before: its window is only looked at for a moment, and goes by the item of the menu if it did not stay.
     func keepWindow(of app: AppRef, at place: WindowPlace, isThere: Bool) async -> Bool
 
     /// The person said to stop, or asked for something else of a window: no window is looked at any more (`watchWindow`), and none is moved behind that.
@@ -74,6 +85,10 @@ public protocol MenuCommandPressing: Sendable {
 
     /// Whether that ends as the item of the menu does for `app`, so that it comes first: it is the faster of the two.
     func movesWindowsFirst(of app: AppRef) async -> Bool
+
+    /// Why the last window placement failed, when the system can tell. Nil when it went, when nobody knows, and `.taken` when the person
+    /// took the window in the hand: that is not a failure to tell of (`WindowPlace.place`).
+    func lastPlacementFailure() async -> WindowPlacementFailure?
 }
 
 extension MenuCommandPressing {
@@ -96,6 +111,8 @@ extension MenuCommandPressing {
     public func forgetWindows() async {}
 
     public func movesWindowsFirst(of app: AppRef) async -> Bool { false }
+
+    public func lastPlacementFailure() async -> WindowPlacementFailure? { nil }
 }
 
 /// Resolves a screen command ("tela cheia", "pausa o vídeo", "pula pra metade") on an accessibility snapshot.
@@ -188,15 +205,42 @@ public struct ScreenIntentResolver: Sendable {
         }
     }
 
-    /// The click that puts a horizontal slider at `fraction` of its width, on its vertical centre, kept one point
-    /// inside its ends. Nil without a frame or with a fraction that is not a number.
-    public static func seekClick(on element: ScreenElement, fraction: Double) -> Action? {
+    /// The click that puts a horizontal slider at `fraction` of the way its thumb goes, on its vertical centre, kept one point
+    /// inside its ends. A thumb read among `elements` stops with its middle half its width short of each end, as in a Safari
+    /// player, where the whole width would fall short by a second on a two-minute video. Nil without a frame or with a fraction
+    /// that is not a number.
+    public static func seekClick(on element: ScreenElement, fraction: Double, among elements: [ScreenElement] = []) -> Action? {
         guard fraction.isFinite, let frame = element.frame, frame.size.width > 2 else { return nil }
         let clamped = min(max(fraction, 0), 1)
-        let x = min(max(frame.minX + clamped * frame.size.width, frame.minX + 1), frame.maxX - 1)
+        let thumb = elements.first { $0.parent == element.id && $0.rawRole == "AXValueIndicator" }?.frame
+        let end = thumb.map { min($0.size.width, frame.size.width / 4) / 2 } ?? 0
+        let x = min(max(frame.minX + end + clamped * (frame.size.width - 2 * end), frame.minX + 1), frame.maxX - 1)
         let y = frame.minY + frame.size.height / 2
         return .click(target: .point(Point(x: x, y: y)), button: .left, count: 1)
     }
+
+    /// The bar `element` is drawn as a part of, when the place clicked is on that bar; else `element`. A click there is a click on the bar, and
+    /// the hit test answers with the bar, so a part held as the target would read as covered by it. A part is inside the bar (its thumb) or, in a
+    /// Safari player, a nameless box beside it in the same holder, within its frame (the track drawn under it). Whether something really is over
+    /// the bar is still the live hit test's to say.
+    public static func bar(holding element: ScreenElement, at point: Point, among elements: [ScreenElement]) -> ScreenElement {
+        let drawn: Set<ElementRole> = [.image, .staticText, .group, .other]
+        var (part, seen) = (element, Set<ElementID>())
+        while drawn.contains(part.role), seen.insert(part.id).inserted, let parent = part.parent, let holder = elements.first(where: { $0.id == parent }) {
+            if holder.role == .slider { return holder.frame?.contains(point) == true ? holder : element }
+            part = holder
+        }
+        guard drawn.contains(element.role), element.role != .staticText, names(of: element).isEmpty, let box = element.frame, let holder = element.parent
+        else { return element }
+        return elements.first { bar in
+            guard bar.role == .slider, bar.parent == holder, let frame = bar.frame, frame.contains(point) else { return false }
+            return box.minX >= frame.minX - barOverhang && box.maxX <= frame.maxX + barOverhang
+                && box.minY >= frame.minY - barOverhang && box.maxY <= frame.maxY + barOverhang
+        } ?? element
+    }
+
+    /// How far past its bar a part is drawn, in points: the thumb at an end of it.
+    private static let barOverhang: Double = 4
 
     /// A control or menu title as the resolver compares it: lower case, no accents, no trailing shortcut hint
     /// ("Pausar (k)") or ellipsis, single spaces.
@@ -440,7 +484,7 @@ public struct ScreenIntentResolver: Sendable {
         guard seconds != 0 else { return .alreadyDone }
         if case let .chosen(slider) = Self.progressSlider(in: elements),
            let time = Self.timeShown(by: slider, in: elements) {
-            return click(slider, atSecond: (position ?? time.current) + seconds, of: time.total)
+            return click(slider, atSecond: (position ?? time.current) + seconds, of: time.total, among: elements)
         }
         let buttons = elements.compactMap { element -> (element: ScreenElement, step: Int)? in
             guard element.role == .button, element.isEnabled,
@@ -458,12 +502,12 @@ public struct ScreenIntentResolver: Sendable {
     private func seek(toSecond second: Int, elements: [ScreenElement]) -> ScreenIntentResolution {
         guard case let .chosen(slider) = Self.progressSlider(in: elements),
               let time = Self.timeShown(by: slider, in: elements) else { return .notScreenResolvable }
-        return click(slider, atSecond: second, of: time.total)
+        return click(slider, atSecond: second, of: time.total, among: elements)
     }
 
-    private func click(_ slider: ScreenElement, atSecond second: Int, of total: Int) -> ScreenIntentResolution {
+    private func click(_ slider: ScreenElement, atSecond second: Int, of total: Int, among elements: [ScreenElement]) -> ScreenIntentResolution {
         let target = min(max(second, 0), total)
-        guard let click = Self.seekClick(on: slider, fraction: Double(target) / Double(total)) else {
+        guard let click = Self.seekClick(on: slider, fraction: Double(target) / Double(total), among: elements) else {
             return .notScreenResolvable
         }
         return .actions([click])
@@ -481,15 +525,23 @@ public struct ScreenIntentResolver: Sendable {
     ) -> String? {
         let elements = snapshot?.elements ?? []
         guard case let .chosen(slider) = progressSlider(in: elements),
-              let time = timeShown(by: slider, in: elements),
+              let time = clock(of: slider, in: elements), time.isToTheSecond,
               let read = position(of: slider), abs(read - time.current) <= 2,
               let goal = goal(of: intent, from: mediaPosition ?? time.current, total: time.total) else { return nil }
         if case .seek = intent { return placeMark + String(goal) }
-        // A bar that says in words where it is is kept up to date by its page; the browser's own may be old while the media plays.
-        if case let .skip(seconds) = intent, mediaPosition == nil, timePair(slider.valueDescription ?? "") == nil, timePair(slider.value ?? "") == nil {
+        if case let .skip(seconds) = intent, mediaPosition == nil, mayBeOld(slider) {
             return seekMark + String(goal) + fromHereMark + String(seconds)
         }
         return seekMark + String(goal)
+    }
+
+    /// A bar that says in words where it is is kept up to date by its page; the browser's own may be old while the media plays.
+    private static func mayBeOld(_ slider: ScreenElement) -> Bool {
+        timePair(slider.valueDescription ?? "") == nil && timePair(slider.value ?? "") == nil
+    }
+
+    static func progressBarMayBeOld(on snapshot: AccessibilitySnapshot?) -> Bool {
+        if case let .chosen(slider) = progressSlider(in: snapshot?.elements ?? []) { mayBeOld(slider) } else { false }
     }
 
     private static let fromHereMark = " from here "
@@ -519,10 +571,13 @@ public struct ScreenIntentResolver: Sendable {
     }
 
     /// Where the one progress bar on screen says the media is.
-    static func mediaPosition(in snapshot: AccessibilitySnapshot?) -> Int? {
+    static func mediaPosition(in snapshot: AccessibilitySnapshot?) -> Int? { mediaTime(in: snapshot)?.current }
+
+    /// The same, how long the media is, and whether the seconds are told or only worked out from how far along the bar is.
+    static func mediaTime(in snapshot: AccessibilitySnapshot?) -> (current: Int, total: Int, isToTheSecond: Bool)? {
         let elements = snapshot?.elements ?? []
         guard case let .chosen(slider) = progressSlider(in: elements) else { return nil }
-        return timeShown(by: slider, in: elements)?.current
+        return clock(of: slider, in: elements)
     }
 
     static func seekTarget(of rationale: String?) -> Int? {
@@ -539,10 +594,25 @@ public struct ScreenIntentResolver: Sendable {
         for text in [slider.valueDescription, slider.value].compactMap({ $0 }) {
             if let pair = timePair(text) { return pair.current }
         }
+        // A share of the whole is no time, and the words beside it are: "0.016" and "10 seconds".
+        guard slider.maxValue != 1 else {
+            return [slider.valueDescription, slider.value].compactMap { $0.flatMap(timeAlone) }.first.flatMap { $0.isToTheSecond ? $0.seconds : nil }
+        }
         guard let value = slider.value.flatMap(Double.init), value.isFinite, value >= 0, value <= 86_400 else {
             return nil
         }
         return Int(value - (slider.minValue ?? 0))
+    }
+
+    /// One time and nothing else: "0:10", "-9:20", or in words, with or without what it is of ("Elapsed: 10 seconds"). Past an hour the words
+    /// may leave the seconds out ("1 hour, 2 minutes").
+    static func timeAlone(_ text: String) -> (seconds: Int, isToTheSecond: Bool)? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let clock = seconds(text) { return (clock, true) }
+        let said = text.range(of: ": ").map { String(text[$0.upperBound...]) } ?? text
+        if let clock = seconds(said) { return (clock, true) }
+        let words = TextNormalizer.words(TextNormalizer.normalize(said))
+        return spokenSeconds(words).map { ($0, $0 < 3600 || words.last?.hasPrefix("se") == true) }
     }
 
     /// "1:12 / 4:03", "1 minuto e 12 segundos de 4 minutos e 3 segundos": where the media is, and how long it is.
@@ -598,13 +668,18 @@ public struct ScreenIntentResolver: Sendable {
     /// button beside it that says both ("1:05 / 10:25", "3 segundos de 4 minutos"), or two times side by side (the
     /// second may be the time left, "-9:20").
     static func timeShown(by slider: ScreenElement, in elements: [ScreenElement]) -> (current: Int, total: Int)? {
+        clock(of: slider, in: elements).map { ($0.current, $0.total) }
+    }
+
+    /// The same, and whether it says the seconds.
+    private static func clock(of slider: ScreenElement, in elements: [ScreenElement]) -> (current: Int, total: Int, isToTheSecond: Bool)? {
         for text in [slider.valueDescription, slider.value, slider.label, slider.title].compactMap({ $0 }) {
-            if let pair = timePair(text) { return pair }
+            if let pair = timePair(text) { return (pair.current, pair.total, true) }
         }
         // Ends of 0 to 1 or to 100 are a share of the whole, which says no time.
         if let value = slider.value.flatMap(Double.init), let low = slider.minValue, let high = slider.maxValue,
            high > low, high != 1, high != 100, high <= 86_400, (low...high).contains(value) {
-            return (Int(value - low), Int(high - low))
+            return (Int(value - low), Int(high - low), true)
         }
         guard let bar = slider.frame else { return nil }
         let beside = elements.filter { element in
@@ -614,7 +689,7 @@ public struct ScreenIntentResolver: Sendable {
         }
         for element in beside {
             for text in [element.value, element.label, element.title].compactMap({ $0 }) {
-                if let pair = timePair(text) { return pair }
+                if let pair = timePair(text) { return (pair.current, pair.total, true) }
             }
         }
         let near = beside.compactMap { element -> (x: Double, text: String)? in
@@ -622,10 +697,17 @@ public struct ScreenIntentResolver: Sendable {
                   let text = element.value ?? element.label ?? element.title else { return nil }
             return (frame.center.x, text.trimmingCharacters(in: .whitespacesAndNewlines))
         }.sorted { $0.x < $1.x }
-        let times = near.compactMap { Self.seconds($0.text) }
-        guard times.count == 2, times[0] >= 0 else { return nil }
-        let total = times[1] < 0 ? times[0] - times[1] : times[1]
-        return total > 0 && times[0] <= total ? (times[0], total) : nil
+        let times = near.compactMap { timeAlone($0.text) }
+        guard times.count == 2, times[0].seconds >= 0 else { return nil }
+        let (first, last) = (times[0].seconds, times[1].seconds), isToTheSecond = times.allSatisfy(\.isToTheSecond)
+        var (current, total) = (first, last < 0 ? first - last : last)
+        // In words, what is left has no sign ("Remaining: 9 minutes"): how far along the bar is tells it from the whole.
+        if let share = slider.value.flatMap(Double.init), slider.minValue ?? 0 == 0, slider.maxValue == 1, (0...1).contains(share), first + abs(last) > 0 {
+            func away(_ total: Int) -> Double { total > 0 ? abs(Double(first) / Double(total) - share) : .infinity }
+            if last > 0, away(first + last) < away(last) { total = first + last }
+            if !isToTheSecond { current = Int((share * Double(total)).rounded()) }
+        }
+        return total > 0 && current <= total ? (current, total, isToTheSecond) : nil
     }
 
     /// "1:05", "1:02:03", "-9:20" in seconds.
@@ -671,7 +753,7 @@ public struct ScreenIntentResolver: Sendable {
         case let .among(candidates):
             return .needsDecision(candidates: candidates.map(\.id))
         case let .chosen(slider):
-            guard let click = Self.seekClick(on: slider, fraction: fraction) else { return .needsDecision(candidates: []) }
+            guard let click = Self.seekClick(on: slider, fraction: fraction, among: elements) else { return .needsDecision(candidates: []) }
             return .actions([click])
         }
     }

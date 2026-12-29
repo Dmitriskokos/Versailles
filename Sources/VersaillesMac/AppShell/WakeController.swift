@@ -92,6 +92,10 @@ public final class WakeController {
         public var closesMicrophoneFirst: Bool
         /// What the microphones heard last; nil leaves each on its own.
         public var tail: MicrophoneTail?
+        /// Whoever follows the keys told ``tail`` already when the person pressed them: by now they may be talking for a while.
+        public var pressIsTold: @Sendable () -> Bool = { false }
+        /// The same of a press whose request is still to begin, as the one before it ends.
+        public var nextPressIsTold: @Sendable () -> Bool = { false }
         /// A call that already said its request opens the microphone of "pare" 0.25 s later, or is over before: the wake one
         /// waits at most this for either.
         public var bridgeLimit: Duration
@@ -210,6 +214,8 @@ public final class WakeController {
     public var measure: (WakeActivation) async -> MeasuredVoice? = { _ in nil }
     /// The same at once, by the sound alone, for what is only shown.
     public var measureBySound: (WakeActivation) -> MeasuredVoice? = { _ in nil }
+    /// Nothing more is asked of the sound of these words: whoever called was judged.
+    public var decided: (WakeActivation) -> Void = { _ in }
     /// What also passes when nobody can tell who spoke over the sound.
     public var passesWhenNobodyCanTell: (_ request: String) -> Bool = { _ in false }
 
@@ -271,7 +277,7 @@ public final class WakeController {
     /// Counted for the pill that waits (`holdsThePill`): it is no longer its own once another call shows.
     private var callsShown = 0
     /// How many sentences are being read again beside the listening (``mentioned(_:)``): each may still be a call.
-    private var readingAgain = 0
+    private(set) var readingAgain = 0
     /// Waits for the assistant's voice to end after a request.
     private var ending: Task<Void, Never>?
     private var retrying: Task<Void, Never>?
@@ -651,7 +657,7 @@ public final class WakeController {
         // A call by voice: the listener said where its words end, and its microphone waits already.
         let call = handovers.takeCall()
         // Sent from the typing field there is no press to speak with, and what the room said before it is nobody's.
-        if wasTyped, !opensMicrophone { environment.tail?.begin() } else if call == nil { environment.tail?.beginAtThePress() }
+        if wasTyped, !opensMicrophone { environment.tail?.begin() } else if call == nil, !(opensMicrophone && environment.pressIsTold()) { environment.tail?.beginAtThePress() }
         // Only the name, and the person types: no microphone comes.
         if let call, call.request == nil, !opensMicrophone { handovers.release() }
         guard let listener else { return }
@@ -745,7 +751,7 @@ public final class WakeController {
         let tail = environment.tail
         // Said without a request coming of it (a tap, a hold given up): not one for the window either. Over the typing field
         // the listening is back already, and what it hears is its own.
-        if !madeRequest, requestRunning { tail?.begin() }
+        if !madeRequest, requestRunning, !environment.nextPressIsTold() { tail?.begin() }
         // Over before its microphone came, and in silence: the wake one goes on, and is let go once it does.
         if tail == nil || tail?.isHearingTheAssistant == true || !settings.isActive { handovers.release() }
         ending?.cancel()
@@ -901,6 +907,8 @@ public final class WakeController {
 
     /// Set aside as talk about the name, or with no name written: heard again beside the listening, which goes on.
     func mentioned(_ mention: WakeActivation) {
+        var isHeardAgain = false
+        defer { if !isHeardAgain { decided(mention) } }
         guard settings.isActive, !requestRunning, !isOfTheTest(mention), hearsSentencesAgain, let secondReader else { return }
         let started = requestsStarted, closed = environment.clock.now
         let names = WakePhraseDetector(settings: settings, isOrder: environment.isOrder)
@@ -908,8 +916,12 @@ public final class WakeController {
         if mention.mayHoldTheName, !mention.isByTheSound, !secondReader.mayHoldTheName(mention, names: names, at: closed) { return }
         let holds = holdsThePill(for: mention, names: names), shown = callsShown
         readingAgain += 1
-        Task {
-            defer { readingAgain -= 1 }
+        isHeardAgain = true
+        Task { [said = mention] in
+            defer {
+                readingAgain -= 1
+                decided(said)
+            }
             var mention = mention, opened = false
             // A call that came meanwhile has the pill now.
             defer { if holds, !opened, shown == callsShown { callEnded() } }
@@ -950,6 +962,8 @@ public final class WakeController {
     func called(_ activation: WakeActivation) async {
         if await !opens(activation) { notCalling() }
         showsCall = false
+        // Of the name alone, and of a call that goes on, the microphone of the request hears the rest, and judges all of it.
+        if activation.request != nil, !activation.isUnfinished { decided(activation) }
     }
 
     /// Whether it was said to the test of Ajustes, which may be over before the last words are written.

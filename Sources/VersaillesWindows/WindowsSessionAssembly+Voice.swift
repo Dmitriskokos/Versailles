@@ -35,6 +35,8 @@ extension WindowsSessionAssembly {
         let assistantSpeakers: AssistantSpeakers
         /// Lowers the sound of the computer while the person speaks, and gives it back.
         let volume = ListeningVolume()
+        /// A request to the cloud that did not get there, remembered from one session to the next.
+        let network = NetworkLoss()
         let models: WindowsVoiceModels
 
         init(microphone: any AudioInput, models: WindowsVoiceModels) {
@@ -97,6 +99,8 @@ extension WindowsSessionAssembly {
         var shortcut: String?
         /// Whoever counts how long the microphone waits.
         var hearsForTheBar: (@Sendable (VoiceEvent) -> Void)?
+        /// What was said last became no words, and came in too low for them.
+        var wasTooLow = false
         /// Whoever closes what waits for a request when the person clicks in another app.
         var clickedElsewhere: (@Sendable () -> Void)?
         /// Tells the person that a request was in the way of what they said.
@@ -122,6 +126,8 @@ extension WindowsSessionAssembly {
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         let test = stateLock.withLock { self.test }
         dependencies.mediaPlayback = test.playback ?? CoreAudioPlaybackProbe()
+        // A run of a test touches no volume.
+        dependencies.soundSilencer = test.playback == nil ? voice.volume : nil
         dependencies.sound = voice.volume
         dependencies.voiceFailureMessage = { [weak self] error in
             guard let self else { return nil }
@@ -133,9 +139,14 @@ extension WindowsSessionAssembly {
             self.lastVoiceTrouble.keep(trouble)
             return trouble.why
         }
-        dependencies.measureVoice = { words, times in
+        dependencies.hostTime = { WindowsAudioInput.hostTimeNanos() }
+        dependencies.measureVoice = { words, times, began in
             if let measured = test.measured { return measured }
-            return await VoiceInTheRoom.measure(words, at: times)
+            return await VoiceInTheRoom.measure(words, at: times, from: began)
+        }
+        dependencies.peekVoice = { words, times, began in
+            if let measured = test.measured { return measured }
+            return await VoiceInTheRoom.peek(words, at: times, from: began)
         }
         // The same microphone as the request, only for "para", the answer to a question, and a long scroll.
         // Recognition stays on this computer: a cloud recognizer cannot serve `StopOnlyListener`. As on the Mac,
@@ -148,7 +159,7 @@ extension WindowsSessionAssembly {
                 audioInput: listening.commands, recognizer: recognizer,
                 mayOpenMicrophone: { !realMicrophone || !WindowsPermissionsProvider.isMicrophoneConsentDenied() },
                 names: { WakePhraseDetector(settings: .load()) }, diagnostics: { WindowsTrace.log($0) },
-                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
+                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() }, onTheirWay: onTheirWay)
         }
         // PORT: `mayTakeWordsInDoubt` is passed per judged session in `WindowsSessionAssembly+Wake.swift`.
     }
@@ -167,6 +178,7 @@ extension WindowsSessionAssembly {
         if let problem = error as? VoiceProblem {
             return problem.message(preferredLanguages: preferredLanguages, on: .windows)
         }
+        if let warning = OfflineSpeechToText.warning(for: error) { return warning }
         if let versailles = error as? VersaillesError {
             switch versailles {
             case .permissionDenied(.microphone):
@@ -215,13 +227,16 @@ extension WindowsSessionAssembly {
         let test = stateLock.withLock { self.test }
         let elsewhere = await registry.speechToTextProvider()
         let local = localSpeechToText(reserve: elsewhere)
-        let speechToText = test.recognizer ?? local?.request ?? (test.hearsOnThisComputer ? nil : elsewhere) ?? UnavailableSpeechToTextProvider()
+        let speechToText = test.recognizer ?? local?.request ?? (test.hearsOnThisComputer ? nil : onItsOwn(elsewhere)) ?? UnavailableSpeechToTextProvider()
         if install { VoiceInTheRoom.compareWords(with: speechToText) }
         // For the test as for the app: whoever may ask the internet hears only the request.
         let onlyHere: (any OnDeviceSpeechRecognizing)? = test.recognizer == nil ? local?.waiting : (test.recognizer as? WindowsParakeetProvider)?.onlyHere
         let here = WindowsParakeetProvider.knows(Self.speechLocale()) ? onlyHere : nil
         let chosenVoice = await registry.textToSpeechProvider()
-        let textToSpeech = test.textToSpeech ?? chosenVoice ?? WindowsTextToSpeechProvider()
+        let withWindowsBehind: (any TextToSpeechProvider)? = chosenVoice.map {
+            OfflineTextToSpeech($0, here: WindowsTextToSpeechProvider(), network: voice.network)
+        }
+        let textToSpeech = test.textToSpeech ?? withWindowsBehind ?? WindowsTextToSpeechProvider()
         let memory = voiceMemory ?? MicrophoneVoiceMemory()
         let called = CalledVoiceIO(VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
@@ -234,7 +249,9 @@ extension WindowsSessionAssembly {
                 // A recording says nothing of the microphone of this computer.
                 guard self?.voice.microphone is AgentTestAudioInput == false else { return }
                 memory.learn(level)
-            }
+            },
+            voiceWasTooLow: { [weak self] was in self?.stateLock.withLock { self?.voiceState.wasTooLow = was } },
+            onTheirWay: onTheirWay
         )), soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() != false },
             isRequest: { [weak self, accessibility] words, soundPlaying in
                 if self?.isForTheConversation(words, soundPlaying: soundPlaying) == true { return true }
@@ -247,7 +264,7 @@ extension WindowsSessionAssembly {
             isForeign: { HeardLanguage.isForeign($0) }, measure: { heard in
                 guard let times = heard.wordTimes, !times.isEmpty else { return nil }
                 if let measured = test.measured { return measured }
-                return await VoiceInTheRoom.measure(heard.text, at: times)
+                return await VoiceInTheRoom.measure(heard.text, at: times, from: heard.earliestStart)
             },
             isItsTargetHere: { [weak self] words, measured in
                 await self?.isItsTargetHere(words, measured: measured) ?? false
@@ -259,7 +276,7 @@ extension WindowsSessionAssembly {
                                              shortcut: WindowsSoundHint.shortcutName(), lastActionLine: self.recentRequest.line())
             }, showSoundHint: { [weak self] hint in
                 _ = self?.uiOverlay?.showNotice("", hint)
-            })
+            }, onTheirWay: onTheirWay)
         if install {
             stateLock.withLock {
                 voiceState.called = called
@@ -277,10 +294,15 @@ extension WindowsSessionAssembly {
         if speech == nil {
             let test = stateLock.withLock { self.test }
             let elsewhere = await buildRegistry().speechToTextProvider()
-            speech = test.recognizer ?? localSpeechToText(reserve: elsewhere)?.request ?? (test.hearsOnThisComputer ? nil : elsewhere)
+            speech = test.recognizer ?? localSpeechToText(reserve: elsewhere)?.request ?? (test.hearsOnThisComputer ? nil : onItsOwn(elsewhere))
             if let speech { stateLock.withLock { voiceState.speechToText = speech } }
         }
         await (speech as? any SpeechPrewarming)?.prepareForListening(locale: Self.speechLocale())
+    }
+
+    /// The recognizer from Settings as the only one: with no network nobody is behind it, and the listening says so.
+    private func onItsOwn(_ cloud: (any SpeechToTextProvider)?) -> (any SpeechToTextProvider)? {
+        cloud.map { OfflineSpeechToText($0, here: { nil }, network: voice.network) }
     }
 
     /// The model chosen for this computer, in front of the recognizer from Settings if there is one. With none in use,
@@ -395,13 +417,18 @@ extension WindowsSessionAssembly {
         let (before, called) = stateLock.withLock { (voiceState.hearing, voiceState.called) }
         before?.cancel()
         guard let called else { return }
-        called.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) }))
+        // Weakly: the session holds the voice, and one replaced on a rebuild would never leave memory, with the recognizer it has.
+        called.answers(.init(pending: { [weak coordinator] in await coordinator?.pendingQuestion },
+                             isAnswer: { [weak coordinator] in await coordinator?.isAnswer($0) == true },
+                             heard: { [weak coordinator] in await coordinator?.heard($0) }))
         let hearing = Task { [weak self] in
             for await event in called.events {
                 if case let .transcript(words) = event, words.isFinal, called.isConversing, StopPhrases.endsTheConversation(words.text) {
                     await self?.endConversation(by: .voice)
                 } else if case let .transcript(words) = event, words.isFinal, called.wasTaken(words) {
-                    // It ran while it was said (`WindowsLiveSpeech`).
+                    // It ran while it was said (`WindowsLiveSpeech`). What was written of it before is here only now, and a yes
+                    // said next would seem to have begun with it, before the question.
+                    if await called.live?.lastThatRan == words.id { await coordinator.endUtterance() }
                 } else if case let .transcript(words) = event, words.isFinal, let question = called.question(of: words) {
                     // The question may be gone when they get here: an answer is then nobody's, and no request.
                     await coordinator.handleAnswer(words, to: question)
@@ -637,7 +664,7 @@ extension WindowsSessionAssembly {
         guard let recognizer = answersRecognizer() else { throw VersaillesError.unsupported("no recognizer on this computer") }
         return await InvocationVoiceAdapter(pipeline: VoicePipeline(dependencies: .init(
             audioInput: listening.requests, speechToText: recognizer, hostTime: { WindowsAudioInput.hostTimeNanos() },
-            releasedAt: { [tail] in tail.releasedAt })))
+            releasedAt: { [tail] in tail.releasedAt }, onTheirWay: onTheirWay)))
     }
 
     func settlesTheAnswer(_ settle: @escaping @Sendable () async -> Void) { stateLock.withLock { voiceState.settlesTheAnswer = settle } }
@@ -687,7 +714,9 @@ extension WindowsSessionAssembly {
     }
 
     /// The bar closed, by hand or by itself: what runs of a sentence still being said stops too, as on the Mac.
+    /// The mark of a voice too low dies with the request that set it: no ending carries it to the next one.
     func closeTheRequest() async {
+        stateLock.withLock { voiceState.wasTooLow = false }
         await endListening()
         await stateLock.withLock { voiceState.called }?.live?.leave()
     }

@@ -451,11 +451,13 @@ import WinSDK
         await bench.settings.welcomeState.spokenPrepareTask?.value
         #expect(await bench.settings.welcomeState.spokenPhase == .waiting)
 
-        // The page of the Mac, with the test by voice in a line under the button.
+        // The page of the Mac: what to say, the way without speaking, the keys, and what was heard.
         let page = await bench.settings.lines
-        let button = try #require(page.firstIndex(of: .button("welcome.demo", "Testar “abre a Calculadora”")))
-        #expect(page[button + 1] == .row("", on: .bare) && page[button + 2] == .status(.small, "Ou segure Ctrl + Alt + Espaço e diga “abre a Calculadora”"))
-        #expect(page.contains(.scene(.calculator, label: "Calculadora", extra: "0")))
+        #expect(page.contains { if case .setup(6, _, _, _, "Teste final", "Segure Ctrl Alt Espaço e diga:", "") = $0 { true } else { false } })
+        #expect(page.contains(.request("“Abre a Calculadora”")) && page.contains(.button("welcome.demo", "Testar sem falar", .quiet)))
+        let keys = try #require(page.firstIndex(of: .keys(["Ctrl", "Alt", "Espaço"])))
+        #expect(page[keys + 1] == .row("Segure o atalho para começar.", "Solte quando terminar de falar.", mark: .microphone, on: .said))
+        #expect(!page.contains { if case .scene = $0 { true } else { false } })
 
         // First attempt fails: explains why and leaves the button enabled to retry.
         await bench.take("welcome.demo\t")
@@ -476,6 +478,7 @@ import WinSDK
         #expect(footerButton("welcome.next", in: doneLines)?.enabled == true)
         #expect(await bench.settings.welcomeState.noticeTone == .ok)
         #expect(await bench.settings.welcomeState.notice?.contains("Calculadora") == true)
+        #expect(doneLines.contains { if case .scene(.calculator, _, "1") = $0 { true } else { false } } && !doneLines.contains { if case .request = $0 { true } else { false } })
     }
 
     @Test func stepSevenAutoClosesOnlyWithoutScreenReader() async throws {
@@ -775,6 +778,30 @@ extension WindowsPillTests {
         }
     }
 
+    /// The card under the keys is as tall whatever was heard, so nothing on the page moves while the person speaks. What is said to a screen
+    /// reader is each change, but for the words that come while the microphone is open.
+    @Test func whatWasHeardMovesNothingAndIsSaidOnlyWhenTheMicrophoneIsClosed() async throws {
+        let snapshots = try await welcomeSnapshots("pt-BR"), names = ["6-demo-spoken", "6-demo-listening", "6-demo-understanding", "6-demo-tapped", "6-demo-other"]
+        let phases = try names.map { name in try #require(snapshots.first { $0.name == name }).lines }
+        let settings = HiddenSettings(phases[0])
+        defer { settings.host.stop() }
+        settings.size(864, 554, scale: 96)
+        let still = ["Teste final", "Segure Ctrl Alt Espaço e diga:", "“Abre a Calculadora”", "Ctrl + Alt + Espaço"]
+        func places() throws -> [RECT] { try still.map { word in settings.place(of: try #require(settings.controls("STATIC").first { settings.text($0) == word }, "\(word)")) } }
+        let before = try places()
+        #expect(before[0].bottom <= before[1].top && before[1].bottom <= before[2].top, "one under the other")
+        #expect(before[3].left >= before[0].right, "the keys at the right")
+        for (name, lines) in zip(names, phases).dropFirst() {
+            settings.update(lines)
+            let now = try places()
+            #expect(zip(before, now).allSatisfy { $0.left == $1.left && $0.top == $1.top }, "\(name)")
+            let card = try #require(lines.compactMap { line -> SettingsLine.Surface? in
+                if case let .row(_, _, _, surface) = line, surface == .said || surface == .heard { surface } else { nil }
+            }.first)
+            #expect(card == (["6-demo-listening", "6-demo-understanding"].contains(name) ? .heard : .said), "\(name)")
+        }
+    }
+
     /// The keyboard goes to the first control of a step, which can be below what the window shows.
     @Test func everyStepOpensAtItsTitleAndTheFirstHasNothingToScroll() async throws {
         let snapshots = try await welcomeSnapshots("pt-BR")
@@ -826,8 +853,22 @@ extension WindowsPillTests {
         // Move pointer well outside the centered window: programmatic initial focus must NOT hold it open.
         let outX: Int32 = rect.left > 10 ? 0 : rect.right + 10
         let outY: Int32 = rect.top > 10 ? 0 : rect.bottom + 10
+        // What the answer is made of, said only when it is not the one expected.
+        func seen() -> String {
+            var at = POINT(), now = RECT(), info = GUITHREADINFO()
+            GetCursorPos(&at)
+            GetWindowRect(window, &now)
+            info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
+            GetGUIThreadInfo(GetWindowThreadProcessId(window, nil), &info)
+            var name = [WCHAR](repeating: 0, count: 64)
+            let length = GetClassNameW(info.hwndFocus, &name, 64)
+            let under = WindowFromPoint(at)
+            return "pointer at \(at.x),\(at.y), sent to \(outX),\(outY); window \(now.left),\(now.top) to \(now.right),\(now.bottom); "
+                + "under the pointer: the window \(under == window), a child of it \(IsChild(window, under)); "
+                + "focus on \(String(decoding: name.prefix(Int(length)), as: UTF16.self))"
+        }
         SetCursorPos(outX, outY)
-        #expect(versailles_win_settings_held_by_person() == 0)
+        #expect(versailles_win_settings_held_by_person() == 0, "\(seen())")
 
         // Pointer over the window holds it open.
         SetCursorPos((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)
@@ -835,7 +876,7 @@ extension WindowsPillTests {
 
         // Pointer leaves again: not held.
         SetCursorPos(outX, outY)
-        #expect(versailles_win_settings_held_by_person() == 0)
+        #expect(versailles_win_settings_held_by_person() == 0, "\(seen())")
 
         // Person moves keyboard focus onto the Close button via Tab: held.
         var info = GUITHREADINFO()

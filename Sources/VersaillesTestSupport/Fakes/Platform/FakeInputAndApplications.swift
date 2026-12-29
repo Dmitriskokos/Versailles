@@ -41,9 +41,21 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
         var performed: [(command: WindowsCommand, application: AppRef)] = []
         var refusesCommands = false
         var outOfReach: ScreenOutOfReach?
+        var whileOpening: (@Sendable () async -> Void)?
+        var onActivate: (@Sendable (AppRef) -> Void)?
     }
 
     private let state: LockedState<State>
+
+    /// Runs inside `open(url:)` before it returns, as the system's question holds it.
+    public func holdOpening(_ wait: @escaping @Sendable () async -> Void) {
+        state.withValue { $0.whileOpening = wait }
+    }
+
+    /// Runs on each `activate(_:)` that is not refused: a test moves the front there.
+    public func whenActivating(_ run: @escaping @Sendable (AppRef) -> Void) {
+        state.withValue { $0.onActivate = run }
+    }
 
     public init(runningApplications: [AppRef] = [], nextPID: Int32 = 10_000) {
         self.state = LockedState(State(running: runningApplications, nextPID: nextPID))
@@ -71,6 +83,7 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
 
     public func quit(_ app: AppRef, launchedSince start: Date) async throws {
         try state.withValue { value in
+            if let reason = value.outOfReach { throw reason }
             if value.refusesCommands { throw VersaillesError.providerUnavailable("\(app.name) stays open") }
             value.quitApplications.append(app)
             value.running.removeAll { $0 == app }
@@ -98,6 +111,7 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
 
     public func open(url: URL) async throws {
         state.withValue { $0.openedURLs.append(url) }
+        await state.withValue { $0.whileOpening }?()
     }
 
     /// Returns URLs passed to `open(url:with:)`, with the application asked for.
@@ -135,6 +149,7 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
             }
             value.activatedApplications.append(app)
         }
+        state.withValue { $0.onActivate }?(app)
     }
 
     public func runningApplications() async throws -> [AppRef] {

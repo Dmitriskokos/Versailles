@@ -97,16 +97,13 @@ final class FakeWindowsMicrophone: @unchecked Sendable {
         }
         let queue = Queue(devices)
         var native = NativeMicrophone()
+        // The thread that opens may ask only after the stop gave up waiting for it, on a computer that held it still for that long:
+        // what it asks is never let go.
         native.isThere = { devices.contains { $0 != nil } }
         native.start = { rate, channels, piece, voiceProcessing, onChunk, onError, context in
             versailles_win_audio_input_start(rate, channels, piece, { ctx in
                 ctx.flatMap { Unmanaged<Queue>.fromOpaque($0).takeUnretainedValue().next() }
-            }, Unmanaged.passUnretained(queue).toOpaque(), onChunk, onError, context, voiceProcessing ? 1 : 0)
-        }
-        native.stop = { handle in
-            withExtendedLifetime(queue) {
-                versailles_win_audio_input_stop(handle)
-            }
+            }, Unmanaged.passRetained(queue).toOpaque(), onChunk, onError, context, voiceProcessing ? 1 : 0)
         }
         return native
     }
@@ -140,8 +137,13 @@ final class FakeWindowsMicrophone: @unchecked Sendable {
     private enum Kind: Int { case device, client, capture }
     private static let isGone = HRESULT(bitPattern: 0x8889_0004)
 
+    /// Counted as Windows counts it: it lives for as long as somebody holds one of its objects, the test over or not.
     private func handOver(_ kind: Kind) -> UnsafeMutableRawPointer {
-        lock.withLock { state.references += 1 }
+        let isFirst = lock.withLock {
+            state.references += 1
+            return state.references == 1
+        }
+        if isFirst { _ = Unmanaged.passRetained(self) }
         return UnsafeMutableRawPointer(objects[kind.rawValue])
     }
 
@@ -163,7 +165,10 @@ final class FakeWindowsMicrophone: @unchecked Sendable {
             state.references += change
             return state.references
         }
-        if left == 0 { stop.yield() }
+        if left == 0 {
+            stop.yield()
+            Unmanaged.passUnretained(self).release()
+        }
         return UInt32(left)
     }
 

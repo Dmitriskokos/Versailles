@@ -21,6 +21,9 @@ public protocol SpeechToTextSession: Sendable {
     /// Whether this session says where the person paused (`Transcript.endsSegment`). One that does not can only be judged
     /// by how long its words stay the same.
     var marksPauses: Bool { get }
+    /// Sound this far back with no word written for it since is never read again: no later text has it. Nil when a later text
+    /// may bring words said any time before.
+    var forgetsWordlessAudio: Duration? { get }
     /// Another session like this one, for the same speech, to read at a pause what was said so far (`WordsAtThePause`). Nil
     /// for a recognizer that marks its pauses, and for one that is paid by what it hears.
     func another() async throws -> (any SpeechToTextSession)?
@@ -28,6 +31,7 @@ public protocol SpeechToTextSession: Sendable {
 
 extension SpeechToTextSession {
     public var marksPauses: Bool { false }
+    public var forgetsWordlessAudio: Duration? { nil }
     public func another() async throws -> (any SpeechToTextSession)? { nil }
 }
 
@@ -37,6 +41,12 @@ public protocol SpeechToTextProvider: Provider {
     func supportedLocales() async -> [String]
     /// Creates a recognition session for a locale and input format.
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession
+}
+
+/// A voice over the network that can be asked whether anybody is there, apart from what it was given to do.
+public protocol ReachableSpeechProvider: Sendable {
+    /// True: the service answered. What is sent to find out carries no key and nothing that was said.
+    func isReached() async -> Bool
 }
 
 /// A recognizer that can get ready while the person is still pressing the shortcut or speaking,

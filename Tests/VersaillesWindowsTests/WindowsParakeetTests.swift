@@ -3,7 +3,11 @@ import Testing
 import VersaillesCore
 import VersaillesProviders
 import VersaillesRuntime
+#if canImport(VersaillesLinux)
+@testable import VersaillesLinux
+#else
 @testable import VersaillesWindows
+#endif
 
 @Suite struct WindowsParakeetTests {
     static let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
@@ -258,6 +262,7 @@ import VersaillesRuntime
         #expect(PersonalWordsSoundFixer.fix("liga pra marle", words: tied, wordMinLogProbs: [-0.01, -0.01, -0.8]) == "liga pra marle")
     }
 
+#if os(Windows)
     @Test func heardLanguageUsesWindowsDetectorConservatively() {
         let brazilian = HeardLanguage.spoken(preferredLanguages: ["pt-BR"], locale: "pt-BR")
         // Unambiguously foreign phrases (none of Windows ELS candidates match pt/en).
@@ -275,6 +280,7 @@ import VersaillesRuntime
         let withItalian = HeardLanguage.spoken(preferredLanguages: ["pt-BR", "it-IT"], locale: "pt-BR")
         #expect(!HeardLanguage.isForeign("Va bene così", spoken: withItalian))
     }
+#endif
 
     @Test func wordsEndpointSeesPausesFromWindowsParakeetProvider() async throws {
         // Complete utterance gets marked pause via ParakeetSpeechSession; WordsEndpoint uses marksPauses=true.
@@ -369,6 +375,14 @@ import VersaillesRuntime
         try #require(came())
     }
 
+    /// The same looks with nothing to wait for, and so with no limit of time: on a busy computer they alone took over 5 s.
+    private static func look(_ session: any SpeechToTextSession, said: Int) async throws {
+        for _ in 0...20 {
+            try await session.append(AudioChunk(format: floats, data: Data(), hostTimeNanos: UInt64(said) * 62_500))
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
     private static func finals(_ session: any SpeechToTextSession) async throws -> [Transcript] {
         await session.cancel()
         return try await session.transcripts.reduce(into: []) { if $1.isFinal { $0.append($1) } }
@@ -382,8 +396,7 @@ import VersaillesRuntime
             .init(text: "um  dois", confidence: 0.7, wordMarks: [8, 16, 24], wordMinLogProbs: [-0.01, -0.01])
         })
         try await Self.say(audio[...], to: session)
-        var looks = 0
-        try await Self.wait(session, said: audio.count) { looks += 1; return looks > 20 }
+        try await Self.look(session, said: audio.count)
         #expect(given.value.isEmpty)
         try await session.finishInput()
         #expect(given.value == [audio] && state.secondLoads == 0)
@@ -511,8 +524,7 @@ import VersaillesRuntime
         try await Self.say(audio[..<(181 * Self.second)], to: session)
         try await Self.wait(session, said: 181 * Self.second) { given.value.count == 1 }
         try await Self.say(audio[(181 * Self.second)..<(210 * Self.second)], to: session)
-        var looks = 0
-        try await Self.wait(session, said: 210 * Self.second) { looks += 1; return looks > 20 }
+        try await Self.look(session, said: 210 * Self.second)
         #expect(given.value.count == 1)
         try await Self.say(audio[(210 * Self.second)...], to: session)
         try await Self.wait(session, said: audio.count) { given.value.count > 1 }
@@ -779,6 +791,43 @@ import VersaillesRuntime
         WindowsParakeet.endRemoval(of: url)
         #expect(try await reading.value == "\(Self.before) \(Self.after) fim")
         #expect(given.value.count == 2 && failures.value == 0 && !engine.didFailToLoad && state.secondUnloads == 1)
+    }
+
+    /// A load that fails after the removal began is part of that removal, not a damaged model.
+    @Test(arguments: [true, false])
+    func aRemovedModelDoesNotReportDamaged(duringVerification: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("removed-\(UUID().uuidString)", isDirectory: true)
+        let key = WindowsParakeet.folderKey(folder), entered = DispatchSemaphore(value: 0), finish = DispatchSemaphore(value: 0)
+        let failures = Locked(0), state = FakeNativeState()
+        var hooks = state.hooks
+        if !duringVerification {
+            hooks.load = { _, _, _ in
+                entered.signal()
+                finish.wait()
+                return nil
+            }
+        }
+        // Named first: written inside the choice, the compiler cannot tell what it is.
+        let failingCheck: @Sendable () -> Bool = {
+            entered.signal()
+            finish.wait()
+            return false
+        }
+        let engine = WindowsParakeet(
+            folder: folder, keepLoaded: { true }, verify: duringVerification ? failingCheck : nil,
+            onLoadFailed: { failures.update { $0 += 1 } }, hooks: hooks
+        )
+        entered.wait()
+        let removal = Task { await WindowsParakeet.beginRemoval(of: folder) }
+        await pollWhile {
+            guard WindowsParakeet.enterLoad(key: key) else { return false }
+            WindowsParakeet.leaveLoad(key: key)
+            return true
+        }
+        finish.signal()
+        await removal.value
+        WindowsParakeet.endRemoval(of: folder)
+        #expect(!engine.didFailToLoad && failures.value == 0)
     }
 
     /// Both engines have the files of the model mapped, and Windows does not delete those. Closed between two pieces, they would

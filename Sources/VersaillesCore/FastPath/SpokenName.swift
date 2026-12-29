@@ -101,3 +101,57 @@ public enum SpokenName {
         return String(rest)
     }
 }
+
+/// "Claude", which recognizers write as words that sound the same ("cloud", "Claudy"). Put right only where the request
+/// makes no sense without it: the whole of it opens or runs it, or types it in a terminal. What is dictated into a note or a
+/// message begins otherwise, and is left as it is.
+public enum ClaudeName {
+    private static let name = #"(?<name>cloud|claudy|claud)(?<code>\s+code)?"#
+    private static let terminal = #"(?<terminal>(?:(?:vai|vá|entra|entre)\s+(?:no|ao|para\s+o|pro)|abre\s+o|abra\s+o|no)\s+terminal\s*,?\s*(?:e\s+)?)?"#
+    private static let start = #"^\s*(?:(?:agora|então|e)\s+)?"# + terminal
+    private static let end = #"(?:\s+(?:no\s+terminal|na\s+direita|na\s+esquerda|em\s+tela\s+cheia|aqui|pra\s+mim|por\s+favor))*\s*[.!?]?\s*$"#
+    private static let opening = start + #"(?:abre|abra|abrir|roda|rode|rodar|inicia|inicie|iniciar|chama|chame|chamar)\s+(?:o\s+)?"# + name
+    /// "Cloud Code" alone is its name too.
+    private static let withCode = start + #"(?:(?:fecha|feche|mostra|mostre|vai\s+(?:pro|para\s+o)|volta\s+(?:pro|para\s+o))\s+(?:o\s+)?)?"#
+        + #"(?<name>cloud|claudy|claud)(?<code>\s+code)"#
+    private static let typing = start + #"(?:digita|digite|digitar|escreve|escreva)\s+"# + name
+        + #"(?:\s*,?\s+e\s+(?:dá|aperta|aperte)\s+(?:o\s+)?enter)?"#
+
+    /// `terminalInFront`: typing it means the program only there.
+    public static func restored(in text: String, terminalInFront: Bool) -> String {
+        for (pattern, isTyping) in [(opening, false), (withCode, false), (typing, true)] {
+            guard let match = match(pattern + end, in: text),
+                  !isTyping || terminalInFront || match.range(withName: "terminal").location != NSNotFound,
+                  let name = Range(match.range(withName: "name"), in: text) else { continue }
+            var written = text
+            if let code = Range(match.range(withName: "code"), in: text) {
+                written.replaceSubrange(code, with: text[code].replacingOccurrences(of: "code", with: "Code"))
+            }
+            written.replaceSubrange(name, with: "Claude")
+            return written
+        }
+        return text
+    }
+
+    private static func match(_ pattern: String, in text: String) -> NSTextCheckingResult? {
+        (try? NSRegularExpression(pattern: pattern, options: .caseInsensitive))?
+            .firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+    }
+}
+
+/// "Enter" written as "Ender": the key, where the request is to press it.
+public enum EnterKey {
+    private static let pattern = #"^\s*(?:(?:agora\s+)?|(?:digita|digite|escreve|escreva)\s+.+?[\s,]+e\s+)"#
+        + #"(?<verb>dá|da|dê|aperta|aperte|pressiona|pressione)\s+(?:(?:o|um)\s+)?(?<key>ender)\s*[.!]?\s*$"#
+
+    public static func restored(in text: String) -> String {
+        guard let expression = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+              let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let verb = Range(match.range(withName: "verb"), in: text), let key = Range(match.range(withName: "key"), in: text)
+        else { return text }
+        var written = text
+        written.replaceSubrange(key, with: "Enter")
+        if text[verb].lowercased() == "da" { written.replaceSubrange(verb, with: text[verb].first == "D" ? "Dá" : "dá") }
+        return written
+    }
+}

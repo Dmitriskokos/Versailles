@@ -146,12 +146,9 @@ struct PersonalWordsCopy: Equatable, Sendable {
         text("Nomes que o Versailles costuma ouvir errado, como GitHub ou um sobrenome. Ficam só neste Mac.",
              "Names Versailles tends to mishear, like GitHub or a surname. They stay on this Mac.")
     }
-    /// Nil when the voice in use reads the list.
-    func notice(voice: SpeechEngineOption?, appleVoice: Bool = SpeechRecommendation.appleVoiceIsHere) -> String? {
-        if voice == .parakeetLocal { return nil }
-        return appleVoice
-            ? text("Esta lista só vale com “Apple + Parakeet”.", "This list only works with “Apple + Parakeet”.")
-            : text("Esta lista só vale com a voz Parakeet.", "This list only works with the Parakeet voice.")
+    /// Nil when the voice in use reads the list: Apple's takes the words as hints, and only the cloud voice is never told them.
+    func notice(voice: SpeechEngineOption?) -> String? {
+        voice == .cloudBYOK ? text("A voz na nuvem não usa esta lista.", "The cloud voice doesn't use this list.") : nil
     }
     var add: String { text("Adicionar", "Add") }
     var remove: String { text("Remover", "Remove") }
@@ -178,8 +175,8 @@ struct PersonalWordsCopy: Equatable, Sendable {
         switch refusal.problem {
         case .full: return full(refused: refusal.count)
         case .tooLong:
-            return others + text("Comprida demais: use até \(PersonalWords.maximumLength) letras.",
-                                 "Too long: use up to \(PersonalWords.maximumLength) letters.")
+            return others + text("Comprida demais: use até \(PersonalWords.maximumLength) caracteres.",
+                                 "Too long: use up to \(PersonalWords.maximumLength) characters.")
         case .noLetter: return others + text("Falta uma letra ou um número.", "It needs a letter or a number.")
         }
     }

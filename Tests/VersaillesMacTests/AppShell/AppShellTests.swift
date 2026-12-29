@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import CryptoKit
+import os
 import SwiftUI
 import Testing
 import VersaillesCore
@@ -66,13 +67,14 @@ private struct Fixture {
     func assembly(tree: AccessibilitySnapshot = snapshot, screen: FakeScreenSource = FakeScreenSource(),
                   observer: (any Observer)? = nil,
                   enrichment: any StepGateContextEnrichmentProvider = SessionGateEnrichment(readClipboard: { nil }),
-                  playing: Bool = false, showsWhatOpens: Bool = false) -> SessionAssembly {
+                  playing: Bool = false, showsWhatOpens: Bool = false,
+                  isLocked: @escaping @Sendable () -> Bool = { false }) -> SessionAssembly {
         let reader = FakeAccessibilityReader(snapshots: [tree])
         return SessionAssembly(screen: screen, accessibility: reader,
             input: input, applications: showsWhatOpens ? LaunchingApplications(base: apps, screen: reader) : apps,
             microphone: microphone, speakers: FakeAudioOutput(), overlay: overlay,
             observer: observer, gateEnrichment: enrichment, confirmationPreferences: InMemoryConfirmationPreferencesStore(),
-            mediaPlayback: FakeMediaPlayback(playing: playing))
+            mediaPlayback: FakeMediaPlayback(playing: playing), isLocked: isLocked)
     }
 
     func connectChatGPT() async throws {
@@ -219,6 +221,24 @@ struct AppShellTests {
         #expect(fixture.overlay.recordedStates().contains { $0.state == .acting })
         await session.stop()
         #expect(fixture.overlay.hideCount() == 1)
+    }
+
+    /// Behind the lock no request begins and no step runs, whether or not somebody told the app of the lock.
+    @Test(DesktopSession.clipboard, arguments: [false, true]) func nothingIsDoneBehindTheLock(locksBeforeTheStep: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        let assembly = fixture.assembly(showsWhatOpens: true, isLocked: {
+            let times = asked.withLock { $0 += 1; return $0 }
+            return !locksBeforeTheStep || times > 1
+        })
+        let session = try assembly.makeSession(router: await RoutingServices(registry: ProviderRegistry()).makeRouter(),
+            speech: FakeSpeechToText(), synthesis: FakeTextToSpeech(), silent: true, events: EventBus())
+        await session.start()
+        #expect(!(await assembly.runCalculator(using: session, command: "abre a Calculadora")))
+        #expect(fixture.apps.recordedOpenedApplications().isEmpty)
+        #expect(asked.withLock { $0 } == (locksBeforeTheStep ? 2 : 1))
+        await session.stop()
     }
 
     @Test func listeningStartsAndStopsAudio() async throws {
@@ -853,7 +873,7 @@ struct AppShellTests {
         #expect(await reads.value == 0)
         for step in [paste, menuPaste, axPaste, implicitAXPaste] {
             let enriched = await enrichment.enrichment(for: step, snapshot: messages)
-            #expect(enriched.clipboard == ClipboardAssessment(isEmpty: false, textLength: 1, hasLineBreak: false))
+            #expect(enriched.clipboard == ClipboardAssessment(isEmpty: false, textLength: 1, hasLineBreak: false, isHarmlessLine: true))
             #expect(enriched.sensitiveFlows == [.messaging])
         }
         #expect(await reads.value == 4)
@@ -867,7 +887,7 @@ struct AppShellTests {
         let englishMenuPaste = ActionStep(id: UUID(),
             action: .click(target: .element(englishItemID), button: .left, count: 1), origin: .planner)
         let englishResult = await enrichment.enrichment(for: englishMenuPaste, snapshot: englishTree)
-        #expect(englishResult.clipboard == ClipboardAssessment(isEmpty: false, textLength: 1, hasLineBreak: false))
+        #expect(englishResult.clipboard == ClipboardAssessment(isEmpty: false, textLength: 1, hasLineBreak: false, isHarmlessLine: true))
         #expect(await reads.value == 5)
     }
 
@@ -1718,7 +1738,7 @@ struct AppShellTests {
 
     /// Wi-Fi off takes the voice in the cloud with it, and asking for Wi-Fi back still has to be heard.
     @Test(arguments: [AppleSpeechReadiness.ready, .requiresNewerMacOS])
-    func withNoNetworkTheCloudVoiceGivesWayToTheOneOnThisMac(_ onThisMac: AppleSpeechReadiness) async throws {
+    func theCloudVoiceHasTheOneOnThisMacBehindIt(_ onThisMac: AppleSpeechReadiness) async throws {
         let empty = ParakeetModelManager(modelDirectory: FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString), files: [ParakeetModelFile(path: "model.bin", size: 1, sha256: "")])
         let fixture = try Fixture(parakeetManager: empty, appleAssets: FakeAppleAssets(onThisMac).assets, hasNetwork: { false })
@@ -1726,18 +1746,18 @@ struct AppShellTests {
         try await fixture.reachProviders()
         let cloud = ConfiguredProvider.openAISpeechToText(priority: 500, enabled: true)
         try await fixture.model.save(cloud, key: Secret(UUID().uuidString))
+        try await fixture.model.save(.openAITextToSpeech(priority: 500, enabled: true), key: Secret(UUID().uuidString))
         try await fixture.model.choose(.cloudBYOK)
 
         let (speech, synthesis) = try await fixture.model.voiceProviders()
-        let hears = await fixture.model.hearsWithoutNetwork()
-        if onThisMac == .ready {
-            #expect(speech.id.rawValue == "apple-speech")
-            #expect(synthesis == nil)
-            #expect(hears)
-        } else {
-            #expect(speech.id == cloud.id)
-            #expect(!hears)
-        }
+
+        // Still the chosen voice: what takes over does it sentence by sentence, inside the session.
+        #expect(speech.id == cloud.id)
+        let hearing = try #require(speech as? OfflineSpeechToText)
+        #expect(await hearing.here()?.id.rawValue == (onThisMac == .ready ? "apple-speech" : nil))
+        let speaking = try #require(synthesis as? OfflineTextToSpeech)
+        #expect(speaking.here is AppleTextToSpeechProvider)
+        #expect(await fixture.model.hearsWithoutNetwork() == (onThisMac == .ready))
         #expect(fixture.transport.recordedRequests().isEmpty)
     }
 
@@ -2335,7 +2355,7 @@ struct AppShellPanelTests {
         let valid = try shortcutEvent(.keyDown, .option, 0x31)
         #expect(recorder.consume(valid))
         await recorder.settle()
-        #expect(recorder.editorWarning == appText("Esse atalho já está em uso por outro app", "Another app is already using that shortcut"))
+        #expect(recorder.editorWarning == appText("Esse atalho pode estar em uso por outro app", "Another app may be using that shortcut"))
     }
 
     @Test func shortcutKeycapsShowEachLivePressWithReducedMotion() throws {

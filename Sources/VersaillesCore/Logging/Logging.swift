@@ -55,22 +55,26 @@ public enum Redactor: Sendable {
     }
 
     /// Applied in this order. Built once: every log line goes through all of them, often on the main thread.
+    /// A name is looked at for its word and then taken whole, so a long one is read once.
     private static let rules: [(shape: NSRegularExpression, template: String)] = [
-        (#"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"#,
+        (#"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[^-]++|-(?!----BEGIN ))*?-----END [A-Z ]*PRIVATE KEY-----"#,
          "<redacted-private-key>"),
-        (#"\b([a-z][a-z0-9+.\-]*)://[^\s:/@]+:[^\s@]+@"#,
+        // One cut before its end line.
+        (#"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[^-]++|-(?!----BEGIN ))*+"#,
+         "<redacted-private-key>"),
+        (#"(?<![A-Za-z0-9+.\-])([0-9+.\-]*+[a-z][a-z0-9+.\-]*+)://[^\s:/@]++:(?:[^\s@:]++|:(?!//[^\s:/@]++:))++@"#,
          "$1://<redacted>@"),
-        (#"(?i)\"([^\"]*(?:api[_\-]?key|key|token|secret|password|passwd|pwd|authorization|auth|cookie|bearer|basic)[^\"]*)\"\s*:\s*(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|-?[0-9]+(?:\.[0-9]+)?|true|false|null)"#,
+        (#"(?i)\"((?=[^\"]*?(?:api[_\-]?key|key|token|secret|password|passwd|pwd|senha|authorization|auth|cookie|bearer|basic))[^\"]*+)\"\s*:\s*(\"(?:[^\"\\]++|\\.)*+\"|'(?:[^'\\]++|\\.)*+'|-?[0-9]+(?:\.[0-9]+)?|true|false|null)"#,
          "\"$1\":\"<redacted>\""),
-        (#"(?i)'([^']*(?:api[_\-]?key|key|token|secret|password|passwd|pwd|authorization|auth|cookie|bearer|basic)[^']*)'\s*:\s*(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|-?[0-9]+(?:\.[0-9]+)?|true|false|null)"#,
+        (#"(?i)'((?=[^']*?(?:api[_\-]?key|key|token|secret|password|passwd|pwd|senha|authorization|auth|cookie|bearer|basic))[^']*+)'\s*:\s*(\"(?:[^\"\\]++|\\.)*+\"|'(?:[^'\\]++|\\.)*+'|-?[0-9]+(?:\.[0-9]+)?|true|false|null)"#,
          "'$1':'<redacted>'"),
-        (#"(?i)(^|[\s?&;,{\[\(])([A-Za-z0-9_.\-]*(?:api[_\-]?key|key|token|secret|password|passwd|pwd|authorization|auth|cookie|bearer|basic)[A-Za-z0-9_.\-]*)\s*=\s*(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|[^\s&;,}\]\)]+)"#,
+        (#"(?i)(^|[\s?&;,{\[\(])((?=[A-Za-z0-9_.\-]*?(?:api[_\-]?key|key|token|secret|password|passwd|pwd|senha|authorization|auth|cookie|bearer|basic))[A-Za-z0-9_.\-]++)\s*=\s*(\"(?:[^\"\\]++|\\.)*+\"|'(?:[^'\\]++|\\.)*+'|[^\s&;,}\]\)]+)"#,
          "$1$2=<redacted>"),
         (#"(?i)\b(Bearer|Basic|Token)(?!\s*=)\s+[A-Za-z0-9._~+/=\-]+"#,
          "$1 <redacted>"),
         (#"(?i)(^|[\s{,;\[\(])([A-Za-z0-9_.\-]*(?:authorization|auth))\s*:(?!\s*(?:Bearer|Basic|Token)\s+<redacted>)[^\r\n]+"#,
          "$1$2: <redacted>"),
-        (#"(?i)(^|[\s{,;\[\(])([A-Za-z0-9_.\-]*(?:api[_\-]?key|key|token|secret|password|passwd|pwd|cookie|bearer|basic)[A-Za-z0-9_.\-]*)\s*:\s*(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|[^\s,;\]\)}]+)"#,
+        (#"(?i)(^|[\s{,;\[\(])((?=[A-Za-z0-9_.\-]*?(?:api[_\-]?key|key|token|secret|password|passwd|pwd|senha|cookie|bearer|basic))[A-Za-z0-9_.\-]++)\s*:\s*(\"(?:[^\"\\]++|\\.)*+\"|'(?:[^'\\]++|\\.)*+'|[^\s,;\]\)}]+)"#,
          "$1$2: <redacted>"),
         (#"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"#,
          "<redacted-jwt>"),

@@ -84,7 +84,7 @@ struct MultiStepRequestTests {
         }
         #expect(open.action == .openApplication(name: "Ardia"))
         #expect(open.origin == .fastPath)
-        guard case let .control(.cannot(reason))? = steps.last else {
+        guard case let .control(.appCannot(reason))? = steps.last else {
             Issue.record("the rest must be explained, got \(steps)")
             return
         }
@@ -130,7 +130,7 @@ struct MultiStepRequestTests {
         let stream = try #require(try await router.continuePlanner(transcript: typed(Self.request), context: context))
         var steps: [PlannedStep] = []
         for try await step in stream { steps.append(step) }
-        guard case let .control(.cannot(reason))? = steps.first, steps.count == 1 else {
+        guard case let .control(.appCannot(reason))? = steps.first, steps.count == 1 else {
             Issue.record("expected one cannot control, got \(steps)")
             return
         }
@@ -192,7 +192,7 @@ struct MultiStepRequestTests {
     // MARK: The planner prompt
 
     @Test func thePlannerIsToldItCanDoAnyTaskAndHowToEndWithAReason() {
-        let builder = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: false))
+        let builder = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: false, isLinux: false))
         let request = builder.makeRequest(transcript: typed(Self.request), snapshot: browserSnapshot())
         guard case let .text(system)? = request.messages.first?.content.first else {
             Issue.record("expected a system text")
@@ -203,12 +203,12 @@ struct MultiStepRequestTests {
         #expect(system.contains("search_query="))
         #expect(system.contains("cmd+l"))
         #expect(system.contains("stop without done"))
-        let onWindows = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: true)).makeRequest(transcript: typed(Self.request), snapshot: browserSnapshot())
+        let onWindows = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: true, isLinux: false)).makeRequest(transcript: typed(Self.request), snapshot: browserSnapshot())
         if case let .text(theirs)? = onWindows.messages.first?.content.first {
             #expect(theirs.contains("can do any multi-step task") && theirs.contains("ctrl+l") && !theirs.contains("cmd+l"))
         }
         // Measured the prompt cost: the hints and the rule for questions add under 1,650 bytes to the default prompt…
-        let tight = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(promptTokenBudget: 1_500, isWindows: false))
+        let tight = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(promptTokenBudget: 1_500, isWindows: false, isLinux: false))
             .makeRequest(transcript: typed(Self.request), snapshot: browserSnapshot())
         guard case let .text(tightSystem)? = tight.messages.first?.content.first else {
             Issue.record("expected a system text")

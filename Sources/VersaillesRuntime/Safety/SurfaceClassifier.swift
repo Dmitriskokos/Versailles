@@ -86,6 +86,17 @@ public enum SurfaceClassifier {
         KnownApplications.isTerminal(app: app, on: system)
     }
 
+    /// Whether what `step` types goes to a terminal inside `snapshot`. With the keyboard nobody knows where, one that shows is enough.
+    static func typesInATerminal(
+        _ step: ActionStep, element: ScreenElement?, focused: ScreenElement?, metadata: ObservedFocusedElement?, in snapshot: AccessibilitySnapshot?
+    ) -> Bool {
+        func isTerminal(_ subrole: String?) -> Bool { subrole == ScreenElement.terminalSubrole }
+        if isTerminal(element?.subrole) { return true }
+        guard SafetyStepGate.isFocusedTarget(for: step) else { return false }
+        if focused != nil || metadata != nil { return isTerminal(focused?.subrole) || isTerminal(metadata?.subrole) }
+        return snapshot?.elements.contains { isTerminal($0.subrole) } == true
+    }
+
     /// Whether `action` would run what is written in `element`, as in a terminal: the Explorer runs whatever is in its address bar, and the window
     /// of "Executar" is for nothing else. Going to a folder of this computer is what the bar is for, and runs nothing.
     public static func runs(_ action: Action, in element: ScreenElement?, of app: AppRef?, window: String?, on system: HostSystem = .current) -> Bool {
@@ -129,6 +140,7 @@ public enum SurfaceClassifier {
             return true
         }
         return KnownApplications.isExecutable(app, in: KnownApplications.systemToolExecutableNames, on: system)
+            || KnownApplications.isSystemTool(app.bundleID, on: system)
     }
 
     /// Whether the window is of the classic Control Panel, which Windows shows inside the Explorer: by the way to the page that the address bar
@@ -170,7 +182,8 @@ public enum SurfaceClassifier {
     ///   a secure field or authorization buttons ("Permitir", "Allow", or "OK" in an
     ///   authorization/security dialog);
     /// - on Windows, the programs that ask for a password or for a permission, the ones it does not let this app look into, and
-    ///   the same fallback for a dialog of a program of its own.
+    ///   the same fallback for a dialog of a program of its own;
+    /// - on Linux, the programs that ask for one or the other.
     public static func isSystemSecurityDialog(
         owner: AppRef?,
         snapshot: AccessibilitySnapshot?,
@@ -180,7 +193,8 @@ public enum SurfaceClassifier {
     ) -> Bool {
         guard let owner else { return false }
         if isUnconditionalSystemSecurityDialogOwner(owner)
-            || KnownApplications.isExecutable(owner, in: KnownApplications.securityDialogExecutableNames, on: system) {
+            || KnownApplications.isExecutable(owner, in: KnownApplications.securityDialogExecutableNames, on: system)
+            || KnownApplications.isSecurityDialogOfLinux(owner.bundleID, on: system) {
             return true
         }
         if system == .windows, isHidden(owner) || asksForPermission(owner, snapshot: snapshot, targetElement: targetElement, isSecureField: isSecureField) {
@@ -194,7 +208,9 @@ public enum SurfaceClassifier {
                 || hasPermissionOrSecurityEvidence(snapshot: snapshot, targetElement: targetElement)
         }
         if isAppleSystemBundle(owner), isDialogOrSheet(snapshot: snapshot, targetElement: targetElement) {
-            if isSecureField || snapshotHasSecureElement(snapshot) {
+            // A field or a button outside every dialog is the window's, not the request's. The field pressed is protected wherever it is.
+            let tree = Tree(snapshot)
+            if isSecureField || snapshot?.elements.contains(where: { isSecureTextField($0) && !tree.isOutsideEveryDialog($0) }) == true {
                 return true
             }
             if hasAuthorizationButton(snapshot: snapshot, targetElement: targetElement) {
@@ -282,13 +298,12 @@ public enum SurfaceClassifier {
         var elements: [ScreenElement] = []
         if let targetElement { elements.append(targetElement) }
         if let snapshot { elements.append(contentsOf: snapshot.elements) }
-        for element in elements {
-            let roleEvidence = normalized([element.rawRole, element.subrole].compactMap { $0 }.joined(separator: " "))
-            if dialogRoleTokens.contains(where: { roleEvidence.contains($0) }) {
-                return true
-            }
-        }
-        return false
+        return elements.contains(where: isDialog)
+    }
+
+    private static func isDialog(_ element: ScreenElement) -> Bool {
+        let roleEvidence = normalized([element.rawRole, element.subrole].compactMap { $0 }.joined(separator: " "))
+        return dialogRoleTokens.contains { roleEvidence.contains($0) }
     }
 
     private static func snapshotHasSecureElement(_ snapshot: AccessibilitySnapshot?) -> Bool {
@@ -308,20 +323,15 @@ public enum SurfaceClassifier {
         snapshot: AccessibilitySnapshot?,
         targetElement: ScreenElement?
     ) -> Bool {
-        let elements = candidateElements(snapshot: snapshot, targetElement: targetElement)
-        let dialogText = collectedText(snapshot: snapshot, targetElement: targetElement)
-        let dialogMentionsAuthorization = matchesAnyTokenPhrase(dialogText, securityDialogTextTerms)
-
-        for element in elements {
-            let isButtonLike = element.isPressable
-                || normalized(element.rawRole).contains("axbutton")
-                || element.actions.contains(where: { $0.caseInsensitiveCompare("AXPress") == .orderedSame })
-            guard isButtonLike else { continue }
+        let tree = Tree(snapshot)
+        for element in candidateElements(snapshot: snapshot, targetElement: targetElement) {
+            guard isButtonLike(element), !tree.isOutsideEveryDialog(element) else { continue }
             let label = normalized([element.title, element.label].compactMap { $0 }.joined(separator: " "))
             if matchesAnyTokenPhrase(label, ["permitir", "allow"]) {
                 return true
             }
-            if dialogMentionsAuthorization && matchesAnyTokenPhrase(label, ["ok", "confirmar", "confirm", "autorizar", "authorize", "continuar", "continue"]) {
+            if matchesAnyTokenPhrase(label, ["ok", "confirmar", "confirm", "autorizar", "authorize", "continuar", "continue"]),
+               matchesAnyTokenPhrase(textAnswered(by: element, snapshot: snapshot, targetElement: targetElement), securityDialogTextTerms) {
                 return true
             }
         }
@@ -338,15 +348,83 @@ public enum SurfaceClassifier {
         return elements
     }
 
+    private static func isButtonLike(_ element: ScreenElement) -> Bool {
+        element.isPressable
+            || normalized(element.rawRole).contains("axbutton")
+            || element.actions.contains(where: { $0.caseInsensitiveCompare("AXPress") == .orderedSame })
+    }
+
+    /// What holds what in a reading.
+    private struct Tree {
+        private let elements: [ScreenElement]
+        private let byID: [ElementID: ScreenElement]
+
+        init(_ snapshot: AccessibilitySnapshot?) {
+            elements = snapshot?.elements ?? []
+            byID = Dictionary(elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+
+        /// What holds `element`, the nearest first; nil where the reading does not tell: no holder, or one it left out.
+        func holders(of element: ScreenElement) -> [ScreenElement]? {
+            var found: [ScreenElement] = [], next = (byID[element.id] ?? element).parent
+            guard next != nil else { return nil }
+            while let id = next {
+                guard let holder = byID[id], found.count < elements.count else { return nil }
+                found.append(holder)
+                next = holder.parent
+            }
+            return found
+        }
+
+        /// Only where the reading tells: an element it says nothing about may be in a dialog.
+        func isOutsideEveryDialog(_ element: ScreenElement) -> Bool {
+            guard let above = holders(of: element) else { return false }
+            return !SurfaceClassifier.isDialog(byID[element.id] ?? element) && !above.contains(where: SurfaceClassifier.isDialog)
+        }
+
+        /// The dialog and what it holds. `isOwnOnly` leaves out the dialogs inside it, and what they hold.
+        func contents(of dialog: ScreenElement, isOwnOnly: Bool) -> [ScreenElement] {
+            [dialog] + elements.filter { element in
+                let chain = [element] + (holders(of: element) ?? [])
+                guard element.id != dialog.id, chain.contains(where: { $0.id == dialog.id }) else { return false }
+                return !isOwnOnly || chain.first(where: SurfaceClassifier.isDialog)?.id == dialog.id
+            }
+        }
+    }
+
+    /// The words a button answers: those of the innermost dialog holding it, never the page's, a browser banner's or another window's.
+    /// Where that dialog only has buttons, also those of the dialogs around it, up to the first that says something, never past a page.
+    /// A button the tree shows to be in no dialog answers none. Where the tree does not tell what holds it, the whole screen is read.
+    private static func textAnswered(by button: ScreenElement, snapshot: AccessibilitySnapshot?, targetElement: ScreenElement?) -> String {
+        let tree = Tree(snapshot)
+        guard let above = tree.holders(of: button) else {
+            return collectedText(snapshot: snapshot, targetElement: targetElement)
+        }
+        var said: [String] = []
+        for holder in above {
+            if holder.rawRole == "AXWebArea", !said.isEmpty { break }
+            guard isDialog(holder) else { continue }
+            // A dialog that is the window read is named by the window's title; a page's title is not a sheet's.
+            let title = holder.parent == nil ? snapshot?.windowTitle : nil
+            let own = tree.contents(of: holder, isOwnOnly: true)
+            let hasMessage = !words(of: own.filter { !isButtonLike($0) }, title: title).isEmpty
+            // With nothing of its own to say, a dialog inside it may be its message.
+            said.append(words(of: hasMessage ? own : tree.contents(of: holder, isOwnOnly: false), title: title))
+            if hasMessage { break }
+        }
+        return said.joined(separator: " ")
+    }
+
     private static func collectedText(
         snapshot: AccessibilitySnapshot?,
         targetElement: ScreenElement?
     ) -> String {
-        var parts: [String] = []
-        if let windowTitle = snapshot?.windowTitle {
-            parts.append(windowTitle)
-        }
-        for element in candidateElements(snapshot: snapshot, targetElement: targetElement) {
+        words(of: candidateElements(snapshot: snapshot, targetElement: targetElement), title: snapshot?.windowTitle)
+    }
+
+    private static func words(of elements: [ScreenElement], title: String?) -> String {
+        var parts = [title].compactMap { $0 }
+        for element in elements {
             parts.append(contentsOf: [
                 element.title,
                 element.label,

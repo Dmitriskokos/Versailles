@@ -5,6 +5,8 @@ import VersaillesPlatform
 import VersaillesRuntime
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif os(Linux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
@@ -22,6 +24,29 @@ struct InvocationLiveSpeechTests {
         private var running: CheckedContinuation<Void, Never>?
 
         init(holdingTheFirst: Bool) { holdsNext = holdingTheFirst }
+
+        /// The words measured as this computer's, and whether the measure is still at it.
+        private var computers: Set<String> = [], isMeasuring = false, waiting: [CheckedContinuation<Void, Never>] = []
+        private(set) var heldQuestions: [UUID] = [], asked: [String] = []
+
+        func computerPlayed(_ words: String, isStillMeasuring: Bool = false) {
+            computers.insert(words)
+            isMeasuring = isStillMeasuring
+        }
+
+        func measured() {
+            isMeasuring = false
+            waiting.forEach { $0.resume() }
+            waiting = []
+        }
+
+        func isFromThisComputer(_ transcript: Transcript) async -> Bool {
+            asked.append(transcript.text)
+            if isMeasuring { await withCheckedContinuation { waiting.append($0) } }
+            return computers.contains(transcript.text)
+        }
+
+        func holdQuestions(of transcript: UUID, for verdict: ComputerVerdict) { heldQuestions.append(transcript) }
 
         func runTurn(transcript: Transcript) async {
             turns.append(transcript.text)
@@ -84,9 +109,10 @@ struct InvocationLiveSpeechTests {
         var isConversing = false
         var finalCharacters = 0
         private(set) var corrections: [String] = []
+        private(set) var shown: [String] = []
         private(set) var isDone = false
         func isRequestOverSound(_ transcript: Transcript) -> Bool { false }
-        func show(_ detail: String) {}
+        func show(_ detail: String) { if detail == SpokenMessages.thatWasTheComputer() { shown.append(detail) } }
         func makeWay(early: Bool) async {}
         func turnEnded() {}
         func clauseIgnored() {}
@@ -108,20 +134,79 @@ struct InvocationLiveSpeechTests {
             session = Session(holdingTheFirst: holdingTheFirst)
             live = InvocationLiveSpeech(coordinator: session, speechTime: clock.time, frontmostLimit: .zero, frontmostApplication: { "com.example.Notes" })
             live.host = host
-            let catalog = InstalledAppsCatalog(initialApps: [InstalledApp(displayName: "Notas", bundleID: "com.example.Notes", path: "/Notas")])
-            live.configure((FastPathEngine(appResolver: catalog), { ["Notas"] }, nil))
+            let catalog = InstalledAppsCatalog(initialApps: [InstalledApp(displayName: "Notas", bundleID: "com.example.Notes", path: "/Notas"),
+                                                             InstalledApp(displayName: "Safari", bundleID: "com.example.Safari", path: "/Safari")])
+            live.configure((FastPathEngine(appResolver: catalog), { ["Notas", "Safari"] }, nil))
         }
 
         /// `pause`: the recognizer heard the person stop for a moment.
-        func say(_ text: String, final: Bool = false, pause: Bool = true, over sound: ConversationSound? = nil) {
+        func say(_ text: String, final: Bool = false, pause: Bool = true, over sound: ConversationSound? = nil, at times: [UInt64]? = nil) {
             var words = Transcript(id: UUID(), text: text, isFinal: final, locale: "pt-BR", startedAt: Date(), updatedAt: Date(),
                                    providerID: "teste", endsSegment: !final && pause)
-            words.conversation = sound
+            (words.conversation, words.wordTimes) = (sound, times)
             live.hear(words)
+        }
+
+        /// The final as the panel hands it over: with the queue still its to change.
+        func release(_ text: String) {
+            let words = Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "teste")
+            live.enqueue(live.requests(ofTheFinal: words, isRequest: true))
         }
 
         /// Everything that was to run ran.
         func settle() async { await live.queueTask?.value }
+    }
+
+    @Test("a command this computer played, while the shortcut is held, opens nothing, and neither does its end")
+    func whatTheComputerPlayed() async {
+        let bench = Bench()
+        await bench.session.computerPlayed("abre as notas, rola")
+        await bench.session.computerPlayed("abre as notas, rola.")
+        bench.say("abre as notas, rola")
+        await bench.settle()
+        #expect(await bench.session.turns.isEmpty)
+        #expect(bench.host.shown == [SpokenMessages.thatWasTheComputer()])
+        bench.release("abre as notas, rola.")
+        await bench.settle()
+        #expect(await bench.session.turns.isEmpty)
+        #expect(bench.host.corrections == [SpokenMessages.thatWasTheComputer()])
+    }
+
+    @Test("a whole sentence this computer played is never a turn")
+    func theComputersSentence() async {
+        let bench = Bench()
+        await bench.session.computerPlayed("escreva um recado", isStillMeasuring: true)
+        bench.release("escreva um recado")
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await bench.session.turns.isEmpty, "it waits for all of the verdict")
+        await bench.session.measured()
+        await bench.settle()
+        #expect(await bench.session.turns.isEmpty)
+        #expect(bench.host.corrections == [SpokenMessages.thatWasTheComputer()])
+    }
+
+    @Test("a partial that says the same words again is not measured again, and the final is")
+    func theSameWordsAgain() async throws {
+        let bench = Bench()
+        for _ in 0..<2 { bench.say("abre as", pause: false, at: [1, 2]) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await bench.session.asked == ["abre as"])
+        bench.say("abre as", final: true, at: [1, 2])
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await bench.session.asked == ["abre as", "abre as"])
+    }
+
+    /// The verdict is waited for a moment only, and the session is told to ask nothing before the rest of it.
+    @Test("a fast command whose verdict is late goes on as before")
+    func aLateVerdict() async {
+        let bench = Bench()
+        await bench.session.computerPlayed("abre as notas, rola", isStillMeasuring: true)
+        bench.say("abre as notas, rola")
+        await bench.session.reached(1)
+        #expect(await bench.session.turns == ["abre as notas"])
+        #expect(await bench.session.heldQuestions.count == 1)
+        await bench.session.measured()
+        await bench.settle()
     }
 
     @Test func aDiscardedTurnCannotActForTheNextUtterance() async throws {
@@ -181,6 +266,30 @@ struct InvocationLiveSpeechTests {
         await bench.settle()
         #expect(await bench.session.turns == ["take me to X"])
         #expect(bench.host.corrections.count == 1)
+    }
+
+    /// The scroll down never ran: the way back would roll the page up for nothing, twice.
+    @Test func aScrollStillWaitingWhenTheFinalTurnsItIsNeverRun() async {
+        let bench = Bench(holdingTheFirst: true)
+        bench.say("abre as notas, rola pra baixo")
+        await bench.session.reached(1)
+        bench.release("Abre as notas, rola pra cima.")
+        await bench.session.letGo()
+        await bench.settle()
+        #expect(await bench.session.turns == ["abre as notas", "rola pra cima."])
+        #expect(bench.host.corrections.isEmpty)
+    }
+
+    /// The app heard wrong had not opened yet: it never does, and nothing has to be closed.
+    @Test func aWrongAppStillWaitingWhenTheFinalNamesAnotherNeverOpens() async {
+        let bench = Bench(holdingTheFirst: true)
+        bench.say("rola pra baixo, abre o Notas")
+        await bench.session.reached(1)
+        bench.release("Rola pra baixo, abre o Safari.")
+        await bench.session.letGo()
+        await bench.settle()
+        #expect(await bench.session.turns == ["rola pra baixo", "abre o Safari."])
+        #expect(bench.host.corrections.isEmpty)
     }
 
     @Test func whatClosesOrDeletesWaitsForTheWholeSentence() async {

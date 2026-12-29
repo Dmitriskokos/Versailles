@@ -16,15 +16,17 @@ public enum WakeSettingsText {
     public static func explanation(preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
         let names = SystemNames.on(system)
         // How each system shows that the microphone is open.
-        let sign = system == .mac
-            ? (pt: "o macOS mostra o ponto laranja", en: "macOS shows the orange dot")
-            : (pt: "o Windows mostra um microfone na barra de tarefas", en: "Windows shows a microphone on the taskbar")
+        let sign = switch system {
+        case .mac: (pt: "o macOS mostra o ponto laranja", en: "macOS shows the orange dot")
+        case .windows: (pt: "o Windows mostra um microfone na barra de tarefas", en: "Windows shows a microphone on the taskbar")
+        case .linux: (pt: "o GNOME mostra um microfone no alto da tela", en: "GNOME shows a microphone at the top of the screen")
+        }
         return pick(
             "Diga uma das frases abaixo, como “Versailles, abre o YouTube”, e o Versailles abre no modo de fala. "
-                + "Com isto ligado, o microfone fica ligado enquanto o app está aberto (\(sign.pt)). "
+                + "Com isto ligado, o microfone fica ligado com a tela desbloqueada (\(sign.pt)). "
                 + "Tudo é ouvido e conferido neste \(names.computer): nenhum áudio sai daqui antes de você chamar.",
             "Say one of the phrases below, like “Versailles, open YouTube”, and Versailles opens in speech mode. "
-                + "With this on, the microphone stays on while the app is open (\(sign.en)). "
+                + "With this on, the microphone stays on while the screen is unlocked (\(sign.en)). "
                 + "Everything is heard and checked on this \(names.computer): no audio leaves it before you call.",
             preferredLanguages
         )
@@ -54,11 +56,25 @@ public enum WakeSettingsText {
         pick("Continuar ouvindo depois do pedido", "Keep listening after a request", preferredLanguages)
     }
 
-    public static func followUpExplanation(seconds: Int, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        pick(
-            "Por \(seconds) segundos depois de cada pedido, fale de novo sem dizer o nome. Clique no microfone para encerrar antes. "
+    public static func followUpExplanation(seconds: Int, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
+        // Nothing is heard after a request with the name off. Windows and Linux only go on with a voice on this computer.
+        let needs = system == .mac
+            ? pick("Só com “Acionar pela voz” ligado. ", "Only with “Wake by voice” on. ", preferredLanguages)
+            : pick("Só com “Acionar pela voz” e voz local. ", "Only with “Wake by voice” and a local voice. ", preferredLanguages)
+        // On Linux no model is asked whether the words were for Versailles: what sounds like a request is one.
+        if system == .linux {
+            return needs + pick(
+                "Por \(seconds) segundos após cada pedido, fale sem dizer o nome. Clique no microfone para encerrar antes. "
+                    + "Uma frase que pareça um pedido, mesmo a outra pessoa, pode ir com a tela ao modelo de texto. O resto é ignorado.",
+                "For \(seconds) seconds after each request, speak without the name. Click the microphone to end it early. "
+                    + "A phrase that sounds like a request, even to somebody else, may go with the screen to the text model. The rest is ignored.",
+                preferredLanguages
+            )
+        }
+        return needs + pick(
+            "Por \(seconds) segundos após cada pedido, fale sem dizer o nome. Clique no microfone para encerrar antes. "
                 + "Uma frase curta dita logo depois, ou uma maior que peça algo ou liste itens, mesmo a outra pessoa, pode ir com a tela ao modelo de texto, que diz se era para o Versailles.",
-            "For \(seconds) seconds after each request, speak again without the name. Click the microphone to end it early. "
+            "For \(seconds) seconds after each request, speak without the name. Click the microphone to end it early. "
                 + "A short phrase said right after, or a longer one that asks for something or lists items, even to somebody else, may go with the screen to the text model, which tells whether it was for Versailles.",
             preferredLanguages
         )
@@ -115,6 +131,11 @@ public enum WakeSettingsText {
         let hearsPortuguese = locale.hasPrefix("pt")
         switch reason {
         case .microphonePermission:
+            // GNOME asks no program outside a sandbox for the microphone, and has no page of it in Privacy: without it, there is none.
+            if system == .linux {
+                return pick("Ainda não posso ouvir: ligue um microfone e escolha-o em Configurações, Som, Dispositivo de entrada.",
+                            "I can’t listen yet: connect a microphone and choose it in Settings, Sound, Input Device.", preferredLanguages)
+            }
             return system == .mac
                 ? pick("Ainda não posso ouvir: libere o microfone para o Versailles em Ajustes do Sistema, Privacidade e Segurança.",
                        "I can’t listen yet: allow the microphone for Versailles in System Settings, Privacy & Security.", preferredLanguages)
@@ -135,6 +156,10 @@ public enum WakeSettingsText {
                 : pick("Não posso ouvir: este PC não reconhece voz em \(language).",
                        "I can’t listen: this PC does not recognize \(language) speech.", preferredLanguages)
         case .requiresNewerSystem:
+            if system == .linux {
+                return pick("Não posso ouvir: acionar pela voz precisa de um sistema mais novo.",
+                            "I can’t listen: wake by voice needs a newer system.", preferredLanguages)
+            }
             return system == .mac
                 ? pick("Não posso ouvir: acionar pela voz precisa do macOS 26 ou mais novo.",
                        "I can’t listen: wake by voice needs macOS 26 or later.", preferredLanguages)
@@ -184,13 +209,18 @@ public enum WakeSettingsText {
     private static func missing(_ reason: WakeUnavailability, _ preferredLanguages: [String], _ system: HostSystem) -> String {
         let computer = SystemNames.on(system).computer
         return switch reason {
-        case .microphonePermission: pick("falta permitir o microfone", "the microphone is not allowed", preferredLanguages)
+        case .microphonePermission:
+            system == .linux
+                ? pick("falta um microfone", "there is no microphone", preferredLanguages)
+                : pick("falta permitir o microfone", "the microphone is not allowed", preferredLanguages)
         case .speechModelNotInstalled: pick("falta o modelo de voz", "the speech model is missing", preferredLanguages)
         case .languageNotSupported: pick("este \(computer) não tem voz no seu idioma", "this \(computer) has no speech for your language", preferredLanguages)
         case .requiresNewerSystem:
-            system == .mac
-                ? pick("precisa do macOS 26", "it needs macOS 26", preferredLanguages)
-                : pick("precisa de um Windows mais novo", "it needs a newer Windows", preferredLanguages)
+            switch system {
+            case .mac: pick("precisa do macOS 26", "it needs macOS 26", preferredLanguages)
+            case .windows: pick("precisa de um Windows mais novo", "it needs a newer Windows", preferredLanguages)
+            case .linux: pick("precisa de um sistema mais novo", "it needs a newer system", preferredLanguages)
+            }
         case .microphoneUnavailable: pick("o microfone não abriu", "the microphone did not open", preferredLanguages)
         case .recognizerFailed:
             system == .mac
@@ -291,7 +321,7 @@ public enum WakeSettingsText {
 
     public static func voiceTooLow(preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
         let names = SystemNames.on(system)
-        let page = system == .mac ? (pt: "Som", en: "Sound") : (pt: "Sistema › Som", en: "System › Sound")
+        let page = system == .windows ? (pt: "Sistema › Som", en: "System › Sound") : (pt: "Som", en: "Sound")
         return pick("Sua voz chega baixa. Aumente a entrada em \(names.systemSettings) › \(page.pt).",
                     "Your voice comes in low. Raise the input in \(names.englishSystemSettings) › \(page.en).", preferredLanguages)
     }

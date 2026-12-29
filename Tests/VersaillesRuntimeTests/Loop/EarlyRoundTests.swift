@@ -7,6 +7,8 @@ import VersaillesTestSupport
 @testable import VersaillesRuntime
 
 private let kit = DraftReviewTests()
+/// Turns given to a call that must not come. Many more than one takes; each may wait for all the other tests that are ready.
+private let turnsForACall = 200
 
 private func button(_ id: String, _ label: String) -> ScreenElement {
     kit.element(id, .button, "AXButton", label: label, at: Rect(x: 10, y: 40, width: 80, height: 30), actions: ["AXPress"])
@@ -55,7 +57,7 @@ struct EarlyRoundTests {
             // The address opened; now the press on what it brought.
             await session.observer.onWait { early in
                 early(.screen(page(third, 3)))
-                for _ in 0..<2_000 where session.writer.requests.count < 2 { await Task.yield() }
+                for _ in 0..<turnsForACall where session.writer.requests.count < 2 { await Task.yield() }
                 return page(third, 3)
             }
             return page(second, 2)
@@ -98,7 +100,8 @@ struct EarlyRoundTests {
             return reading(second, 3, of: notes)
         }
         async let turn: Void = session.run()
-        #expect(await waitUntil { await session.observer.waitsOver == 1 && session.writer.requests.count == 2 })
+        #expect(await waitUntil { await session.observer.waitsOver == 1 && session.writer.hasOpenCall })
+        #expect(session.writer.requests.count == 2)
         #expect(await session.executor.executedSteps.count == 1)
         session.writer.answerOpenCalls("click @b\ndone\n")
         await turn
@@ -223,7 +226,7 @@ struct EarlyRoundTests {
             await session.observer.onWait { early in
                 await session.observer.onWait { early in
                     #expect(await waitUntil { session.log.lines.count { $0.hasPrefix("call ") && $0.contains("round=2 ") } == 2 }, "the early one and the real one")
-                    for _ in 0..<2_000 where session.writer.requests.count < 6 {
+                    for _ in 0..<turnsForACall where session.writer.requests.count < 6 {
                         early(.screen(reading(second, 4)))
                         await Task.yield()
                     }
@@ -241,7 +244,7 @@ struct EarlyRoundTests {
 
     @Test("a change announced meanwhile ends the call at once, and there is no second early one")
     func changeAnnounced() async throws {
-        let session = makeSession(["click @a\n", nil, "done\n"])
+        let session = makeSession(["click @a\n", nil, "click @b\ndone\n"])
         await session.observer.onWait { early in
             await show(second, early, until: session.writer)
             #expect(await waitUntil { session.writer.requests.count == 2 })
@@ -257,7 +260,7 @@ struct EarlyRoundTests {
 
     @Test("a call refused before the wait is over is asked again, as if it had never been made")
     func refused() async throws {
-        let session = makeSession(["click @a\n", "!", "done\n"])
+        let session = makeSession(["click @a\n", "!", "click @b\ndone\n"])
         await session.observer.onWait { early in
             await show(second, early, until: session.writer)
             #expect(await waitUntil { session.writer.answered == 2 })
@@ -270,7 +273,7 @@ struct EarlyRoundTests {
 
     @Test("a call refused only after the round took it is asked again too")
     func refusedAfterwards() async throws {
-        let session = makeSession(["click @a\n", nil, "done\n"])
+        let session = makeSession(["click @a\n", nil, "click @b\ndone\n"])
         await session.observer.onWait { early in
             await show(second, early, until: session.writer)
             #expect(await waitUntil { session.writer.requests.count == 2 })
@@ -278,7 +281,7 @@ struct EarlyRoundTests {
         }
         let turn = Task { await session.run() }
         // The line is written when the round has the answer.
-        #expect(await waitUntil { session.early.first?.contains("used=yes") == true })
+        #expect(await waitUntil { session.early.first?.contains("used=yes") == true && session.writer.hasOpenCall })
         session.writer.refuseOpenCalls()
         await turn.value
         #expect(session.writer.requests.count == 3)
@@ -369,16 +372,24 @@ struct EarlyRoundTests {
         "abre os detalhes e toca o clipe que aparecer", "open the details and play the clip that shows up",
     ])
     func thrownAwayWhenItPlays(request: String) async throws {
-        let sound = SwitchedSound()
-        let session = makeSession(["click @a\n", "click @b\ndone\n"], sound: sound)
+        let time = ManualTimeSource(), sound = SwitchedSound(), waitBegan = Box<Duration?>(nil)
+        let session = makeSession(["click @a\n", "click @b\ndone\n"], sound: sound, time: time)
         await session.observer.onWait { early in
             await show(second, early, until: session.writer)
             #expect(await waitUntil { session.writer.answered == 2 })
-            // Only once the answer is there to act.
-            Task { try? await Task.sleep(for: .milliseconds(300)); await sound.start() }
+            waitBegan.value = time.elapsed
             return reading(second, 3)
         }
-        await session.run(request)
+        let turn = Task { await session.run(request) }
+        #expect(await waitUntil { waitBegan.value != nil })
+        // Only once the answer is there to act, and with the wait for the sound begun: on the real clock a busy machine ended that wait first.
+        let began = waitBegan.value ?? .zero
+        #expect(await time.advanceUntil(within: .seconds(1)) { time.elapsed > began || session.early.first != nil })
+        #expect(time.elapsed - began < PlaybackRequest.clickWait && session.early.isEmpty, "still listening")
+        await sound.start()
+        #expect(await time.advanceUntil(within: .seconds(1)) { session.early.first != nil })
+        await session.coordinator.stop()
+        await turn.value
         #expect(session.writer.requests.count == 2)
         #expect(await waitUntil { await session.executor.executedSteps.count == 1 }, "the first step ran")
         #expect(await session.executor.executedSteps.count == 1, "no step of the early answer ran")
@@ -465,7 +476,10 @@ struct EarlyRoundTests {
         engine.textModelWait = TextModelWaitLimits(firstText: .seconds(60), betweenText: .seconds(60),
                                                    firstTextBeforeNewTry: .seconds(60))
         engine.onPlannerCall = { log.append("call " + $0.logLine) }
-        var configuration = SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false)
+        // The clock is the real one, and with every test starting at once a request here has taken five minutes: the 90 s of the app
+        // would end it before its last round.
+        var configuration = SessionCoordinatorConfiguration(turnTimeLimit: .seconds(3600), interruptedDisplayDuration: .milliseconds(20),
+                                                            reopenListeningOnAsk: false)
         if whileOpening { configuration.asksWhileOpening = true }
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let coordinator = SessionCoordinator(
@@ -485,6 +499,7 @@ private actor SwitchedSound: MediaPlaybackProbing {
     func start() { isPlaying = true }
     func isAudioPlaying() async -> Bool? { isPlaying }
     func isAnySoundPlaying() async -> Bool? { isPlaying }
+    func isInACall() async -> Bool? { false }
 }
 
 /// What a window has before the application puts anything in it.
@@ -580,6 +595,8 @@ private final class ScriptedWriter: GeneratorProvider, @unchecked Sendable {
     init(_ answers: [String?]) { self.answers = answers }
 
     var requests: [GenerationRequest] { lock.withLock { stored } }
+    /// A recorded request can still be building its stream. Only then can the test deliver its answer.
+    var hasOpenCall: Bool { lock.withLock { !open.isEmpty } }
     var answered: Int { lock.withLock { ended.answered } }
     var cancelled: Int { lock.withLock { ended.cancelled } }
 
@@ -600,8 +617,8 @@ private final class ScriptedWriter: GeneratorProvider, @unchecked Sendable {
         let index = lock.withLock { stored.append(request); return stored.count - 1 }
         return AsyncThrowingStream { continuation in
             guard let answer = answers[min(index, answers.count - 1)] else {
-                lock.withLock { open.append(continuation) }
                 continuation.onTermination = { _ in self.lock.withLock { self.ended.cancelled += 1 } }
+                lock.withLock { open.append(continuation) }
                 return
             }
             if answer == "!" {

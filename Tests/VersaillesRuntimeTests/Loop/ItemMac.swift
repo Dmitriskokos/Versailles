@@ -42,7 +42,8 @@ final class ItemMac: @unchecked Sendable {
         var tellsLengthAlone = false
 
         init(_ name: String, _ bundleID: String, pid: Int32, menu: String? = nil, making: Making = .window) {
-            ref = AppRef(bundleID: bundleID, name: name, pid: pid)
+            // Past every process number of a system: the app knows itself by its own, and whoever runs the tests may have any of the small ones.
+            ref = AppRef(bundleID: bundleID, name: name, pid: 1_000_000_000 + pid)
             (self.menu, self.making) = (menu, making)
         }
     }
@@ -318,7 +319,7 @@ extension ItemMac: OpenApplicationsListing {
 struct ItemMacCatalog: FastPathApplicationResolving {
     var installed: [FastPathApplication]
     var mail: String?
-    private static let otherNames = ["notes": "com.apple.Notes", "word": "com.microsoft.Word", "textedit": "com.apple.TextEdit"]
+    private static let otherNames = ["notes": "com.apple.Notes", "word": "com.microsoft.Word", "textedit": "com.apple.TextEdit", "text edit": "com.apple.TextEdit"]
 
     init(_ apps: [ItemMac.App], mail: String? = nil) {
         installed = apps.map { FastPathApplication(displayName: $0.ref.name, bundleID: $0.ref.bundleID ?? "") }
@@ -330,7 +331,14 @@ struct ItemMacCatalog: FastPathApplicationResolving {
         let said = TextNormalizer.normalize(name)
         return installed.first { $0.bundleID == name || TextNormalizer.normalize($0.displayName) == said || $0.bundleID == Self.otherNames[said] }
     }
+    func resolveApplication(bundleID: String) -> FastPathApplication? {
+        installed.first { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
+    }
     func defaultMailApplication() -> FastPathApplication? { mail.flatMap(resolveExactApplication) }
+    func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
+        InstalledAppResolver(apps: installed.map { InstalledApp(displayName: $0.displayName, bundleID: $0.bundleID, path: "/Applications/\($0.bundleID)") })
+            .applications(beginningWith: name, where: isWanted)
+    }
 }
 
 extension ManualTimeSource {

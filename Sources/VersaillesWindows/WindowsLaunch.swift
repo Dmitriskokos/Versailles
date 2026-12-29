@@ -22,7 +22,7 @@ public struct WindowsLaunch: Sendable {
     static let window = "VersaillesTray"
 
     private let arguments: [String]
-    var isQuiet: Bool { arguments.contains(Self.quiet) }
+    public var isQuiet: Bool { arguments.contains(Self.quiet) }
 
     public init(arguments: [String] = CommandLine.arguments) { self.arguments = Array(arguments.dropFirst()) }
 
@@ -105,16 +105,14 @@ public struct WindowsLaunch: Sendable {
     private static func typing(_ store: ConfigurationStore, _ secrets: any SecretStore) async -> Opening {
         let onboardingURL = store.fileURL.deletingLastPathComponent().appendingPathComponent(OnboardingStateStore.defaultURL.lastPathComponent)
         let savedOnboarding = try? OnboardingStateStore(fileURL: onboardingURL).loadIfPresent()
-        // Settings writes the local-only choice in the same file, also for who never opened the welcome: nothing was left halfway there.
-        if let savedOnboarding, savedOnboarding.currentStep != .completed,
-           savedOnboarding.welcomeAcknowledged || savedOnboarding.currentStep != .welcome {
-            return .welcome
-        }
+        // Nil: the providers cannot be read.
+        let configuration = try? store.loadIfPresent() ?? ProvidersConfiguration()
+        if WindowsSettings.isHalfway(savedOnboarding, configuration?.providers) { return .welcome }
         if let savedOnboarding, savedOnboarding.currentStep == .completed, savedOnboarding.fastPathOnlyUserChoice {
             return .bar
         }
         // The page says that they cannot be read, and which file it is.
-        guard let configuration = try? store.loadIfPresent() ?? ProvidersConfiguration() else { return .page(.providers) }
+        guard let configuration else { return .page(.providers) }
         // Who chose local-only is not insisted with setup on opening: simple commands work there.
         if isLocalOnly(store) { return .bar }
         let answering = configuration.providers.filter { $0.enabled && $0.functionGroup != .voice }

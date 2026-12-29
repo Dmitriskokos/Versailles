@@ -208,7 +208,7 @@ public struct WritingRequest: Hashable, Sendable {
             return writing.contains(verb) || typing.contains(verb)
         }) else { return false }
         if pieces[at].hasSuffix(":") { return true }
-        return at + 1 < pieces.count && pieces[at + 1].first.map { "\"'\u{201C}\u{2018}\u{AB}".contains($0) } == true
+        return at + 1 < pieces.count && pieces[at + 1].first.map { RequestSpans.pairs[$0] != nil } == true
     }
 
     // MARK: - Only the place

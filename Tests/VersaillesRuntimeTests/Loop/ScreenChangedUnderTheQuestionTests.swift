@@ -11,6 +11,7 @@ struct ScreenChangedUnderTheQuestionTests {
     private struct SilentMac: MediaPlaybackProbing {
         func isAudioPlaying() async -> Bool? { false }
         func isAnySoundPlaying() async -> Bool? { false }
+        func isInACall() async -> Bool? { false }
     }
 
     private struct Enrichment: StepGateContextEnrichmentProvider {
@@ -19,8 +20,8 @@ struct ScreenChangedUnderTheQuestionTests {
         }
     }
 
-    /// The conversation with `name`, with `written` in its box, and `others` in the list of conversations.
-    private static func conversation(with name: String, _ written: String, in box: String = "box", others: [String] = []) -> StepScreen {
+    /// The conversation with `name`, with `written` in its box, `others` in the list of conversations, and `notice` over the button.
+    private static func conversation(with name: String, _ written: String, in box: String = "box", others: [String] = [], notice: String? = nil) -> StepScreen {
         func chat(_ index: Int, _ name: String, isSelected: Bool) -> StepScreen.Node {
             StepScreen.group("chat\(index)", "AXCell", []).with { ($0.name, $0.isSelected) = (name, isSelected) }
         }
@@ -28,7 +29,7 @@ struct ScreenChangedUnderTheQuestionTests {
         return StepScreen(app: StepScreen.messages, title: name, nodes: [
             StepScreen.group("chats", "AXList", chats), StepScreen.box(box, "Mensagem", written, at: 320, 600).with { $0.isFocused = true },
             StepScreen.button("go", "Enviar", at: 640, 600),
-        ], flows: [.messaging])
+        ] + (notice.map { [StepScreen.text("notice", $0, at: 400, 570)] } ?? []), flows: [.messaging])
     }
 
     private static func reading(of screen: StepScreen) -> ObservationUpdate {
@@ -94,6 +95,17 @@ struct ScreenChangedUnderTheQuestionTests {
         let asked = Self.conversation(with: "Ana Luz", "Já chego")
         for action in Self.sending {
             #expect(await stepsDone(action, askedOn: asked, answeredOn: Self.conversation(with: name, written)).steps == 0, "\(action)")
+        }
+    }
+
+    /// A message that also costs something is still a message.
+    @Test("the question about what a message costs is about that message too")
+    func aMessageThatCosts() async {
+        func costly(_ name: String, _ written: String) -> StepScreen { Self.conversation(with: name, written, notice: "Você será cobrado agora.") }
+        let asked = costly("Ana Luz", "Já chego")
+        for action in Self.sending {
+            for now in [costly("Davi Rocha", "Já chego"), costly("Ana Luz", "Já chego, e levo o bolo")] { #expect(await stepsDone(action, askedOn: asked, answeredOn: now).steps == 0, "\(action)") }
+            #expect(await stepsDone(action, askedOn: asked, answeredOn: asked) == (1, 1), "\(action)")
         }
     }
 

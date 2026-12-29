@@ -64,6 +64,8 @@ O nome só conta como escrito enquanto está no texto. Às vezes o reconhecedor 
 
 As listas estão em `GivenNames.swift`. "Nessa", "miles", "percy", "sales" e "man" ficaram de fora de propósito, porque o reconhecedor às vezes escreve "Versailles" assim. Em 5.046 textos escritos para "Versailles", nenhuma chamada certa é barrada. Em 1.200 falas que chamam outra pessoa, em silêncio, sobram 4 ações erradas; com ruído, 13.
 
+**Palavras que soam como o nome.** "Versão" e "versátil" tiram do som as mesmas notas de um chamado, então também aqui o texto veta. Se ele começa com "versão", "versões", "versátil", "versáteis", "ver são", "version", "versions" ou "versatile", ou se a primeira palavra termina em "ão" ou "ões" (o reconhecedor também escreve "Persão" e "Feição"), o som não chama, nem com pedido nem só com o nome. "Não" e "então" ficam de fora, porque abrem pedidos quando o nome não foi escrito. O custo: perde-se o chamado em que o nome some do texto e o pedido começa por outra palavra assim ("previsão do tempo"). O nome escrito chama como sempre.
+
 | | Certas | Erradas | Sem ação |
 |---|---|---|---|
 | 222 chamadas que só o som ganhou | 164 | 20 | 38 |

@@ -1,22 +1,67 @@
 import Foundation
 
-/// The document a screen reading belongs to: the application in front and the title of its window (a web
-/// page's title, a document's name). A new title is a new document, so navigating away leaves the mark behind.
+/// The document a screen reading belongs to: the application in front, the title of its window (a web page's title,
+/// a document's name) and, where the reader tells them, the page's address and the window. A page changes its own
+/// title (an unread counter, the song playing, a timer), so the address says first whether it is another one.
+///
+/// `==` compares the application and the title alone; `isSame` and `mayBeSame` compare documents.
 public struct ScreenDocument: Hashable, Sendable {
     public var applicationPID: Int32
     public var applicationBundleID: String?
     public var windowTitle: String?
+    public var page: UInt64?
+    public var window: UInt64?
 
-    public init(applicationPID: Int32, applicationBundleID: String?, windowTitle: String?) {
+    public init(applicationPID: Int32, applicationBundleID: String?, windowTitle: String?, page: UInt64? = nil,
+                window: UInt64? = nil) {
         self.applicationPID = applicationPID
         self.applicationBundleID = applicationBundleID
         self.windowTitle = windowTitle
+        self.page = page
+        self.window = window
     }
 
     /// The document `snapshot` shows, owned by `application` (the front app when known, else the snapshot's).
     public init(snapshot: AccessibilitySnapshot, application: AppRef? = nil) {
         let app = application ?? snapshot.app
-        self.init(applicationPID: app.pid, applicationBundleID: app.bundleID, windowTitle: snapshot.windowTitle)
+        self.init(applicationPID: app.pid, applicationBundleID: app.bundleID, windowTitle: snapshot.windowTitle,
+                  page: snapshot.documentPage ?? snapshot.pageFingerprint,
+                  window: snapshot.documentWindow ?? snapshot.windowIdentity)
+    }
+
+    public static func == (one: ScreenDocument, other: ScreenDocument) -> Bool {
+        one.isOfTheSameApplication(as: other) && one.windowTitle == other.windowTitle
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(applicationPID)
+        hasher.combine(applicationBundleID)
+        hasher.combine(windowTitle)
+    }
+
+    /// Whether two observations show one document, for what was read of it: the same address when both tell one,
+    /// whatever the title became, else the same title. Never across two windows the reader knows apart.
+    public func isSame(as other: ScreenDocument) -> Bool {
+        guard isOfTheSameApplication(as: other) else { return false }
+        if let window, let theirs = other.window, window != theirs { return false }
+        if let page, let theirs = other.page { return page == theirs }
+        return settledTitle == other.settledTitle
+    }
+
+    /// Either of the two says so: for the parts of one reading, which may meet another of the window's web areas
+    /// first than the look did, and for how long a mark stays, which no new way of comparing may cut short.
+    public func mayBeSame(as other: ScreenDocument) -> Bool {
+        guard isOfTheSameApplication(as: other) else { return false }
+        return settledTitle == other.settledTitle || page != nil && page == other.page
+    }
+
+    private func isOfTheSameApplication(as other: ScreenDocument) -> Bool {
+        applicationPID == other.applicationPID && applicationBundleID == other.applicationBundleID
+    }
+
+    /// The title without what counts by itself at its ends: "(3)", "[12]", "0:42".
+    private var settledTitle: String? {
+        windowTitle?.replacing(/^\s*(\(\d+\+?\)|\[\d+\+?\]|\d{1,2}(:\d{2}){1,2})\s*|\s*(\(\d+\+?\)|\[\d+\+?\]|\d{1,2}(:\d{2}){1,2})\s*$/, with: "")
     }
 
     /// Whether `app` is the application that shows this document.

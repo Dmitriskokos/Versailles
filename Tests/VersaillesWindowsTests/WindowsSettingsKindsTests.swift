@@ -7,16 +7,19 @@ import WinSDK
 /// The lines that not every page has: what is off, buttons without words, text of many lines, a list that is searched, and the level.
 private func page(
     first: Bool = true, text: String = "uma\nduas", preview: String = "Uma linha\nOutra linha", chosen: String = "b", on: Bool = true, note: Bool = false,
-    words: [String] = ["Água clara", "Bola azul", "Casa Rápida", "Dado azul"]
+    words: [String] = ["Água clara", "Bola azul", "Casa Rápida", "Dado azul"], searching: Bool = false
 ) -> [SettingsLine] {
-    [
+    // Open, its popover is over the page, and goes once the keyboard goes elsewhere: only the tests of the search have it.
+    let search: [SettingsLine] = searching ? [.search("name", value: chosen, hint: "Buscar", of: "de", none: "Nada encontrado", rows: 3, clear: "Limpar",
+                                                      words.map { .init(value: String($0.prefix(1)).lowercased(), title: $0) })] : []
+    return [
         .page(.providers, title: "Primeira"),
         .group("Em ordem"), .button("restore", "Restaurar", .link, enabled: !first),
         .row("Um lugar", "Explica o lugar"), .icon("up", "Subir", .add, enabled: !first), .icon("down", "Descer", .remove, enabled: first), .toggle("locked", true, enabled: on),
         .row("Um texto longo", "Explica o texto"), .paragraph("long", value: text, lines: 3, hint: "Conte o que houve"),
         .row("Um texto pronto"), .preview(preview, lines: 3),
         .row("Um nome", "Explica o nome"), .button("close", "Fechar"),
-        .search("name", value: chosen, hint: "Buscar", of: "de", none: "Nada encontrado", rows: 3, words.map { .init(value: String($0.prefix(1)).lowercased(), title: $0) }),
+    ] + search + [
         .row("Um som"), .level,
         .row(""), .button("save", "Salvar", .main),
         .page(.voice, title: "Segunda"),
@@ -52,8 +55,8 @@ private extension HiddenSettings {
         }
     }
     var marked: Int { Int(SendMessageW(list, UINT(LB_GETCURSEL), 0, 0)) }
-    /// The words beside the title, that say how many there are.
-    var count: String? { controls("STATIC").map(text).first { $0.first?.isNumber == true || $0 == "Nada encontrado" } }
+    /// The words beside the field, that say how many there are.
+    var count: String? { controls("STATIC").map(text).first { $0.first?.isNumber == true } }
 
     /// Letters of the keyboard, where the focus is.
     func write(_ words: String) {
@@ -88,10 +91,15 @@ private extension HiddenSettings {
         (.toggle("a", true, side: .left), "switch\ta\t1\t\t\tleft"),
         (.option("v", value: "x", on: true, title: "T", detail: "D"), "option\tv\tx\t1\tT\tD\t\t\t"),
         (.status(.accent, "recomendado"), "status\taccent\trecomendado"), (.status(.small, "ou fale"), "status\tsmall\tou fale"),
+        (.status(.current, "Ctrl+Alt+Espaço"), "status\tcurrent\tCtrl+Alt+Espaço"), (.request("“Abre”"), "request\t“Abre”"),
+        (.button("a", "Sem falar", .quiet), "button\ta\tSem falar\tquiet\t"),
+        (.row("Ouvindo…", "Continue", mark: .microphone, on: .heard), "row\tOuvindo…\tContinue\tmicrophone\theard"),
+        (.row("Não ouvi nada.", mark: .attention, on: .said), "row\tNão ouvi nada.\t\tattention\tsaid"),
         (.recorder("r", "Clique", recording: "Pressione"), "recorder\tr\tClique\tPressione"),
         (.recorder("r", "Clique", recording: "Pressione", wide: true, hint: "A mudança é imediata."), "recorder\tr\tClique\tPressione\twide\tA mudança é imediata."),
         (.row("Frases", "Dica", on: .parted), "row\tFrases\tDica\t\tparted"),
-        (.row("", on: .joined), "row\t\t\t\tjoined"),
+        (.row("", on: .joined), "row\t\t\t\tjoined"), (.row("", on: .flow), "row\t\t\t\tflow"),
+        (.button("back", "Lista", .back), "button\tback\tLista\tback\t"),
         (.button("add", "Adicionar", .add), "button\tadd\tAdicionar\tadd\t"),
         (.adder("add", "Adicionar"), "button\tadd\tAdicionar\tplain\ttyped"),
         (.chip("less", word: "Uma", name: "Remover Uma"), "button\tless\tRemover Uma\tchip\t\tUma\t"),
@@ -110,7 +118,7 @@ private extension HiddenSettings {
 
 extension WindowsPillTests {
     @Test func aScreenReaderFindsTheOtherKinds() throws {
-        let settings = HiddenSettings(page())
+        let settings = HiddenSettings(page(searching: true))
         defer { settings.host.stop() }
         let read = try settings.read()
         for line in ["Button | Restaurar | disabled", "Button | Subir | Um lugar | disabled", "Button | Descer | Um lugar",
@@ -131,11 +139,11 @@ extension WindowsPillTests {
             }
             return order
         }
-        let (fields, list) = (settings.fields, settings.list)
-        #expect(try order() == [settings.button("Descer"), fields[0], fields[1], settings.button("Fechar"), fields[2], list, settings.button("Salvar")])
+        let fields = settings.fields
+        #expect(try order() == [settings.button("Descer"), fields[0], fields[1], settings.button("Fechar"), settings.button("Salvar")])
         settings.update(page(first: false))
         #expect(try order() == [settings.button("Restaurar"), settings.button("Subir"), settings.button("Um lugar"), fields[0], fields[1], settings.button("Fechar"),
-                                fields[2], list, settings.button("Salvar")])
+                                settings.button("Salvar")])
         // A field with many lines does not keep Tab for itself.
         settings.enter(fields[0])
         settings.press(VK_TAB)
@@ -211,17 +219,19 @@ extension WindowsPillTests {
     }
 
     @Test func aListIsSearchedWithoutCapitalsOrAccents() throws {
-        let settings = HiddenSettings(page())
+        let settings = HiddenSettings(page(searching: true))
         defer { settings.host.stop() }
         let search = settings.fields[2]
         #expect(settings.found == ["Água clara", "Bola azul", "Casa Rápida", "Dado azul"] && settings.marked == 1 && settings.count == "4")
         settings.enter(search)
         for (typed, found, count) in [("AGUA", ["Água clara"], "1 de 4"), ("rapida", ["Casa Rápida"], "1 de 4"), (" azul ", ["Bola azul", "Dado azul"], "2 de 4"),
-                                      ("nenhuma", [], "Nada encontrado"), ("", ["Água clara", "Bola azul", "Casa Rápida", "Dado azul"], "4")] {
+                                      ("nenhuma", [], "0 de 4"), ("", ["Água clara", "Bola azul", "Casa Rápida", "Dado azul"], "4")] {
             settings.type(typed, in: search)
             #expect(settings.found == found && settings.count == count, "\(typed): \(settings.found), \(settings.count ?? "")")
         }
         #expect(settings.heard().isEmpty, "looking is not choosing")
+        settings.type("nenhuma", in: search)
+        #expect(try settings.read().contains("Text | Nada encontrado"), "a screen reader hears that there is none")
         // With no list to go to, the arrows leave the person where they are.
         settings.type("nenhuma", in: search)
         for key in [VK_DOWN, VK_UP, VK_RETURN] { settings.press(key) }
@@ -229,7 +239,7 @@ extension WindowsPillTests {
     }
 
     @Test func aSearchIsAllByKeyboard() throws {
-        let settings = HiddenSettings(page())
+        let settings = HiddenSettings(page(searching: true))
         defer { settings.host.stop() }
         let (search, list) = (settings.fields[2], settings.list)
         settings.enter(search)
@@ -252,7 +262,7 @@ extension WindowsPillTests {
     }
 
     @Test func aClickChoosesAndTheEmptyPartOfTheListDoesNot() throws {
-        let settings = HiddenSettings(page())
+        let settings = HiddenSettings(page(searching: true))
         defer { settings.host.stop() }
         settings.enter(settings.fields[2])
         settings.type("azul", in: settings.fields[2])
@@ -266,18 +276,18 @@ extension WindowsPillTests {
 
     /// What is being looked for is of the window: the rest of the app goes on around it.
     @Test func anUpdateLeavesTheSearchAsItIs() throws {
-        let settings = HiddenSettings(page())
+        let settings = HiddenSettings(page(searching: true))
         defer { settings.host.stop() }
         settings.enter(settings.fields[2])
         settings.write("azul")
         settings.press(VK_DOWN)
-        settings.update(page(chosen: "d"))
+        settings.update(page(chosen: "d", searching: true))
         #expect(settings.found == ["Bola azul", "Dado azul"] && settings.count == "2 de 4" && settings.focused == settings.list)
         settings.press(VK_UP)
         // Another control on the page, and the page is made again.
-        settings.update(Array(page(chosen: "d").prefix(2)) + page(chosen: "d").dropFirst(3))
+        settings.update(Array(page(chosen: "d", searching: true).prefix(2)) + page(chosen: "d", searching: true).dropFirst(3))
         #expect(settings.text(settings.fields[2]) == "azul" && settings.found == ["Bola azul", "Dado azul"] && settings.count == "2 de 4")
-        settings.update(page(words: ["Bola azul", "Dado azul", "Escada azul", "Folha"]))
+        settings.update(page(words: ["Bola azul", "Dado azul", "Escada azul", "Folha"], searching: true))
         #expect(settings.found == ["Bola azul", "Dado azul", "Escada azul"] && settings.count == "3 de 4")
         #expect(settings.heard().isEmpty)
     }
@@ -315,19 +325,19 @@ extension WindowsPillTests {
     }
 
     @Test func aNoticeTakesTheKeyboardToWhatItIsAbout() throws {
-        let settings = HiddenSettings(page())
+        let settings = HiddenSettings(page(searching: true))
         defer { settings.host.stop() }
-        settings.open([.window(title: "Configurações", at: "line18")] + page(), .voice)
+        settings.open([.window(title: "Configurações", at: "line18")] + page(searching: true), .voice)
         #expect(try settings.focused == settings.button("Linha 18"))
         var line = RECT(), window = RECT()
         GetWindowRect(try settings.button("Linha 18"), &line)
         GetWindowRect(settings.window, &window)
         #expect(line.top > window.top && line.bottom < window.bottom)
-        settings.open([.window(title: "Configurações", at: "nothing")] + page(), .providers)
+        settings.open([.window(title: "Configurações", at: "nothing")] + page(searching: true), .providers)
         #expect(settings.text(settings.fields[0]) == "uma\r\nduas", "the page, at least")
-        settings.update([.window(title: "Configurações", at: "name")] + page(text: "outro"))
+        settings.update([.window(title: "Configurações", at: "name")] + page(text: "outro", searching: true))
         #expect(settings.focused == settings.fields[2], "what the person did can take it elsewhere too")
-        settings.update([.window(title: "Configurações")] + page(text: "mais um"))
+        settings.update([.window(title: "Configurações")] + page(text: "mais um", searching: true))
         #expect(settings.focused == settings.fields[2])
         #expect(settings.heard().isEmpty)
     }
@@ -388,9 +398,9 @@ extension WindowsPillTests {
         return grip
     }
 
-    /// The steps of the way to a place, without the clock.
+    /// The steps of the way to a place, without the clock. Not by way of a control: the page may be being made again right now, and have none.
     private func settleRows(_ settings: HiddenSettings) {
-        guard let page = settings.grips.first.flatMap({ GetParent($0) }) else { return }
+        guard let page = settings.pageWindow else { return }
         for _ in 0..<60 { SendMessageW(page, UINT(WM_TIMER), 1, 0) }
         settings.settle()
     }

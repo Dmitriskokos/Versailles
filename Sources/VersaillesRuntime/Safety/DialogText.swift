@@ -49,6 +49,8 @@ enum DialogText {
             }
             return nil
         }
+        // Another reading numbers all again, except the control it was read around: what holds it is what this one says.
+        let element = element.map { byID[$0.id] ?? $0 }
         guard let dialog = element.flatMap({ item in dialogs.last { holders(of: item, in: $0) != nil } })
             ?? (element?.parent == nil || element?.isFocused == true ? dialogs.last : nil) else { return nil }
         let hasChildren = snapshot.elements.contains { $0.parent == dialog.id }
@@ -60,7 +62,7 @@ enum DialogText {
     private static func words(of elements: [ScreenElement], leavingOut written: Set<String> = []) -> String? {
         let words = elements.flatMap { [$0.title, $0.label, $0.value] }.compactMap { $0 }.filter { !$0.isEmpty }
         var seen = written
-        let text = words.filter { seen.insert($0).inserted }.joined(separator: " ")
+        let text = words.filter { seen.insert($0).inserted }.joined(separator: " \n")
         return text.isEmpty ? nil : String(text.prefix(limit))
     }
 
@@ -99,21 +101,48 @@ enum DialogText {
         return before.indices.allSatisfy { index in
             if before[index] == now[index] { return true }
             let next = index + 1 < now.count ? now[index + 1] : ""
-            if let one = seconds(before[index], before: next), let other = seconds(now[index], before: next) { return abs(one - other) <= most }
+            if let one = time(before[index], before: next), let other = time(now[index], before: next) {
+                switch (one, other) {
+                case let (.seconds(a), .seconds(b)):
+                    return abs(a - b) <= most
+                case let (.pair(a), .pair(b)):
+                    // A scheduled time belongs to the question. Only a countdown or a clock ticks.
+                    let previous = index > 0 ? before[index - 1].lowercased().trimmingCharacters(in: .punctuationCharacters) : ""
+                    if b < a {
+                        guard before[index].contains(":"), now[index].contains(":"),
+                              !["às", "das", "da", "de", "at", "from", "until", "até", "the", "to"].contains(previous) else { return false }
+                        let drift = Duration.seconds(a - b) - elapsed
+                        return drift >= .seconds(-5) && drift <= .seconds(5)
+                    }
+                    let remaining = ["restam", "resta", "faltam", "falta", "restante", "remaining", "em", "in"].contains(previous)
+                        || ["left", "remaining"].contains(next.lowercased().trimmingCharacters(in: .punctuationCharacters))
+                    if before[index].contains(":"), remaining { return b == a }
+                    guard before.count == 1 || ["são", "agora", "hora", "now", "time", "it's", "it’s"].contains(previous) else { return false }
+                    // A minute boundary can fall between readings even a second apart.
+                    return b - a <= (most + 59) / 60
+                default:
+                    return false
+                }
+            }
             // "2 segundos", "1 segundo".
-            guard index > 0, seconds(before[index - 1], before: before[index]) != nil else { return false }
+            guard index > 0, time(before[index - 1], before: before[index]) != nil else { return false }
             return unit(before[index]) != nil && unit(before[index]) == unit(now[index])
         }
     }
 
-    /// How many seconds a word of a countdown or of a clock is: "0:12", "14h32", "12s", or "12" before "segundos".
-    private static func seconds(_ word: String, before next: String) -> Int? {
+    private enum Time {
+        case seconds(Int)
+        case pair(Int) // "14:10" can be hours and minutes or minutes and seconds.
+    }
+
+    private static func time(_ word: String, before next: String) -> Time? {
         let word = word.trimmingCharacters(in: .alphanumerics.inverted).lowercased()
-        if let count = Int(word), count >= 0 { return unit(next).map { count * $0 } }
-        if word.hasSuffix("s"), let count = Int(word.dropLast()), count >= 0 { return count }
+        if let count = Int(word), count >= 0 { return unit(next).map { .seconds(count * $0) } }
+        if word.hasSuffix("s"), let count = Int(word.dropLast()), count >= 0 { return .seconds(count) }
         let parts = word.split(omittingEmptySubsequences: false, whereSeparator: ":h".contains).map { Int($0) }
         guard (2...3).contains(parts.count), parts.dropFirst().allSatisfy({ $0.map((0..<60).contains) == true }), let first = parts[0], first >= 0 else { return nil }
-        return parts.dropFirst().reduce(first) { $0 * 60 + ($1 ?? 0) }
+        let value = parts.dropFirst().reduce(first) { $0 * 60 + ($1 ?? 0) }
+        return parts.count == 2 ? .pair(value) : .seconds(value)
     }
 
     /// The seconds in a unit of time.
@@ -128,13 +157,19 @@ enum DialogText {
     /// Whether `element` is inside a dialog, a sheet or a popover of `snapshot`.
     static func holds(_ element: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
         let byID = Dictionary(snapshot.elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var parent = element.parent
+        var parent = (byID[element.id] ?? element).parent
         for _ in 0..<snapshot.elements.count {
             guard let holder = parent.flatMap({ byID[$0] }) else { return false }
             if isDialog(holder) { return true }
             parent = holder.parent
         }
         return false
+    }
+
+    /// The innermost dialog around `button` and all that is in it, in reading order. Nil when it is in none.
+    static func contents(around button: ScreenElement, in snapshot: AccessibilitySnapshot) -> [ScreenElement]? {
+        guard holds(button, in: snapshot) else { return nil }
+        return dialog(around: button, in: snapshot) { _ in true }.map { [$0.itself] + $0.inside.map(\.item) }
     }
 
     static func isDialog(_ element: ScreenElement) -> Bool {

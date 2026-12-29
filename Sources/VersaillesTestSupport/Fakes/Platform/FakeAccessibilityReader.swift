@@ -29,6 +29,7 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
         var snapshots: [AccessibilitySnapshot]
         var frontmost: AppRef?
         var actions: [RecordedAccessibilityAction] = []
+        var changeRefusal: (any Error)?
         var selectable: Set<ElementID> = []
         var queries: [AccessibilityQuery] = []
         var announcesChanges: Bool?
@@ -37,6 +38,8 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
         var selections: [ElementID: ElementSelection] = [:]
         var textFields: [ScreenElement]?
         var askedAgain: [ElementID] = []
+        var resolutions = 0
+        var windows: (@Sendable (Point) -> WindowReached?)?
     }
 
     private let state: LockedState<State>
@@ -103,6 +106,15 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
         state.withValue { $0.queries }
     }
 
+    /// What `windowReached(at:)` answers; nil by default, as a reader that cannot tell.
+    public func setWindows(_ windows: @escaping @Sendable (Point) -> WindowReached?) {
+        state.withValue { $0.windows = windows }
+    }
+
+    public func windowReached(at point: Point) async -> WindowReached? {
+        state.withValue { $0.windows }?(point)
+    }
+
     /// What `observesChanges` answers; nil by default, as a reader that cannot tell.
     public func setAnnouncesChanges(_ value: Bool?) {
         state.withValue { $0.announcesChanges = value }
@@ -157,6 +169,16 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
         }
     }
 
+    /// The default answer, counted.
+    public func frontmostResolution() async throws -> FrontmostResolution {
+        let answer: FrontmostResolution = try await frontmostApplication().map { .external($0) } ?? .unknown
+        state.withValue { $0.resolutions += 1 }
+        return answer
+    }
+
+    /// How many times `frontmostResolution()` has been answered: a test changes what is in front only after that.
+    public var resolutionsAnswered: Int { state.withValue { $0.resolutions } }
+
     public func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot {
         try state.withValue { value in
             value.queries.append(query)
@@ -195,7 +217,8 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
                 truncated: base.truncated || truncatedByCount,
                 focusedElement: base.focusedElement.flatMap { focused in
                     elements.contains { $0.id == focused } ? focused : nil
-                }
+                },
+                pageFingerprint: base.pageFingerprint
             )
         }
     }
@@ -230,6 +253,11 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
         }
     }
 
+    /// Makes every change (press, value, selection, focus) throw `error`, with nothing changed or recorded.
+    public func refuseChanges(with error: any Error) {
+        state.withValue { $0.changeRefusal = error }
+    }
+
     public func perform(_ actionName: String, on element: ElementID) async throws {
         try record(.init(kind: .perform, element: element, value: actionName), element: element)
     }
@@ -246,6 +274,7 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
 
     /// Marks the element selected in every scripted snapshot, and its siblings not, as a single-selection list.
     public func select(_ element: ElementID) async throws {
+        if let refusal = state.withValue({ $0.changeRefusal }) { throw refusal }
         guard state.withValue({ $0.selectable.contains(element) }) else {
             throw VersaillesError.unsupported("Element \(element.rawValue) cannot be selected")
         }
@@ -296,6 +325,7 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
 
     private func record(_ action: RecordedAccessibilityAction, element: ElementID) throws {
         try state.withValue { value in
+            if let refusal = value.changeRefusal { throw refusal }
             var matchedElement: ScreenElement?
             for snapshot in value.snapshots {
                 if let match = snapshot.elements.first(where: { $0.id == element }) {

@@ -25,6 +25,11 @@ struct SystemWordsTests {
         #expect(MacWords.found(in: "Abra o Prompt de Comando (Command Prompt).").isEmpty, "a name of Windows's own")
     }
 
+    @Test func noQuestionOfTheSystemIsWaitedForOnWindows() {
+        let documents = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents")
+        #expect(PermissionWait.folder(of: .openURL(documents), on: .windows) == nil)
+    }
+
     @Test(arguments: languages) func whatIsSaid(languages: [String]) {
         var said = [
             SpokenMessages.needsTextModel(preferredLanguages: languages, on: .windows),
@@ -39,7 +44,7 @@ struct SystemWordsTests {
             SpokenMessages.stoppedHalfway(preferredLanguages: languages, on: .windows),
             SpokenMessages.stoppedHalfway(isSpoken: true, preferredLanguages: languages, on: .windows),
         ]
-        let problems: [SpokenMessages.DecisionProblem] = [.notConfigured, .localMode, .timedOut, .rateLimited, .refusedKey, .failed]
+        let problems: [SpokenMessages.DecisionProblem] = [.notConfigured, .unreadableKey(.keychainUnavailable(code: 1312)), .localMode, .timedOut, .rateLimited, .refusedKey, .serverDown, .failed]
             + OpenCodeRefusal.allCases.map(SpokenMessages.DecisionProblem.openCode)
         said += problems.map { SpokenMessages.decisionUnavailable($0, preferredLanguages: languages, on: .windows) }
         said.append(SpokenMessages.reconnectQuebraGalho(preferredLanguages: languages, on: .windows))
@@ -50,6 +55,9 @@ struct SystemWordsTests {
         said += WindowPlace.allCases.map { SpokenMessages.windowNotPlaced($0, preferredLanguages: languages) }
         let failures: [any Error] = [
             VersaillesError.timeout, VersaillesError.http(status: 401, bodyPreview: ""), VersaillesError.http(status: 404, bodyPreview: ""),
+            VersaillesError.http(status: 400, bodyPreview: "context_length_exceeded"),
+            VersaillesError.http(status: 400, bodyPreview: "content_policy_violation"),
+            VersaillesError.http(status: 400, bodyPreview: "enforced_spend_limit_reached"),
             VersaillesError.http(status: 503, bodyPreview: ""), VersaillesError.providerUnavailable("teste"),
             VersaillesError.decoding("teste"), VersaillesError.invalidInput("teste"), ClaudeCodeError.signInRequired,
         ]
@@ -117,6 +125,7 @@ struct SystemWordsTests {
             WakeSettingsText.explanation(preferredLanguages: languages, on: .windows),
             WakeSettingsText.downloading(0.5, preferredLanguages: languages, on: .windows),
             WakeSettingsText.voiceTooLow(preferredLanguages: languages, on: .windows),
+            WakeSettingsText.followUpExplanation(seconds: 60, preferredLanguages: languages, on: .windows),
         ]
         for reason in WakeUnavailability.allCases {
             for locale in ["pt-BR", "en-US"] {
@@ -158,6 +167,11 @@ struct SystemWordsTests {
         expectNoMacWords(shown)
     }
 
+    @Test(arguments: OnboardingLocale.allCases) func theLastStepSaysTheSameWhereTheShortcutIsHeld(locale: OnboardingLocale) {
+        let mac = OnboardingStrings.stepBody(.completed, locale: locale, on: .mac)
+        #expect(OnboardingStrings.stepBody(.completed, locale: locale, on: .linux) == mac)
+        #expect(OnboardingStrings.stepBody(.completed, locale: locale, on: .windows) == mac)
+    }
 
     @Test func windowsWelcomePermissionsStepAsksOnlyForTheMicrophone() {
         let pt = OnboardingStrings.stepBody(.permissions, locale: .ptBR, on: .windows)
@@ -179,15 +193,67 @@ struct SystemWordsTests {
             == "Para usar a sua assinatura do Claude, aceite antes o aviso em Ajustes › Provedores.")
     }
 
+    @Test(arguments: [(HostSystem.mac, "abre o Notas", "open Notes"), (.windows, "abre o Bloco de Notas", "open Notepad"),
+                      (.linux, "abre o Editor de Texto", "open Text Editor")])
+    func theSimpleCommandOfTheExampleOpensAnAppThatIsThere(_ system: HostSystem, _ portuguese: String, _ english: String) {
+        #expect(DecisionKeyHelp.text(.key, preferredLanguages: ["pt-BR"], on: system).contains("“\(portuguese)”"))
+        #expect(DecisionKeyHelp.text(.key, preferredLanguages: ["en-US"], on: system).contains("“\(english)”"))
+    }
+
+    @Test func a404DoesNotClaimTheModelDoesNotExist() {
+        let notFound = VersaillesError.http(status: 404, bodyPreview: "")
+        let pt = SpokenMessages.textModelFailure(notFound, preferredLanguages: ["pt-BR"], on: .mac)
+        let en = SpokenMessages.textModelFailure(notFound, preferredLanguages: ["en-US"], on: .mac)
+        #expect(pt == "O provedor não achou esse modelo nem esse endereço. Confira os dois em Ajustes › Provedores.")
+        #expect(en == "The provider couldn't find that model or address. Check both in Settings › Providers.")
+        #expect(SpokenMessages.textModelFailure(notFound, preferredLanguages: ["pt-BR"], on: .windows)
+            == "O provedor não achou esse modelo nem esse endereço. Confira os dois em Configurações › Provedores.")
+    }
+
     @Test func windowsLocalModeOnlyDoesNotSendToTheDecisionGroup() {
         let pt = SpokenMessages.localModeOnly(preferredLanguages: ["pt-BR"], on: .windows)
         let en = SpokenMessages.localModeOnly(preferredLanguages: ["en-US"], on: .windows)
         #expect(pt == "O modo local só faz comandos simples. Desligue-o em Configurações › Provedores.")
         #expect(en == "Local mode only runs simple commands. Turn it off in Settings › Providers.")
+        #expect(SpokenMessages.localModeOnly(preferredLanguages: ["pt-BR"], on: .linux) == pt)
+        #expect(SpokenMessages.localModeOnly(preferredLanguages: ["en-US"], on: .linux) == en)
         #expect(SpokenMessages.localModeOnly(preferredLanguages: ["pt-BR"], on: .mac)
             == "O modo local só faz comandos simples. Desligue-o em Ajustes › Provedores › Decisão.")
         #expect(SpokenMessages.localModeOnly(preferredLanguages: ["en-US"], on: .mac)
             == "Local mode only runs simple commands. Turn it off in Settings › Providers › Decision.")
+    }
+
+    @Test(arguments: [
+        (HostSystem.mac, "em Ajustes do Sistema, Privacidade e Segurança.", "in System Settings, Privacy & Security."),
+        (.windows, "em Configurações do Windows, Privacidade e segurança, Microfone.", "in Windows Settings, Privacy & security, Microphone."),
+        (.linux, "em Configurações, Som, Dispositivo de entrada.", "in Settings, Sound, Input Device."),
+    ])
+    func theListeningSaysWhereTheMicrophoneIsInEachSystem(_ system: HostSystem, _ portuguese: String, _ english: String) {
+        #expect(WakeSettingsText.unavailable(.microphonePermission, preferredLanguages: ["pt-BR"], on: system).hasSuffix(portuguese))
+        #expect(WakeSettingsText.unavailable(.microphonePermission, preferredLanguages: ["en-US"], on: system).hasSuffix(english))
+    }
+
+    @Test(arguments: WakeUnavailability.allCases) func whyLinuxDoesNotListenNamesNoOtherSystem(_ reason: WakeUnavailability) {
+        for languages in [["pt-BR"], ["en-US"]] {
+            let shown = [
+                WakeSettingsText.unavailable(reason, preferredLanguages: languages, on: .linux),
+                WakeSettingsText.notListening(reason, preferredLanguages: languages, on: .linux),
+                WakeSettingsText.notListeningDetail(reason, preferredLanguages: languages, on: .linux),
+            ]
+            for text in shown {
+                #expect(!["Windows", "Mac", "macOS", "Apple"].contains { text.contains($0) }, "\(text)")
+            }
+        }
+    }
+
+    @Test(arguments: [
+        (HostSystem.mac, "falta permitir o microfone", "precisa do macOS 26"),
+        (.windows, "falta permitir o microfone", "precisa de um Windows mais novo"),
+        (.linux, "falta um microfone", "precisa de um sistema mais novo"),
+    ])
+    func theMenuSaysWhyInTheWordsOfEachSystem(_ system: HostSystem, _ microphone: String, _ newer: String) {
+        #expect(WakeSettingsText.notListening(.microphonePermission, preferredLanguages: ["pt-BR"], on: system) == "Não estou ouvindo: " + microphone)
+        #expect(WakeSettingsText.notListening(.requiresNewerSystem, preferredLanguages: ["pt-BR"], on: system) == "Não estou ouvindo: " + newer)
     }
 
     @Test func microphonePermissionNamesTheMicrophonePageAndLowercaseWordInBothSystems() {
@@ -201,6 +267,17 @@ struct SystemWordsTests {
             == "Microphone permission is off. Turn it on in System Settings › Privacy & Security › Microphone.")
         #expect(VoiceProblem.permissionMissing(.inputMonitoring).message(preferredLanguages: ["pt-BR"], on: .mac)
             == "Falta a permissão de Monitoração de Entrada. Ative em Ajustes do Sistema › Privacidade e Segurança.")
+    }
+
+    @Test func theRecoverableDeleteNamesEachSystemBinInPortuguese() {
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .ptBR, on: .mac) == "Mover para o Lixo")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .ptBR, on: .windows) == "Mover para a Lixeira")
+        #expect(ConfirmationPreferencesStrings.example(.deleteRecoverably, locale: .ptBR, on: .mac)
+            == "Ex.: mandar um arquivo ou um e-mail para o Lixo.")
+        #expect(ConfirmationPreferencesStrings.example(.deleteRecoverably, locale: .ptBR, on: .windows)
+            == "Ex.: mandar um arquivo ou um e-mail para a Lixeira.")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .en, on: .mac) == "Move to Trash")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .en, on: .windows) == "Move to the Recycle Bin")
     }
 
     @Test func windowsClaudeSignInRequiredOffersTerminalOrPowerShell() {

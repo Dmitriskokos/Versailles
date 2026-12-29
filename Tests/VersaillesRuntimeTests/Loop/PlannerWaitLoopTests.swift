@@ -149,10 +149,12 @@ struct PlannerWaitLoopTests {
 
         #expect(await errorMessages(harness).isEmpty)
         #expect(try Self.waitsOnTheRealClock() == [
-            // Bounds how long the whole page is read; a reading that is done does not wait for it.
-            "SessionCoordinator.swift: try? await Task.sleep(for: limit)",
+            // Bounds how long a fast command waits to know whether this computer said it; a verdict that is in does not wait.
+            "ComputerVerdict.swift: try? await Task.sleep(for: limit)",
             // Listens for sound while a question waits for its answer: beside the loop, never between two actions.
-            "SpokenApproval.swift: while !Task.isCancelled, await self?.read() != nil { try? await Task.sleep(for: Self.interval) }",
+            // A sound probe that never returns cannot hold the question open forever.
+            "QuietWatch.swift: try? await Task.sleep(for: longestLook)",
+            "QuietWatch.swift: try? await Task.sleep(until: next, clock: .continuous)",
             // The real clock behind the model's waits, plain and on time, which the test above replaces.
             "TextModelWait.swift: sleep: { try await Task.sleep(until: $0, clock: .continuous) },",
             "TextModelWait.swift: sleepOnTime: { try await Task.sleep(until: $0, tolerance: .milliseconds(2), clock: .continuous) }",
