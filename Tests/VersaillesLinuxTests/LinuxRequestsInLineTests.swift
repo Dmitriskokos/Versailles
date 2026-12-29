@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesPlatform
-import VersaillesRuntime
+@testable import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesLinux
 
@@ -20,10 +20,13 @@ private actor Spoken: WindowsRequestVoice {
     func setManualEndpointing(_ manual: Bool) async {}
     func finishUtterance() async {}
     /// `partial`: with a pause after it, and the end still to come.
-    nonisolated func say(_ text: String, partial: Bool = false) {
+    nonisolated func say(_ text: String, partial: Bool = false, at host: UInt64? = nil, measured: MeasuredVoice? = nil) {
         let now = Date()
-        heard.yield(.transcript(Transcript(id: UUID(), text: text, isFinal: !partial, locale: "pt-BR", startedAt: now, updatedAt: now,
-                                           providerID: "teste", endsSegment: partial)))
+        var said = Transcript(id: UUID(), text: text, isFinal: !partial, locale: "pt-BR", startedAt: now, updatedAt: now,
+                              providerID: "teste", endsSegment: partial)
+        if let host { said.wordTimes = [host, host] }
+        said.measured = measured
+        heard.yield(.transcript(said))
         if !partial { heard.yield(.endpointReached) }
     }
 }
@@ -108,7 +111,7 @@ private struct AsksToOpen: StepGate {
         return .confirm(
             request: ConfirmationRequest(id: UUID(), summary: "Abrir?", risk: .medium, step: step, expiresAt: Date().addingTimeInterval(3600)),
             evaluation: SafetyEvaluation(verdict: .confirm, risk: .medium, reasons: [], summary: "Abrir?", requiresPhysicalConfirmation: false,
-                                         voiceConfirmationAllowed: true, sessionRememberAllowed: false, voiceApproval: .alone))
+                                         voiceConfirmationAllowed: true, sessionRememberAllowed: false))
     }
 }
 
@@ -185,8 +188,22 @@ struct LinuxRequestsInLineTests {
     static let asking = "abre o editor"
     private static let first = "abre a pintura", second = "abre a calculadora", third = "abre as fotos", last = "abre o relógio"
 
+    private final class TestTime: @unchecked Sendable {
+        private let lock = NSLock()
+        private let origin = ContinuousClock.now
+        private var elapsed = Duration.zero
+        var now: ContinuousClock.Instant { lock.withLock { origin.advanced(by: elapsed) } }
+        var host: UInt64 { lock.withLock { 1_000_000_000_000 + UInt64(elapsed / .nanoseconds(1)) } }
+        func pass(_ duration: Duration) { lock.withLock { elapsed += duration } }
+        var source: TextModelWaitClock {
+            TextModelWaitClock(now: { self.now }, sleep: { deadline in
+                while self.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            }, leaps: true)
+        }
+    }
+
     private struct LineBench {
-        let requests = Requests(), steps = Steps(), microphone = Spoken(), overlay = Silent()
+        let requests = Requests(), steps = Steps(), microphone = Spoken(), overlay = Silent(), time = TestTime()
         let voice: CalledVoiceIO, session: SessionCoordinator, live: WindowsLiveSpeech
         private let hearing: Task<Void, Never>
 
@@ -196,8 +213,10 @@ struct LinuxRequestsInLineTests {
             let session = SessionCoordinator(
                 dependencies: .init(router: requests, gate: AsksToOpen(), executor: steps, observer: Desktop(), voice: voice, overlay: overlay,
                                     journal: ActionJournal(), eventBus: EventBus(), userActivity: activity,
+                                    hostTime: { [time] in time.host },
                                     keepsMicrophoneOnVoiceStop: { keepsTheMicrophone }),
-                configuration: .init(confirmationTimeout: .seconds(3600), silentMode: true), system: .linux)
+                configuration: .init(confirmationTimeout: .seconds(3600), silentMode: true), system: .linux,
+                timeSource: time.source)
             live = await WindowsLiveSpeech(over: voice, session: session, pill: overlay, grammar: { (FastPathEngine(), nil, nil) },
                                            isRequest: { _, _ in true }, frontmostApplication: { nil }, tell: { _ in })
             voice.live = live
@@ -215,7 +234,7 @@ struct LinuxRequestsInLineTests {
                     } else {
                         await session.handleVoiceEvent(event)
                     }
-                    await voice.live?.handedOver()
+                    await voice.live?.handedOver(words.id)
                 }
             }
             (self.voice, self.session) = (voice, session)
@@ -352,7 +371,8 @@ struct LinuxRequestsInLineTests {
         bench.microphone.say(Self.third)
         await bench.inLine(2)
         #expect(await bench.session.hasPendingConfirmation)
-        bench.microphone.say(answer)
+        bench.time.pass(.seconds(1))
+        bench.microphone.say(answer, at: bench.time.host, measured: .room)
         #expect(await bench.ends(with: Self.third) == [Self.asking, Self.second, Self.third])
         #expect(await bench.requests.asked == [Self.asking, Self.second, Self.third])
         #expect(await bench.steps.opened == opened)
@@ -443,5 +463,96 @@ struct LinuxRequestsInLineTests {
         #expect(await bench.ends(with: Self.last) == [Self.first, Self.last])
         #expect(await bench.requests.asked == [Self.first, "Segue a Ana Luz.", Self.last])
         await bench.end()
+    }
+
+    // A final dropped by UnwrittenCall after live.takes returned false closes its handover so the next request still runs.
+    @Test func aDroppedFinalDoesNotBlockTheNextRequest() async {
+        let requests = Requests(), steps = Steps(), microphone = Spoken(), overlay = Silent()
+        let voice = CalledVoiceIO(microphone, isRequest: { _, _ in false })
+        let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
+        let session = SessionCoordinator(
+            dependencies: .init(router: requests, gate: AsksToOpen(), executor: steps, observer: Desktop(), voice: voice, overlay: overlay,
+                                journal: ActionJournal(), eventBus: EventBus(), userActivity: activity,
+                                keepsMicrophoneOnVoiceStop: { true }),
+            configuration: .init(confirmationTimeout: .seconds(3600), silentMode: true), system: .linux)
+        let live = await WindowsLiveSpeech(over: voice, session: session, pill: overlay, grammar: { (FastPathEngine(), nil, nil) },
+                                           isRequest: { _, _ in true }, frontmostApplication: { nil }, tell: { _ in })
+        voice.live = live
+        let hearing = Task { [events = voice.events] in
+            for await event in events {
+                guard case let .transcript(words) = event, words.isFinal else {
+                    await session.handleVoiceEvent(event)
+                    continue
+                }
+                if voice.wasTaken(words) {
+                    // It runs in the queue.
+                } else if let question = voice.question(of: words) {
+                    await session.handleAnswer(words, to: question)
+                } else {
+                    await session.handleVoiceEvent(event)
+                }
+                await voice.live?.handedOver(words.id)
+            }
+        }
+        await session.start(monitorVoice: false)
+        let names = WakePhraseDetector(settings: WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
+        let call = UnwrittenCall(names: names, isInTheSound: { true }, requestWithoutTheName: { $0.text == Self.last ? Self.last : nil })
+        await voice.press(by: .shortcut, unfinishedCall: call) { await session.beginListening() }
+        microphone.say("Vê-se a Ilhes.")
+        microphone.say(Self.last)
+        await requests.waitUntilDone(Self.last)
+        await pollWhile { await live.live.queueTask != nil }
+        #expect(await requests.done == [Self.last])
+        hearing.cancel()
+        await hearing.value
+        await session.stop()
+    }
+
+    // Cancelling `hear` closes an open handover so a queued request does not wait forever.
+    @Test func aCancelledHearClosesTheHandover() async throws {
+        let bench = try Bench(), overlay = Silent(), requests = Requests()
+        defer { bench.end() }
+        let (assembly, live) = try await makeAssembly(bench, overlay: overlay, router: requests)
+        let session = try #require(assembly.currentSession())
+        let voice = try #require(assembly.voiceOfTheSession)
+        let (events, _) = AsyncStream<VoiceEvent>.makeStream()
+        let hearing = Task { await assembly.hear(events, of: voice, for: session) }
+        let now = Date()
+        let dropped = Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "teste")
+        let next = Transcript(id: UUID(), text: Self.second, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "teste")
+        await live.opened(runsEarly: true, held: false)
+        #expect(await live.takes(dropped, soundPlaying: false, saidTo: nil) == false)
+        #expect(await live.takes(next, soundPlaying: false, saidTo: nil) == true)
+        hearing.cancel()
+        await hearing.value
+        await requests.waitUntilDone(Self.second)
+        await live.live.queueTask?.value
+        #expect(await requests.done == [Self.second])
+        await assembly.stop()
+    }
+
+    // Locking the screen before `whileItCounts` runs its body still closes the handover so a queued request runs.
+    @Test func aLockedFinalInHearClosesTheHandover() async throws {
+        let bench = try Bench(), overlay = Silent(), requests = Requests()
+        defer { bench.end() }
+        let (assembly, live) = try await makeAssembly(bench, overlay: overlay, router: requests)
+        let session = try #require(assembly.currentSession())
+        let voice = CalledVoiceIO(Spoken(), recognizer: HeardSinceTheLock(base: UnavailableSpeechToTextProvider(), presence: { nil }))
+        voice.live = live
+        let (events, input) = AsyncStream<VoiceEvent>.makeStream()
+        let hearing = Task { await assembly.hear(events, of: voice, for: session) }
+        let now = Date()
+        let dropped = Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "teste")
+        let next = Transcript(id: UUID(), text: Self.second, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "teste")
+        await live.opened(runsEarly: true, held: false)
+        #expect(await live.takes(dropped, soundPlaying: false, saidTo: nil) == false)
+        #expect(await live.takes(next, soundPlaying: false, saidTo: nil) == true)
+        input.yield(.transcript(dropped))
+        await requests.waitUntilDone(Self.second)
+        await live.live.queueTask?.value
+        #expect(await requests.done == [Self.second])
+        input.finish()
+        await hearing.value
+        await assembly.stop()
     }
 }

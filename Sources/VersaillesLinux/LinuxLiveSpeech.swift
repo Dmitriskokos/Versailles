@@ -20,6 +20,7 @@ extension WindowsSessionAssembly {
     /// The session does not read its voice (`start(monitorVoice: false)`): what ran before the end of a sentence is not run again, an answer
     /// is of the question that was there as it was said, and a question may open a microphone of its own.
     func hear(_ events: AsyncStream<VoiceEvent>, of voice: CalledVoiceIO, for coordinator: SessionCoordinator) async {
+        let live = voice.live
         for await event in events {
             guard case let .transcript(words) = event else {
                 await coordinator.handleVoiceEvent(event)
@@ -31,7 +32,9 @@ extension WindowsSessionAssembly {
                 continue
             }
             let (wasTaken, question) = (voice.wasTaken(words), voice.question(of: words))
+            var reached = false
             await voice.whileItCounts(words) {
+                reached = true
                 if voice.isConversing, StopPhrases.endsTheConversation(words.text) {
                     await endConversation(by: .voice)
                 } else if !wasTaken, let question {
@@ -46,11 +49,14 @@ extension WindowsSessionAssembly {
                     // begun with it, before the question.
                     await coordinator.endUtterance()
                 }
-                await voice.live?.handedOver()
+                await voice.live?.handedOver(words.id)
                 // "Para" ends "Which one?" too, with nothing running to stop.
                 if StopPhrases.stopsTheAssistant(words.text) { await coordinator.dropWhichOne() }
             }
+            // The screen locked before the body ran: close the handover so later requests never wait for it forever.
+            if !reached { await live?.hasArrived(words.id) }
         }
+        await live?.hasArrived()
     }
 
     /// The person sees what is understood as they speak. Not what a film says in the microphone that is open after a request.

@@ -395,7 +395,9 @@ extension WindowsSessionAssembly {
                 await requests.handle(event)
             }
             await conversation?.end()
+            let oldLive = called?.live
             called?.live = nil
+            await oldLive?.hasArrived()
         }
         let forwarding = source.map { source in
             Task { [eventBus] in
@@ -421,6 +423,7 @@ extension WindowsSessionAssembly {
         called.answers(.init(pending: { [weak coordinator] in await coordinator?.pendingQuestion },
                              isAnswer: { [weak coordinator] in await coordinator?.isAnswer($0) == true },
                              heard: { [weak coordinator] in await coordinator?.heard($0) }))
+        let live = called.live
         let hearing = Task { [weak self] in
             for await event in called.events {
                 if case let .transcript(words) = event, words.isFinal, called.isConversing, StopPhrases.endsTheConversation(words.text) {
@@ -441,11 +444,12 @@ extension WindowsSessionAssembly {
                 } else {
                     await coordinator.handleVoiceEvent(event)
                 }
-                if case let .transcript(words) = event, words.isFinal { await called.live?.handedOver() }
+                if case let .transcript(words) = event, words.isFinal { await called.live?.handedOver(words.id) }
                 // "Para" ends "Which one?" too, with nothing running to stop.
                 if case let .transcript(words) = event, words.isFinal, StopPhrases.stopsTheAssistant(words.text) { await coordinator.dropWhichOne() }
                 self?.stateLock.withLock { self?.voiceState.hearsForTheBar }?(event)
             }
+            await live?.hasArrived()
         }
         stateLock.withLock { voiceState.hearing = hearing }
     }

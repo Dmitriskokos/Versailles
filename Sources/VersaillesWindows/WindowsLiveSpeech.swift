@@ -48,7 +48,7 @@ final class WindowsLiveSpeech {
     private(set) var resuming: Task<Void, Never>?
     private(set) var finalCharacters = 0
     /// A whole sentence is on its way to the session, which knows of no request until it gets there.
-    private var handover: (arrival: Task<Void, Never>, arrived: AsyncStream<Void>.Continuation)?
+    private var handover: (id: UUID, arrival: Task<Void, Never>, arrived: AsyncStream<Void>.Continuation)?
 
     /// The pill goes on listening while a part of the sentence runs.
     private var pillStays = false
@@ -200,7 +200,7 @@ final class WindowsLiveSpeech {
                 (owesTheEnd, pillStays, kept) = (false, false, (nil, nil))
             }
             endSentence()
-            isOnItsWay()
+            isOnItsWay(for: final.id)
             return false
         }
         // Stopping waits for nothing, and nothing said before it starts any more. The session does the rest.
@@ -248,20 +248,21 @@ final class WindowsLiveSpeech {
         return live.queueTask != nil || handover != nil ? true : await session.hasRequest
     }
 
-    private func isOnItsWay() {
+    private func isOnItsWay(for id: UUID) {
         hasArrived()
         let (arrives, arrived) = AsyncStream<Void>.makeStream()
-        handover = (Task { for await _ in arrives {} }, arrived)
+        handover = (id, Task { for await _ in arrives {} }, arrived)
     }
 
-    private func hasArrived() {
-        handover?.arrived.finish()
+    func hasArrived(_ id: UUID? = nil) {
+        guard let current = handover, id == nil || current.id == id else { return }
+        current.arrived.finish()
         handover = nil
     }
 
     /// The session has a whole sentence. The person is done talking for it too: a question about it may open a microphone of its own.
-    func handedOver() async {
-        hasArrived()
+    func handedOver(_ id: UUID? = nil) async {
+        hasArrived(id)
         if preparesForSpeech { await endsUtterance() }
     }
 

@@ -360,7 +360,9 @@ extension WindowsSessionAssembly {
                 await tell(event)
             }
             await conversation?.end()
+            let oldLive = voice?.live
             voice?.live = nil
+            await oldLive?.hasArrived()
             await hearing
         }
     }

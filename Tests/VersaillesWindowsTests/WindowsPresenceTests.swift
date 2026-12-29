@@ -306,6 +306,49 @@ struct WindowsPresenceTests {
         await assembly.stop()
     }
 
+    /// With only the display off, the wake microphone closes and no new wake listening opens, while the session stays present.
+    @Test @MainActor func displayOffClosesWakeAndOpensNoNewListening() async {
+        let settings = WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"])
+        let openHarness = PresenceHarness()
+        let openAssembly = WindowsSessionAssembly(
+            secrets: InMemorySecretStore(),
+            microphone: AgentTestAudioInput(recording: AgentTestWAV(samples: [Int16](repeating: 0, count: 1_600))),
+            voicesFolder: folderWithNoVoices(),
+            presence: { openHarness.makePresence() }
+        )
+        var hooks = WindowsSessionAssembly.TestHooks()
+        hooks.recognizer = WindowsParakeetProvider(hear: { _ in "" }, reserve: nil)
+        openAssembly.use(hooks)
+        openAssembly.applyWakeNow(settings)
+        await openAssembly.start()
+        await pollWhile { !openAssembly.presenceForWake.isObserving || !openAssembly.tail.isKept }
+        #expect(openAssembly.tail.isKept)
+
+        openHarness.send(.displayOff)
+        #expect(!openAssembly.presenceForWake.isPresent)
+        await pollWhile { openAssembly.tail.isKept }
+        #expect(!openAssembly.tail.isKept)
+        #expect(await openAssembly.confirmSessionPresent())
+        await openAssembly.stop()
+
+        let darkHarness = PresenceHarness()
+        darkHarness.facts = .init(locked: false, onScreen: true, displayAsleep: true)
+        let darkAssembly = WindowsSessionAssembly(
+            secrets: InMemorySecretStore(),
+            microphone: AgentTestAudioInput(recording: AgentTestWAV(samples: [Int16](repeating: 0, count: 1_600))),
+            voicesFolder: folderWithNoVoices(),
+            presence: { darkHarness.makePresence() }
+        )
+        darkAssembly.use(hooks)
+        darkAssembly.applyWakeNow(settings)
+        await darkAssembly.start()
+        await pollWhile { !darkAssembly.presenceForWake.isObserving }
+        #expect(!darkAssembly.presenceForWake.isPresent)
+        #expect(!darkAssembly.tail.isKept)
+        #expect(await darkAssembly.confirmSessionPresent())
+        await darkAssembly.stop()
+    }
+
     /// Off, and only then: another name, or the same settings again, take nothing from the conversation.
     @Test @MainActor func turningTheNameOffForgetsWhatWasSaid() async {
         let harness = PresenceHarness()

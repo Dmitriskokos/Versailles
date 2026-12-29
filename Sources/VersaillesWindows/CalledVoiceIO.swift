@@ -222,7 +222,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         let final: Bool = if case let .transcript(transcript) = event { transcript.isFinal } else { false }
         let before = final ? lock.withLock { (next, talksOver, saidOver) } : nil
         guard let event = await pass(event) else { return [] }
-        return lock.withLock {
+        let forwarded = lock.withLock {
             guard var call = unfinishedCall else { return [event] }
             let forwarded = call.take(event)
             unfinishedCall = call
@@ -230,6 +230,9 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             if forwarded.isEmpty, let before { (next, talksOver, saidOver) = before }
             return forwarded
         }
+        // Dropped after `live.takes` returned false: nobody else will close its handover.
+        if forwarded.isEmpty, case let .transcript(said) = event, said.isFinal { await live?.hasArrived(said.id) }
+        return forwarded
     }
 
     private func pass(_ event: VoiceEvent) async -> VoiceEvent? {
