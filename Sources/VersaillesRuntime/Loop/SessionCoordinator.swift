@@ -1531,7 +1531,7 @@ public actor SessionCoordinator {
                 switch outcome {
                 case let .settled(settledRevision):
                     if let reason = dependencies.executor.outOfReach {
-                        await stopOutOfReach(reason, generation: generation)
+                        _ = await stopOutOfReach(reason, generation: generation)
                         return false
                     }
                     guard let fresh = try? await dependencies.observer.readNow() else {
@@ -4491,11 +4491,12 @@ public actor SessionCoordinator {
         do {
             let router = dependencies.router
             let contextSnapshot = routingContext
+            let routePrepared = preparedRoute
             let routeResult = try await personIntervention.runInterruptible(revision: routeRevision) {
                 try await router.route(
                     transcript: transcript,
                     context: contextSnapshot,
-                    preparedRoute: preparedRoute
+                    preparedRoute: routePrepared
                 )
             }
             switch routeResult {
@@ -7348,7 +7349,7 @@ public actor SessionCoordinator {
                 let nextIteration = iteration + 1
                 guard let (nextStream, nextTextInPrompt, nextRevision) = await nextPlannerStreamAfterIntervention(
                     transcript: transcript, nextIteration: nextIteration, executedSteps: executedSteps,
-                    turnDeadline: turnDeadline, generation: generation
+                    isUnaddressed: isUnaddressed, turnDeadline: turnDeadline, generation: generation
                 ) else { return }
                 iteration = nextIteration
                 roundReplanReason = nil
@@ -7817,7 +7818,7 @@ public actor SessionCoordinator {
                 case .intervened:
                     guard let (freshStream, freshTextInPrompt, freshRevision) = await nextPlannerStreamAfterIntervention(
                         transcript: transcript, nextIteration: nextIteration, executedSteps: executedSteps,
-                        turnDeadline: turnDeadline, generation: generation
+                        isUnaddressed: isUnaddressed, turnDeadline: turnDeadline, generation: generation
                     ) else { return }
                     iteration = nextIteration
                     roundReplanReason = nil
@@ -7919,7 +7920,7 @@ public actor SessionCoordinator {
     }
 
     private func nextPlannerStreamAfterIntervention(
-        transcript: Transcript, nextIteration: Int, executedSteps: Int,
+        transcript: Transcript, nextIteration: Int, executedSteps: Int, isUnaddressed: Bool,
         turnDeadline: ContinuousClock.Instant, generation: UInt64
     ) async -> (AsyncThrowingStream<PlannedStep, Error>, Bool, UInt64)? {
         while true {
@@ -8540,7 +8541,7 @@ public actor SessionCoordinator {
             of: step, on: resolvedElement, scroll: scroll, metadata: resolvedMetadata, dragged: dragged,
             pageDeadline: pageDeadline, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
             screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
-            asking: question, mayDecideAgain: mayDecideAgain, approved: approved)
+            asking: question, mayDecideAgain: mayDecideAgain, approved: approved, interventionRevision: stepRevision)
     }
 
     /// The second part of `runSingleStep`: what the step writes, what that takes the place of, and what a deleting key lands on.
@@ -8561,7 +8562,8 @@ public actor SessionCoordinator {
         next: NextRoundAhead?,
         asking question: String?,
         mayDecideAgain: Bool,
-        approved: AskedAboutSending?
+        approved: AskedAboutSending?,
+        interventionRevision stepRevision: UInt64
     ) async -> StepFlowResult {
         var step = step
         // 1a''. The order itself is never what is written: "chama de Viagem" gives a name, and "responde que eu topo" the words after it.
