@@ -64,6 +64,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Guards what is below.
     let stateLock = NSLock()
     var voiceState: VoiceState
+    /// Times the person opened listening by hand (shortcut or button): a stop late in closing does not close what came after it.
+    var handOpens = 0
     /// The grammar of the session there is.
     var fastPath: FastPathEngine?
     var test = TestHooks()
@@ -440,12 +442,18 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public func interrupt() async {
         stateLock.withLock { voiceState.wasTooLow = false }
         let stop = Date()
+        let handOpensAtStop = stateLock.withLock { handOpens }
         await currentSession()?.interrupt(source: .ui, saidAt: stop)
         // Between two requests of the line the session is at rest, and its stop would not reach the next one.
         if await stateLock.withLock { voiceState.called }?.live?.live.dropWhatWaits(saidUntil: stop) == true {
             await currentSession()?.interrupt(source: .ui, saidAt: stop)
         }
-        await closeEarlyCall()
-        await endTheWindow()
+        // The closing is for what was there at the stop: a press or button that began another listening goes on.
+        if stateLock.withLock({ handOpens == handOpensAtStop }) {
+            await closeEarlyCall()
+            await endTheWindow()
+        }
     }
+
+    func noteHandOpened() { stateLock.withLock { handOpens += 1 } }
 }

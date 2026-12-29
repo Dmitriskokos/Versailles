@@ -29,6 +29,8 @@ final class LinuxVoiceSession: Sendable {
         var waiting = 0, isTaken = true
         /// How many times the person closed what listens, or was about to.
         var closings = 0
+        /// Times a press or a button began listening: a stop waiting for the screen does not close what came after it.
+        var handOpens = 0
         /// ``closings`` as the shortcut went down, until its request begins.
         var keysDown: Int?
         /// The shortcut went down with somebody here, and did not come up yet.
@@ -138,6 +140,7 @@ final class LinuxVoiceSession: Sendable {
         defer { hold.isHeard() }
         return state.withLock {
             ($0.presses, $0.opening, $0.waiting) = ($0.presses + 1, $0.opening + 1, $0.waiting + 1)
+            $0.handOpens += 1
             tail?.beginAtThePress()
             guard tail == nil, let keysDown = $0.keysDown else { return $0.closings }
             $0.keysDown = nil
@@ -164,6 +167,8 @@ final class LinuxVoiceSession: Sendable {
     func opensWithin(_ limit: Duration) { state.withLock { $0.limit = limit } }
     var isOpening: Bool { state.withLock { $0.opening > 0 } }
     var presses: Int { state.withLock { $0.presses } }
+    /// How many hand openings there were, for a stop late in closing.
+    var handOpens: Int { state.withLock { $0.handOpens } }
 
     /// The person closed the bar, typed or asked it to stop: what is still opening is not to listen.
     func closes() { state.withLock { $0.closings += 1 } }
@@ -621,17 +626,18 @@ extension WindowsSessionAssembly {
 
     private func close(_ test: (any AudioInput)?) async {
         let stop = Date()
+        // Immediate, before the stop waits for the screen or the request: what was said is forgotten even when that takes time.
+        forgetSound()
+        recentRequest.conversation.personLeft()
+        recentRequest.forget()
         // The extension turned off gets here too, and is not called a lock.
         await currentSession()?.interrupt(for: nil, saidAt: stop)
         // Between two requests of the line the session is at rest, and its stop would not reach the next one.
         if await voiceOfTheSession?.live?.live.dropWhatWaits(saidUntil: stop) == true {
             await currentSession()?.interrupt(for: nil, saidAt: stop)
         }
-        forgetSound()
         await test?.stop()
         await cancelSpokenTestListening(forRequest: true)
-        recentRequest.conversation.personLeft()
-        recentRequest.forget()
         voiceOfTheSession?.endConversation()
         await tellTheNameOfTheLock()
         await stateLock.withLock { stopListener }?.close()
