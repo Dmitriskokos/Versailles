@@ -115,7 +115,9 @@ struct StepScreen: Sendable {
         context.again = again
         var step = ActionStep(id: UUID(), action: action, origin: origin)
         step.replacesFieldText = replaces
-        switch await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).evaluate(step: step, context: context) {
+        // Invented screens use small hardcoded PIDs; clear `pids` so they cannot collide with the test runner's OS PID.
+        switch await SafetyStepGate(ownProcessIdentity: AgentProcessIdentity(pids: []),
+                                    preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).evaluate(step: step, context: context) {
         case .allow: return .runs
         case let .confirm(request, _, _, _): return .asks(request.summary, drawn: request.onScreen)
         case .block: return .blocks
@@ -129,7 +131,8 @@ struct StepScreen: Sendable {
             speaker: speaker, isWebPage: isPage)
         context.again = again
         let step = ActionStep(id: UUID(), action: .typeText(text: "\n", into: .focused), rationale: ActionStep.directWriteRationale, origin: .planner)
-        return await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).lineBreaks(typedBy: step, context: context)
+        return await SafetyStepGate(ownProcessIdentity: AgentProcessIdentity(pids: []),
+                                    preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).lineBreaks(typedBy: step, context: context)
     }
 
     func with(_ change: (inout StepScreen) -> Void) -> StepScreen {
