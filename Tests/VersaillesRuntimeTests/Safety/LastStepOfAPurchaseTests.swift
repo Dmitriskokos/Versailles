@@ -94,7 +94,7 @@ struct LastStepOfAPurchaseTests {
             sensitiveFlows: control.flows.union(screen.isMessaging ? [.messaging] : []), userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: isPage)
         context.linkAddress = screen.address.flatMap(URL.init(string:))
         let around = screen.again.map { reading($0.map { ($0, 40) }) }
-        let gate = SafetyStepGate(
+        let gate = SafetyStepGate.forTests(
             taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)),
             readAround: { _ in around })
         let action = screen.isReturn ? Action.pressing("return") : .performElementAction(ElementID(rawValue: "1/b"), name: "AXPress")

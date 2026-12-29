@@ -19,7 +19,7 @@ struct LinuxDialogsTests {
     }
 
     private func decision(_ action: Action, on snapshot: AccessibilitySnapshot, said: String?, system: HostSystem = .linux) async -> StepGateDecision {
-        await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).evaluate(
+        await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).evaluate(
             step: ActionStep(id: UUID(), action: action, origin: .planner),
             input: SafetyStepGateInput(snapshot: snapshot, focusedApp: snapshot.app, now: now, userRequestText: said))
     }

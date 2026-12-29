@@ -85,7 +85,7 @@ struct PaidFollowTests {
                     case let .continuous(request, _): return .continuous(request)
                     }
                 }),
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: executor, observer: page, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 mediaPlayback: Silence()),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)),

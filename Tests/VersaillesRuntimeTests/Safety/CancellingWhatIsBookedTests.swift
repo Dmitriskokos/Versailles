@@ -7,7 +7,7 @@ import VersaillesCore
 @Suite("To cancel what is booked is no way out of a dialog")
 struct CancellingWhatIsBookedTests {
     private func runs(_ label: String, _ said: String, _ speaker: RequestSpeaker, origin: ActionOrigin = .fastPath) async -> Bool {
-        let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.default))
+        let gate = SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.default))
         let context = StepGateContext(
             snapshot: PostScreens.screen("Início", [PostScreens.button("b", label, at: 20, 300)]), focusedApp: PostScreens.app, screenTextInPrompt: origin == .planner,
             url: URL(string: "https://site.example/inicio"), userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: true)

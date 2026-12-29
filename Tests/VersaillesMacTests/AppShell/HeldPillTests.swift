@@ -176,7 +176,7 @@ struct HeldPillTests {
         let box = ControllerBox()
         let session = SessionCoordinator(dependencies: .init(
             router: await RoutingServices(registry: ProviderRegistry(), applications: catalog).makeRouter(),
-            gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: ActionExecutor(
+            gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: ActionExecutor(
                 input: FakeInputDriver(), applications: apps,
                 accessibility: FakeAccessibilityReader(), applicationResolver: catalog, clock: RecordingClock()),
             observer: ScreenObserver(accessibilityReader: FakeAccessibilityReader(snapshots: [

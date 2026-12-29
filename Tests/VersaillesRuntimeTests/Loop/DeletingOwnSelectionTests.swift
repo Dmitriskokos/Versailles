@@ -69,7 +69,7 @@ private final class OpenWindow: Sendable {
         coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: FakeTurnRouter(routeHandler: { _, _ in .planner(stream: next()) }, continueHandler: { _, _ in next() }),
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: ActionExecutor(input: input, applications: FakeApplicationController(), accessibility: reader),
                 observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: journal, eventBus: EventBus()),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(50)),

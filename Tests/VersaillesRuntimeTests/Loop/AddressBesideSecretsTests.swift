@@ -13,7 +13,7 @@ struct AddressBesideSecretsTests {
         let link = LoopTestFixtures.step(.openURL(try #require(URL(string: "https://c.example/?x=Xk9mP2vQ7z"))), origin: .planner)
         let plain = LoopTestFixtures.step(.openURL(try #require(URL(string: "https://c.example/"))), origin: .planner)
         let decisions = Decisions()
-        let gate = SafetyStepGate()
+        let gate = SafetyStepGate.forTests()
         let harness = LoopTestHarness(
             observer: FakeObserver(),
             router: FakeTurnRouter { transcript, _ in .local(steps: transcript.text == "segundo" ? [plain, link] : [], spokenReply: nil) },

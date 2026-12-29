@@ -32,7 +32,7 @@ enum GateScreen {
                                      focusedElement: elements.first(where: \.isFocused)?.id)
     }
 
-    static func gate() -> SafetyStepGate { SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()) }
+    static func gate() -> SafetyStepGate { SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()) }
 
     static func decide(_ line: String, _ app: App, _ nodes: [Node], request: String, gate: SafetyStepGate = gate(),
                        turn: UUID = UUID(), clipboard: String? = "texto comum", address: String? = nil) async throws -> String {

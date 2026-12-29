@@ -108,7 +108,7 @@ struct AnswerByVoiceTests {
             coordinator = SessionCoordinator(
                 dependencies: .init(
                     router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream(steps.map { .action($0) } + [.control(.done)])) },
-                    gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
+                    gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                     observer: observer, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                     gateContextEnrichmentProvider: injection.map(Enrichment.init), stopListener: listener, mediaPlayback: playback,
                     soundSilencer: silencer, measureVoice: { _, times, _ in

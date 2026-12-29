@@ -352,7 +352,7 @@ private final class GateAndMeanwhile: StepGate, @unchecked Sendable {
     private var judged = 0
     private let changes: [Int: @Sendable () -> Void]
     init(_ changes: [Int: @Sendable () -> Void], on system: HostSystem) {
-        (self.changes, gate) = (changes, SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system))
+        (self.changes, gate) = (changes, SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system))
     }
 
     func evaluate(step: ActionStep, context: StepGateContext) async -> StepGateDecision {
@@ -1689,7 +1689,7 @@ struct ItemDeletionTests {
             var screen = spreadsheet(chosen: chosen)
             let cell = try #require(screen.elements.first { $0.id.rawValue == target })
             let context = StepGateContext(snapshot: screen, focusedApp: screen.app, resolvedElement: cell, userRequestText: "apaga o valor das células B2, B3 e B4")
-            let step = LoopTestFixtures.step(.press(try KeyCombo(key: key))), gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+            let step = LoopTestFixtures.step(.press(try KeyCombo(key: key))), gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
             if case .allow = await gate.evaluate(step: step, context: context) { #expect(goes, "\(target) \(key)") } else { #expect(!goes, "\(target) \(key)") }
             // In an application that is not known for its spreadsheets nobody knows what goes.
             screen.app = ListWindow.unknown

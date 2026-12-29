@@ -239,7 +239,7 @@ private struct Person {
     var rules: RequestAtAPause { RequestAtAPause(fastPath: world.fastPath, applicationNames: { World.apps.snapshot().map(\.displayName) }, locale: locale) }
 
     private var gate: any StepGate {
-        guard answer != nil else { return SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()) }
+        guard answer != nil else { return SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()) }
         return FakeStepGate { step, _ in
             .confirm(request: ConfirmationRequest(id: UUID(), summary: "Confirma?", risk: .medium, step: step, expiresAt: Date().addingTimeInterval(60)))
         }

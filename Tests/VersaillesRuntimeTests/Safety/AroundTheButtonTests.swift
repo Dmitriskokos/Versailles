@@ -24,7 +24,7 @@ struct AroundTheButtonTests {
         context.linkAddress = link.flatMap { URL(string: $0) }
         context.resolvedElement = found
         let store = InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: before, asksWithoutShortcut: asks))
-        return await SafetyStepGate(preferencesStore: store, readAround: readAround).evaluate(step: LoopTestFixtures.step(action, origin: origin), context: context) == .allow
+        return await SafetyStepGate.forTests(preferencesStore: store, readAround: readAround).evaluate(step: LoopTestFixtures.step(action, origin: origin), context: context) == .allow
     }
 
     private static func field(_ role: ElementRole = .textArea, _ name: String = "Texto do post", at y: Double, focused: Bool = false, value: String? = nil) -> Node {

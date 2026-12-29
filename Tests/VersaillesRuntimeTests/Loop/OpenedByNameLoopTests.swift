@@ -37,7 +37,7 @@ struct OpenedByNameLoopTests {
                 applicationResolver: catalog, clock: RecordingClock())
             coordinator = SessionCoordinator(
                 dependencies: SessionCoordinator.Dependencies(
-                    router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                    router: router, gate: SafetyStepGate.forTests(),
                     executor: executor, observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay,
                     journal: journal, eventBus: EventBus()),
                 applicationResolver: catalog, system: .mac, timeSource: ManualTimeSource().source)
@@ -208,7 +208,7 @@ struct NameSaidToCloseLoopTests {
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: router,
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(
+                gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(
                     ConfirmationPreferences(asksBefore: asks, asksWithoutShortcut: asksWithoutShortcut)), system: .mac),
                 executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus()),
             // As the app assembles it: the system tells which programs are running, and by ear only one of those is taken.

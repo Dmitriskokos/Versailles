@@ -19,7 +19,7 @@ struct OpenOverAnyAppTests {
         let field = ScreenElement(id: ElementID(rawValue: "f"), role: .textArea, rawRole: "AXTextArea", value: "texto",
                                   frame: Rect(x: 0, y: 0, width: 600, height: 400), isFocused: true, app: app)
         let snapshot = AccessibilitySnapshot(app: app, windowTitle: "Janela", elements: [field], capturedAt: Date(), focusedElement: field.id)
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
             step: ActionStep(id: UUID(), action: action, origin: .planner),
             input: SafetyStepGateInput(snapshot: snapshot, focusedApp: app, injectionProbability: injection, screenTextInPrompt: true,
                                        sensitiveFlows: flows, resolvedApplicationBundleID: bundle, userRequestText: "coloca a música"))

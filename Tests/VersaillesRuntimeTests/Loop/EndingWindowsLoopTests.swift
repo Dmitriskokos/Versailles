@@ -34,7 +34,7 @@ struct EndingWindowsLoopTests {
                 router: FakeTurnRouter(
                     routeHandler: { _, _ in .planner(stream: makePlannedStream(actions.map { .action(LoopTestFixtures.step($0)) } + [.control(.done)])) },
                     continueHandler: { _, _ in makePlannedStream([.control(.done)]) }),
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .windows),
+                gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .windows),
                 executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 recentRequest: RecentRequest()),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)), timeSource: ManualTimeSource().source)

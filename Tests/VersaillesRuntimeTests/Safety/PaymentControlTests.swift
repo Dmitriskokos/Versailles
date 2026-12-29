@@ -55,7 +55,7 @@ struct PaymentControlTests {
         _ snapshot: AccessibilitySnapshot, said: String, on: Bool, flows: Set<SensitiveFlow> = [], action: Action = .on("go"), origin: ActionOrigin = .fastPath
     ) async -> Purchase.Answer {
         let before = on ? ConfirmationPreferences.default.asksBefore : Purchase.off
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)), system: .mac)
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)), system: .mac)
         let context = StepGateContext(snapshot: snapshot, focusedApp: snapshot.app, screenTextInPrompt: origin == .planner, sensitiveFlows: flows, userRequestText: said,
                                       turnID: UUID(), speaker: .person, isWebPage: !flows.isEmpty)
         return Purchase.Answer(await gate.evaluate(step: LoopTestFixtures.step(action, origin: origin), context: context))

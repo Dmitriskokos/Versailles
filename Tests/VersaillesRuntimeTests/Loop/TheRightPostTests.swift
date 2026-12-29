@@ -243,7 +243,7 @@ struct TheRightPostTests {
     private struct StricterThen: StepGate {
         enum Change: CaseIterable { case nothing, reason, risk, voice }
         var change: Change
-        private let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), questions = Box(0)
+        private let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), questions = Box(0)
 
         init(_ change: Change) { self.change = change }
 

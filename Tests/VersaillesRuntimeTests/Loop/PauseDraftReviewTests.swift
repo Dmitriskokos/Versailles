@@ -41,7 +41,7 @@ struct PauseDraftReviewTests {
         var engine = TurnRouterEngine(generator: generator, plannerSpeculationEnabled: true)
         engine.onSpeculation = { log.append($0) }
         let executor = FakeStepExecutor(), observer = FakeObserver(reobserveHandler: reobserve), overlay = LoopFakeOverlay()
-        let gate: any StepGate = realGate ? SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore()) : FakeStepGate()
+        let gate: any StepGate = realGate ? SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore()) : FakeStepGate()
         let coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
             router: engine, gate: gate, executor: executor, observer: observer,
             voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
