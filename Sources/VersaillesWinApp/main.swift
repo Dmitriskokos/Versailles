@@ -13,6 +13,42 @@ import VersaillesProviders
 import VersaillesRuntime
 import VersaillesWindows
 
+// A manual diagnostic: no desktop capture, synthetic evidence only, no actions.
+if ConfiguredProvider.basaltSession && CommandLine.arguments.contains("--check-basalt") {
+    Task {
+        do {
+            let config = try ConfigurationStore().load()
+            let factory = ProviderFactory(secretStore: WindowsCredentialStore(), transport: URLSessionTransport(),
+                                          platformFactories: .decisions)
+            let result = await factory.build(configuration: config)
+            guard let local = await result.registry.decisionProvider() as? BasaltDecisionProvider else { exit(21) }
+            let request = DecisionRequest(evidence: [.init(key: "command", value: .text("Открой калькулятор"))],
+                questions: ["target": .init(instructions: "Which application was requested?", kind: .choice(options: [
+                    .init(key: "notes", label: "Notepad"), .init(key: "calc", label: "Calculator")
+                ], allowNone: true))])
+            let response = try await local.decide(request)
+            guard case .choice(key: "calc", scores: _)? = response.answers["target"] else { exit(22) }
+            if let path = ProcessInfo.processInfo.environment["VERSAILLES_TEST_IMAGE"] {
+                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                let image = ImagePayload(data: data, mimeType: "image/png", pixelWidth: 320, pixelHeight: 160)
+                let visual = try await local.decide(.init(evidence: [.init(key: "screen", value: .image(image))],
+                    questions: ["target": .init(instructions: "Locate the blue rectangle in screen.", kind: .box(imageEvidenceKey: "screen"))]))
+                guard case let .box(rect, _)? = visual.answers["target"],
+                      abs(rect.origin.x - 0.5) < 0.06, abs(rect.origin.y - 0.125) < 0.06,
+                      abs(rect.size.width - 0.40625) < 0.06, abs(rect.size.height - 0.75) < 0.06 else { exit(25) }
+            }
+            if let voice = WindowsSessionAssembly.basaltVoice(transport: URLSessionTransport()) {
+                var bytes = 0
+                for try await chunk in voice.synthesize("Модель подключена.", voice: nil, locale: "ru-RU") {
+                    bytes += chunk.data.count
+                }
+                guard bytes > 16000 else { exit(26) }
+            }
+            exit(0)
+        } catch { exit(23) }
+    }
+    dispatchMain()
+}
 adoptWindowsLanguages()
 adoptWindowsTimeZone()
 enablePerMonitorV2DPIAwareness()
@@ -83,10 +119,10 @@ let observers: [Any] = [
         Task { @MainActor in updates.setAutomatic(on) }
     },
     NotificationCenter.default.addObserver(forName: .versaillesUpdateLook, object: nil, queue: .main) { _ in
-        Task { @MainActor in updates.check() }
+        if !ConfiguredProvider.basaltSession { Task { @MainActor in updates.check() } }
     },
     NotificationCenter.default.addObserver(forName: .versaillesUpdateRestart, object: nil, queue: .main) { _ in
-        Task { @MainActor in updates.restart() }
+        if !ConfiguredProvider.basaltSession { Task { @MainActor in updates.restart() } }
     },
     NotificationCenter.default.addObserver(forName: .versaillesUpdatePage, object: nil, queue: .main) { _ in
         Task { @MainActor in
@@ -111,7 +147,7 @@ Task {
             if [.idle, .interrupted, .error].contains(state) {
                 await MainActor.run {
                     updates.settled()
-                    Task { @MainActor in await updates.checkIfDue() }
+                    Task { @MainActor in if !ConfiguredProvider.basaltSession { await updates.checkIfDue() } }
                 }
             } else {
                 await MainActor.run { updates.personUsedTheApp() }
@@ -137,7 +173,7 @@ host.onShortcut = { phase, moment in
 
 @MainActor
 func leaveByPerson() async {
-    if updates.installsOnLeaving {
+    if !ConfiguredProvider.basaltSession && updates.installsOnLeaving {
         let leaves = await updates.install()
         if !leaves { return }
     }
@@ -189,8 +225,9 @@ host.onAction = { action in
     case .personLeft:
         Task { await assembly.handlePersonLeft() }
     case .personReturned:
-        Task { @MainActor in await updates.checkIfDue() }
+        Task { @MainActor in if !ConfiguredProvider.basaltSession { await updates.checkIfDue() } }
     case .updateRequested:
+        guard !ConfiguredProvider.basaltSession else { return }
         Task { @MainActor in
             switch updates.phase {
             case .ready: updates.restart()
@@ -228,6 +265,7 @@ Task {
     await launch.show(host, settings, assembly)
     await assembly.start()
     await MainActor.run {
+        guard !ConfiguredProvider.basaltSession else { return }
         updates.start()
         showUpdate()
         // A local list is a try before publishing: look now, not in three minutes.
