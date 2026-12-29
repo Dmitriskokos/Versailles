@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreFoundation
 import Foundation
 import Testing
@@ -160,5 +161,18 @@ struct AppWindowReturningTests {
         )
         observation.stop()
         #expect(events.seen == ["cleanup", "release"])
+    }
+
+    @Test("An unreadable AX window list is unknown, never none, and leaves the running app alone")
+    func axFailureIsUnknownAndLeftAlone() async throws {
+        #expect(AXAppWindows.interpret(axStatus: .cannotComplete, minimizedFlags: nil) == .unknown)
+        #expect(AXAppWindows.interpret(axStatus: .apiDisabled, minimizedFlags: []) == .unknown)
+        #expect(AXAppWindows.interpret(axStatus: .noValue, minimizedFlags: []) == .unknown)
+        #expect(AXAppWindows.interpret(axStatus: .success, minimizedFlags: []) == .none)
+        #expect(AXAppWindows.interpret(axStatus: .success, minimizedFlags: [true, true]) == .minimized)
+        #expect(AXAppWindows.interpret(axStatus: .success, minimizedFlags: [true, false]) == .shown)
+        let record = Record(states: [.unknown], waits: [])
+        try await Self.returning(record).ensureWindow(of: Self.app, named: "Terminal")
+        #expect(record.seen.isEmpty)
     }
 }

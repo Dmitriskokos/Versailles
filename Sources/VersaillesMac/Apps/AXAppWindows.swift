@@ -15,21 +15,27 @@ enum AXAppWindows {
     /// What an application shows: none, some in sight, or only ones minimized or in the Dock.
     typealias Windows = AppWindowsState
     /// The window the person sees of `pid`, read through Accessibility, bounded so a busy program does not hold the caller.
-    /// Without the permission to read it, the answer is `.shown`: an application that may have its window is never asked for another.
+    /// Without the permission to read it, or when the read fails, the answer is `.unknown`: an application that may have its window is never
+    /// reopened or asked for another.
     static func state(of pid: pid_t) -> Windows {
-        guard pid > 0, AXIsProcessTrusted() else { return .shown }
+        guard pid > 0, AXIsProcessTrusted() else { return .unknown }
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, 0.2)
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value) == .success,
-              let windows = value as? [AXUIElement], !windows.isEmpty else { return .none }
-        var hasShown = false
-        for window in windows {
+        let status = AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value)
+        guard status == .success, let windows = value as? [AXUIElement] else { return .unknown }
+        let minimizedFlags = windows.map { window -> Bool in
             var minimized: CFTypeRef?
             AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized)
-            if (minimized as? Bool) != true { hasShown = true; break }
+            return (minimized as? Bool) == true
         }
-        return hasShown ? .shown : .minimized
+        return interpret(axStatus: status, minimizedFlags: minimizedFlags)
+    }
+
+    static func interpret(axStatus: AXError, minimizedFlags: [Bool]?) -> Windows {
+        guard axStatus == .success, let minimizedFlags else { return .unknown }
+        guard !minimizedFlags.isEmpty else { return .none }
+        return minimizedFlags.contains(false) ? .shown : .minimized
     }
 
     /// The same window back from the Dock: a minimized window is unminimized (`kAXMinimizedAttribute`).
@@ -217,7 +223,7 @@ enum AXAppWindows {
 }
 
 /// What an application already running is asked for its window, with fakes for tests.
-public enum AppWindowsState: Equatable, Sendable { case none, minimized, shown }
+public enum AppWindowsState: Equatable, Sendable { case none, minimized, shown, unknown }
 
 /// The operations `WorkspaceApplicationController.open` does for an application that was already running, with fakes for tests.
 public struct AppWindowReturning: Sendable {
@@ -249,7 +255,7 @@ public struct AppWindowReturning: Sendable {
     /// reopen event, or from its "New Window" item when that brings none. Throws the one sentence of no window when it has none after that.
     func ensureWindow(of app: AppRef, named name: String) async throws {
         switch state(app.pid) {
-        case .shown: return
+        case .shown, .unknown: return
         case .minimized:
             _ = unminimize(app.pid)
             guard await waitForWindow(app.pid) else {
@@ -278,6 +284,10 @@ extension AXAppWindows {
     /// for the decision that means the window is taken to be there, and nothing is opened twice.
     static func hasWindow(_ pid: pid_t) -> Bool? {
         guard pid > 0, AXIsProcessTrusted() else { return nil }
-        return state(of: pid) == .shown
+        return switch state(of: pid) {
+        case .shown: true
+        case .unknown: nil
+        case .none, .minimized: false
+        }
     }
 }
