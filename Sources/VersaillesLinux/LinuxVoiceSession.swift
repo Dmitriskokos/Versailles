@@ -149,7 +149,13 @@ final class LinuxVoiceSession: Sendable {
         state.withLock { $0.opening -= 1 }
     }
     /// Its microphone did not open, for a request is in the way, and it is still to: another ``opens(_:gaveUp:)`` comes, or ``pressIsOver()``.
-    func pressGoesOn() { state.withLock { $0.opening += 1 } }
+    /// It waits in line again, so it is counted again: its turn was taken by the attempt before, and the next one takes it once more.
+    func pressGoesOn() {
+        state.withLock {
+            $0.opening += 1
+            if $0.isTaken { ($0.isTaken, $0.waiting) = (false, $0.waiting + 1) }
+        }
+    }
     /// The request of the press that has its turn began, or will not.
     func pressIsTaken() { state.withLock { if !$0.isTaken { ($0.isTaken, $0.waiting) = (true, $0.waiting - 1) } } }
     /// Somebody already speaks to a press whose request is still to begin: the end of the one before it leaves that sound alone.
