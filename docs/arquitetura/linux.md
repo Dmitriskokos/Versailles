@@ -155,7 +155,7 @@ Cada mensagem é um objeto JSON:
 |---|---|
 | `version` | A versão do contrato, hoje 1. Outra não é lida. Muda quando um campo ou um tipo muda de sentido; um tipo novo não muda a versão, e quem não o conhece o ignora |
 | `id` | Conta de um em um. Uma mensagem com número já passado é ignorada |
-| `at` | Quando aconteceu, em microssegundos do relógio monotônico, o mesmo do `DispatchTime` e do `MicrophoneTail`. Das teclas do atalho é a hora do evento, e não a hora em que o GNOME o leu: ocupado desenhando a barra, ele lê um toque curto bem depois, e o toque continua curto |
+| `at` | Quando aconteceu, em microssegundos do relógio monotônico, o mesmo do `DispatchTime` e do `MicrophoneTail`. Hoje é a hora em que o aviso foi montado (`channel.js`), e não a hora original do evento da tecla (`shortcut.js` guarda `event.get_time_us()`, mas ainda não o repassa ao transporte) |
 | `until` | Validade: a partir daí não se age mais por ela. Só o que começa ou aprova algo vence. O que para, recusa ou desfaz vale sempre, com ou sem `until`. O que começa ou aprova sem `until` é recusado |
 | `about` | A mensagem de que esta é continuação |
 
