@@ -134,7 +134,11 @@ public enum StopPhrases: Sendable {
         guard let next = named.first else { return true }
         // "Tudo da minha agenda" and "tudo que eu tenho amanhã" are of theirs; "isso que eu pedi" is what runs.
         if whichOne.contains(next), named.count > 1 { return false }
-        if ["eu", "i"].contains(next), let verb = named.dropFirst().first { return requesting.contains(verb) || notAThing.contains(verb) }
+        if ["eu", "i"].contains(next), let verb = named.dropFirst().first {
+            if requesting.contains(verb) || notAThing.contains(verb) { return true }
+            if ["quero", "queria", "preciso", "want", "wanted", "need"].contains(verb) { return !opensWithAWish(Array(named)) }
+            return false
+        }
         return !cancelsSomethingElse(["cancela"] + named) && !opensWithAnOrder(Array(named))
     }
 
@@ -160,29 +164,56 @@ public enum StopPhrases: Sendable {
         "on", "up", "a", "just", "sec", "second", "minute", "moment", "bit", "little", "now", "there",
     ]
 
-    /// Whether `words` are a stop/cancel prefix before a pause that can be followed by a new wish ("Cancela, eu queria o Safari").
+    /// Whether `words` are a cancel prefix before a pause that can be followed by a new wish ("Cancela, eu queria o Safari").
+    /// Only cancel verbs count, never "para/pare/stop".
     static func isWorkStopPrefix(_ words: [String]) -> Bool {
-        guard let first = words.first, takingBack.contains(first) || assistantStopWords.contains(first) else { return false }
+        guard let first = words.first, cancelPrefixes.contains(first) else { return false }
         let prefixTail: Set<String> = ["isso", "isto", "tudo", "ai", "aqui", "agora", "ja", "it", "that", "this", "everything", "now", "please", "por", "favor"]
         return words.dropFirst().allSatisfy(prefixTail.contains)
     }
 
-    /// Whether `words` after a stop comma open a positive wish for something else ("eu queria o Safari", "I want Safari").
-    /// Refusals and reasons to stop ("eu queria que parasse", "não quero mais", "I don't want it") return false.
+    private static let cancelPrefixes: Set<String> = ["cancela", "cancele", "cancelar", "cancel"]
+    private static let appNamesForWish: Set<String> = Set(FastPathConfig.defaultAppAliases.keys)
+        .union(FastPathConfig.windowsAppAliases.keys)
+        .union([
+            "notas", "notes", "mapas", "maps", "calendario", "calendar", "lembretes", "reminders",
+            "fotos", "photos", "musica", "music", "mensagens", "messages", "arquivos", "files",
+            "navegador", "browser", "email", "e-mail", "chrome", "edge", "firefox", "brave",
+            "slack", "discord", "telegram", "notion", "figma", "vscode", "code", "whatsapp", "safari", "spotify",
+        ])
+    private static let appActionVerbs: Set<String> = [
+        "abrir", "abre", "fechar", "fecha", "ver", "mostrar", "mostra", "tocar", "toca", "pausar", "pausa",
+        "rolar", "rola", "escrever", "escreve", "digitar", "digita", "anotar", "anota", "ler", "resumir",
+        "traduzir", "procurar", "buscar", "pesquisar", "criar", "apagar", "enviar", "mandar", "copiar",
+        "colar", "salvar", "imprimir", "clicar", "arrastar", "mudar", "aumentar", "diminuir",
+        "open", "close", "see", "show", "play", "pause", "scroll", "write", "type", "note", "read",
+        "summarize", "translate", "search", "find", "create", "delete", "send", "copy", "paste",
+        "save", "print", "click", "drag", "change", "increase", "decrease",
+    ]
+
+    /// Whether `words` after a cancel comma open a positive wish for something the app does ("eu queria o Safari", "I want to open Notes").
+    /// Household wishes ("eu queria ir embora", "quero um café", "I want to go home") and refusals return false.
     static func opensWithAWish(_ words: [String]) -> Bool {
         let openings: [[String]] = [
             ["eu", "quero"], ["eu", "queria"], ["eu", "preciso"], ["eu", "gostaria", "de"], ["quero"], ["queria"], ["preciso"], ["gostaria", "de"],
             ["i", "want"], ["i", "wanted"], ["i'd", "like"], ["i", "would", "like"], ["i", "need"],
         ]
         guard let opening = openings.first(where: { words.starts(with: $0) }) else { return false }
-        let rest = words.dropFirst(opening.count)
-        guard let next = rest.first else { return false }
-        let stopOrRefusal: Set<String> = ["que", "mais", "nada", "nao", "not", "mesmo", "parar", "cancelar", "pausar", "stop", "cancel", "pause", "to"]
-        if stopOrRefusal.contains(next) {
-            if next == "to", let after = rest.dropFirst().first { return !["stop", "cancel", "pause"].contains(after) }
-            return false
+        var rest = words.dropFirst(opening.count)
+        guard let first = rest.first else { return false }
+        if first == "to" {
+            rest = rest.dropFirst()
+            return rest.first.map(appActionVerbs.contains) == true
         }
-        return !(rest.count == 1 && ["isso", "isto", "it", "this", "that"].contains(next))
+        if appActionVerbs.contains(first) { return true }
+        let leadWords: Set<String> = ["o", "a", "os", "as", "the", "my", "meu", "minha", "app", "aplicativo", "programa"]
+        let named = rest.drop(while: leadWords.contains)
+        guard !named.isEmpty else { return false }
+        let politeTail: Set<String> = ["agora", "por", "favor", "now", "please"]
+        return (1...min(named.count, 3)).contains { len in
+            appNamesForWish.contains(named.prefix(len).joined(separator: " "))
+                && named.dropFirst(len).allSatisfy(politeTail.contains)
+        }
     }
 
     /// Whether `text` only stops, however politely: "chega", "cancela isso", "can you stop, please". With nothing running there is

@@ -124,6 +124,8 @@ struct StopAfterARequestTests {
         ("cancel it, I want Safari", "cancel it", "I want Safari"),
         ("Cancela isso, eu quero o Notas", "Cancela isso", "eu quero o Notas"),
         ("cancel that, I wanted Notes", "cancel that", "I wanted Notes"),
+        ("Cancela, quero abrir o Safari", "Cancela", "quero abrir o Safari"),
+        ("cancel, I want to open Safari", "cancel", "I want to open Safari"),
     ])
     func aStopFollowedByAWish(whole: String, stop: String, wish: String) {
         var released = Speech(hasRequestRunning: true)
@@ -138,6 +140,10 @@ struct StopAfterARequestTests {
         ("cancela isso, eu mudei de ideia", true), ("cancela, eu queria que parasse", true),
         ("cancel it, I don't want it anymore", true), ("cancel that, I changed my mind", true),
         ("cancel, never mind", true), ("cancel it, I don't want that", true),
+        ("Para, eu preciso ir", true), ("Para, quero um café", true),
+        ("Pare, eu queria ir embora", true), ("Stop, I want to go home", true),
+        ("Cancela, quero um café", true), ("Cancela, eu preciso ir", true),
+        ("cancel it, I want to go home", true),
         ("cancela a reunião das três", false), ("cancela o pedido da pizza", false), ("cancela a minha assinatura", false),
         ("cancel the 3 pm meeting", false), ("cancel my order", false), ("cancel my subscription", false),
     ])
