@@ -55,9 +55,22 @@ struct WakeSettingsViewTests {
     }
 
     /// The dictionaries of the Mac, without case: "Verdade" at the start of a sentence is still a word.
-    @Test(DesktopSession.spelling) func aWordOfTheLanguageIsOrdinary() {
+    @Test(DesktopSession.spelling) func aWordOfTheLanguageIsOrdinary() throws {
+        // When the spelling service does not answer, checkSpelling reports no error and every word looks ordinary.
+        // A string that is no word in any language tells the two apart: if it also passes, the service is silent.
+        let silence = "xqzvwk"
+        func requireAnsweringService(_ context: String) throws {
+            guard !OrdinaryWords.contains(silence) else {
+                try Test.cancel("macOS spelling service did not answer \(context): \(silence) passed for an ordinary word.")
+            }
+        }
         for word in ["Verdade", "vestido", "verses"] { #expect(OrdinaryWords.contains(word), "\(word)") }
-        for word in ["Versales", "Versurras"] { #expect(!OrdinaryWords.contains(word), "\(word)") }
+        for word in ["Versales", "Versurras"] {
+            try requireAnsweringService("before checking \(word)")
+            let ordinary = OrdinaryWords.contains(word)
+            if ordinary { try requireAnsweringService("when \(word) passed for an ordinary word") }
+            #expect(!ordinary, "\(word)")
+        }
     }
 
     @Test func removingAConflictSavesTheNowValidDraft() throws {
