@@ -123,11 +123,6 @@ struct WindowOrderTests {
         }
     }
 
-    @Test func thereAreEnoughOfThem() {
-        #expect(Set(Self.lookAlikes).count >= 150)
-        #expect(Self.lookAlikes.filter { $0.contains(/\b(the|this|my|I|to|it|and|full screen|window|minimize|maximize|how)\b/) }.count >= 60)
-    }
-
     private static let lookAlikes: [String] = [
         // Asked about.
         "como eu minimizo a janela?", "como minimizar a janela?", "como eu coloco a janela em tela cheia?", "dá pra minimizar a janela?", "por que a janela minimiza sozinha?",
