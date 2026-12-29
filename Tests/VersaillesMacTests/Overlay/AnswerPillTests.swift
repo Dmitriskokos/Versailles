@@ -162,6 +162,26 @@ struct AnswerReadingTimeTests {
 
 @Suite("Live words")
 struct LiveWordsTests {
+    @MainActor @Test func onlyTheLiveBarsAnimateWhileVisible() throws {
+        let view = InvocationMeter.Bars(frame: CGRect(x: 0, y: 0, width: 39, height: 24))
+        view.update(level: 0, color: .white, reduced: false)
+        let bars = try #require(view.layer?.sublayers)
+        #expect(bars.count == 7 && bars.allSatisfy { $0.bounds.height == 4 && $0.animationKeys() == nil })
+        // Inspect before Core Animation releases the animations on this detached test layer.
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        view.animate?(true)
+        view.update(level: 1, color: .white, reduced: false)
+        #expect(bars.map(\.bounds.height) == [9, 14, 19, 24, 19, 14, 9])
+        #expect(bars.allSatisfy { $0.animationKeys()?.count == 1 })
+        view.stop()
+        #expect(bars.allSatisfy { $0.animationKeys() == nil })
+        view.animate?(true)
+        view.update(level: 0.55, color: .white, reduced: true)
+        #expect(bars.allSatisfy { $0.animationKeys() == nil })
+        #expect(bars[3].bounds.height == 15)
+    }
+
     @Test func wordsKeepTheirPlaceAndTheLineOnlyMovesLeft() {
         var line = LiveWordsLayout()
         let words = "Me explica em poucas palavras por que o céu fica laranja no fim da tarde".split(separator: " ")
