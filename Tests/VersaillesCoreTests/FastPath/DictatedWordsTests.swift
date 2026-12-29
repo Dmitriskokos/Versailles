@@ -228,7 +228,11 @@ struct TerminalStopTests {
         #expect(actions(said, in: "com.apple.TextEdit") == [Self.typing(typed)])
     }
 
-    @Test(arguments: [("Digita ls. Aperta enter.", "ls"), ("Digita git add . Aperta enter.", "git add .")])
+    @Test(arguments: [
+        ("Digita ls. Aperta enter.", "ls"), ("Digita git add . Aperta enter.", "git add ."),
+        ("Digita git add . e dá Enter.", "git add ."), ("Digita cd .. e dá Enter.", "cd .."),
+        ("Digita .vimrc e dá Enter.", ".vimrc"), ("Digita a e. Aperta enter.", "a e"),
+    ])
     func withItsKey(said: String, typed: String) throws {
         #expect(actions(said, in: "com.apple.Terminal") == [Self.typing(typed), .press(try KeyCombo(key: "return", modifiers: []))])
     }
