@@ -122,13 +122,18 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     @discardableResult
     func press(held: Bool = false, conversation: Bool = false, origin: RequestOrigin = .shortcut,
                isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, isLate: Bool = false, open: @Sendable () async -> Bool) async -> Bool {
+        let before = lock.withLock { (conversing, ended) }
         let press = press(held: held, conversation: conversation, origin: origin, isJudged: isJudged, unfinishedCall: unfinishedCall, isLate: isLate)
         let isOver = await open()
         lock.withLock {
             // Not of a press that came meanwhile.
             guard opening == .request, presses == press else { return }
             (opening, self.held, self.isJudged, self.unfinishedCall) = (.answer, false, false, nil)
-            if isOver { conversing = false }
+            if isOver {
+                conversing = false
+            } else if !conversation, ended == before.1 {
+                conversing = before.0
+            }
         }
         return isOver
     }

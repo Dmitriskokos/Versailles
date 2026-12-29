@@ -210,14 +210,19 @@ struct OnlyTheRequestLeavesTests {
         #expect(microphone.asked.withLock { $0 } == [false, true, true])
     }
 
-    /// "Ativar escuta" went back to off by itself, and what was said to it reached nobody.
+    /// "Ativar escuta" stays on when another request that is refused runs while it waits.
     @Test("a conversation asked for while another request goes on listens after that one")
     func aConversationBehindAnotherRequest() async throws {
         let voice = CalledVoiceIO(Microphone())
+        await voice.press { false }
+        #expect(!voice.isConversing)
         await voice.press(conversation: true) { false }
         #expect(voice.isConversing)
-        // Only the conversation is kept: another request that is refused leaves nothing behind.
+        // A refused shortcut press or wake call does not turn "Ativar escuta" off silently.
         await voice.press { false }
+        #expect(voice.isConversing)
+        // Unless the conversation itself ended meanwhile.
+        await voice.press { voice.endConversation(); return false }
         #expect(!voice.isConversing)
     }
 }
