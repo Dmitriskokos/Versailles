@@ -619,4 +619,146 @@ struct RepeatedStepGuardTests {
         #expect(run.typedTexts == ["16:30"])
         #expect(model.plannerNotes.compactMap { $0 }.contains { $0.contains("did not run") && !$0.contains("17:30") })
     }
+
+    @Test("toggle buttons cannot be repeated in the same request", arguments: [
+        "Mudo", "Mute", "Unmute", "Ativar som", "Desativar som", "Silenciar",
+        "Play", "Pause", "Pausar", "Tela cheia", "Full screen", "Legendas", "Captions",
+        "Modo escuro", "Dark mode", "Toggle", "Alternar", "Shuffle", "Repeat",
+    ])
+    func toggleButtonsRefuseRepeat(_ name: String) {
+        let toggle = button(name)
+        let first = RepeatedStepGuard.Worked(action: click("e1"), scene: toggle, changedScreen: false, round: 0)
+        let other = RepeatedStepGuard.Worked(action: click("e2"), scene: button("Outro"), changedScreen: true, round: 1)
+        #expect(RepeatedStepGuard.refusal(
+            click("e9"), scene: toggle, focusTakesText: false, after: first, round: 1,
+            request: "bota o som de volta") == .toggle, "\(name) right after with unchanged screen")
+        #expect(RepeatedStepGuard.refusal(
+            click("e9"), scene: toggle, focusTakesText: false, after: other, before: [first], round: 2,
+            request: "bota o som de volta") == .toggle, "\(name) with another step in between")
+        #expect(RepeatedStepGuard.note(for: click("e9"), request: "bota o som de volta", isToggle: true)
+            .lowercased().contains("toggle"))
+    }
+
+    @Test("explicitly asking twice for a toggle allows two clicks and refuses the third")
+    func toggleAllowsExplicitCount() {
+        let mute = button("Mudo")
+        let first = RepeatedStepGuard.Worked(action: click("e1"), scene: mute, changedScreen: false, round: 0)
+        let second = RepeatedStepGuard.Worked(action: click("e2"), scene: mute, changedScreen: false, round: 1)
+        #expect(RepeatedStepGuard.refusal(
+            click("e3"), scene: mute, focusTakesText: false, after: first, round: 1,
+            request: "clica duas vezes em mudo") == nil)
+        #expect(RepeatedStepGuard.refusal(
+            click("e4"), scene: mute, focusTakesText: false, after: second, before: [first], round: 2,
+            request: "clica duas vezes em mudo") == .toggle)
+    }
+
+    @Test("counters and navigation buttons stay repeatable", arguments: [
+        "+", "-", "−", "Aumentar", "Diminuir", "Increase", "Decrease",
+        "Próximo", "Próxima", "Next", "Anterior", "Previous", "Avançar", "Go forward", "Seguinte",
+    ])
+    func countersAndNavigationStayRepeatable(_ name: String) {
+        let control = button(name)
+        let first = RepeatedStepGuard.Worked(action: click("e1"), scene: control, changedScreen: true, round: 0)
+        #expect(RepeatedStepGuard.refusal(
+            click("e9"), scene: control, focusTakesText: false, after: first, round: 1,
+            request: "avança") == nil, "\(name)")
+        for ax in ["AXIncrement", "AXDecrement"] {
+            let step = Action.performElementAction(ElementID(rawValue: "e1"), name: ax)
+            let worked = RepeatedStepGuard.Worked(action: step, scene: button("Volume", .slider), changedScreen: true, round: 0)
+            #expect(RepeatedStepGuard.refusal(
+                step, scene: button("Volume", .slider), focusTakesText: false, after: worked, round: 1,
+                request: "ajusta o volume") == nil, "\(ax)")
+        }
+    }
+
+    @Test("repeating mute in the loop sends the toggle note back instead of clicking again")
+    func muteToggleRefusedInTheLoop() async {
+        let screen: @Sendable (Int?) -> AccessibilitySnapshot = { index in
+            var snapshot = Self.anotherWindow(index)
+            snapshot.elements = snapshot.elements + [ScreenElement(
+                id: ElementID(rawValue: "e9"), role: .button, rawRole: "AXButton", label: "Mudo",
+                frame: Rect(x: 100, y: 100, width: 40, height: 30), isEnabled: true, actions: ["AXPress"], app: snapshot.app)]
+            return snapshot
+        }
+        let model = TimedPlannerModel(
+            rounds: Array(repeating: ["click @e9"], count: 6) + [["done"]],
+            screen: screen)
+        let run = await model.run("bota o som de volta")
+        #expect(run.executedVerbs == ["click"])
+        #expect(model.plannerNotes.compactMap { $0 }.contains { $0.contains("did not run") && $0.lowercased().contains("toggle") })
+    }
+
+    @Test("same-named toggle buttons at different places both run; same place stays refused", arguments: [
+        "Play", "Ativar", "Curtir", "Seguir",
+    ])
+    func toggleAtDifferentPlacesRuns(_ name: String) {
+        var bar = button(name)
+        bar.targetFrame = Rect(x: 100, y: 700, width: 40, height: 30)
+        var row = button(name)
+        row.targetFrame = Rect(x: 300, y: 240, width: 40, height: 30)
+        let first = RepeatedStepGuard.Worked(action: click("e1"), scene: bar, changedScreen: true, round: 0)
+        let search = RepeatedStepGuard.Worked(action: click("e2"), scene: button("Buscar"), changedScreen: true, round: 1)
+        #expect(RepeatedStepGuard.refusal(
+            click("e9"), scene: row, focusTakesText: false, after: search, before: [first], round: 2,
+            request: "toca a playlist X") == nil, "\(name) at different place")
+        #expect(RepeatedStepGuard.refusal(
+            click("e9"), scene: bar, focusTakesText: false, after: search, before: [first], round: 2,
+            request: "toca a playlist X") == .toggle, "\(name) at same place with another step in between")
+    }
+
+    @Test("Seguir and Deixar de seguir are toggles when repeated at the same place")
+    func followAndUnfollowPortugueseToggles() {
+        for name in ["Seguir", "Deixar de seguir", "Parar de seguir"] {
+            var btn = button(name)
+            btn.targetFrame = Rect(x: 400, y: 200, width: 80, height: 30)
+            let first = RepeatedStepGuard.Worked(action: click("e1"), scene: btn, changedScreen: false, round: 0)
+            #expect(RepeatedStepGuard.refusal(
+                click("e2"), scene: btn, focusTakesText: false, after: first, round: 1,
+                request: "segue essa conta") == .toggle, "\(name)")
+        }
+    }
+
+    @Test("Play in player bar followed by Play in search result runs in the loop")
+    func playBarThenPlayResultRunsInLoop() async {
+        let screen: @Sendable (Int?) -> AccessibilitySnapshot = { index in
+            var snapshot = Self.anotherWindow(index)
+            snapshot.elements.append(ScreenElement(
+                id: ElementID(rawValue: "e9"), role: .button, rawRole: "AXButton", label: "Play",
+                frame: Rect(x: 100, y: 700, width: 40, height: 30), isEnabled: true, actions: ["AXPress"], app: snapshot.app))
+            if index != nil {
+                snapshot.elements.append(ScreenElement(
+                    id: ElementID(rawValue: "e10"), role: .button, rawRole: "AXButton", label: "Play",
+                    frame: Rect(x: 300, y: 240, width: 40, height: 30), isEnabled: true, actions: ["AXPress"], app: snapshot.app))
+            }
+            return snapshot
+        }
+        let model = TimedPlannerModel(
+            rounds: [["click @e9"], ["click @e10"], ["done"]],
+            screen: screen)
+        let run = await model.run("toca a playlist X")
+        #expect(run.executedVerbs == ["click", "click"])
+    }
+
+    @Test("moving the window between two clicks on Mudo still refuses the repeat")
+    func muteAfterWindowMovesStillRefused() async {
+        let screen: @Sendable (Int?) -> AccessibilitySnapshot = { index in
+            var snapshot = Self.anotherWindow(index)
+            let moved = index != nil
+            let winX = moved ? 300.0 : 100.0
+            let winY = moved ? 200.0 : 100.0
+            snapshot.elements = [
+                ScreenElement(id: ElementID(rawValue: "w1"), role: .window, rawRole: "AXWindow", title: "Player",
+                              frame: Rect(x: winX, y: winY, width: 600, height: 400), app: snapshot.app),
+                ScreenElement(id: ElementID(rawValue: "e9"), role: .button, rawRole: "AXButton", label: "Mudo",
+                              frame: Rect(x: winX + 40, y: winY + 60, width: 40, height: 30), isEnabled: true, actions: ["AXPress"], app: snapshot.app),
+            ]
+            return snapshot
+        }
+        let model = TimedPlannerModel(
+            rounds: [["click @e9"], ["click @e9"], ["done"]],
+            screen: screen)
+        let run = await model.run("bota o som de volta")
+        #expect(run.executedVerbs == ["click"])
+        #expect(model.plannerNotes.compactMap { $0 }.contains { $0.contains("did not run") && $0.lowercased().contains("toggle") })
+    }
 }

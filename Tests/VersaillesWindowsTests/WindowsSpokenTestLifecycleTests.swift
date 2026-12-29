@@ -170,16 +170,24 @@ import VersaillesTestSupport
         #expect(stopped.microphone.stops == 1)
     }
 
-    @Test func cancellingMicrophoneTestMidOpenClosesIt() async throws {
+    @Test(.timeLimit(.minutes(1))) func cancellingMicrophoneTestMidOpenClosesIt() async throws {
         let gate = AsyncStream<Void>.makeStream()
         let microphone = CountingAudioInput(gateBeforeOpen: gate.stream)
         let bench = try await MicTestBench(welcome: false, microphone: microphone)
         defer { bench.end() }
+        let stopped = AsyncStream<Void>.makeStream()
+        var hooks = WindowsSessionAssembly.TestHooks()
+        hooks.microphoneTestStopped = {
+            stopped.continuation.yield()
+            stopped.continuation.finish()
+        }
+        bench.assembly.use(hooks)
 
         let opening = Task { await bench.assembly.beginMicrophoneTest(onLevel: { _ in }, onEnded: { _ in }) }
         try #require(await microphone.waitsForStart(), "the microphone was never asked to open")
 
         let cancelling = Task { await bench.assembly.stopMicrophoneTest() }
+        for await _ in stopped.stream { break }
         gate.continuation.yield()
         gate.continuation.finish()
         let started = await opening.value

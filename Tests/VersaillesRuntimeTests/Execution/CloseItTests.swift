@@ -148,7 +148,7 @@ struct CloseItTests {
 
     @Test("After a model step, typing, Enter or a click in one program, \"fecha ele\" quits it locally without asking")
     func afterOneProgramTurn() async {
-        let modelPlaced = await run([("Agora põe na esquerda.", Self.terminal, "press ctrl+fn+left\ndone\n"), ("fecha ele", Self.terminal, nil)])
+        let modelPlaced = await run([("Deixa essa janela mais estreita.", Self.terminal, "press ctrl+fn+left\ndone\n"), ("fecha ele", Self.terminal, nil)])
         #expect(modelPlaced.pressed == ["press ctrl+fn+left", "press cmd+q"] && modelPlaced.questions == 0 && modelPlaced.modelCalls == 1, "\(modelPlaced)")
 
         let typed = await run([("digita oi", Self.terminal, nil), ("fecha ele", Self.terminal, nil)])

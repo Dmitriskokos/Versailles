@@ -575,19 +575,26 @@ extension Optional where Wrapped: Sendable {
     }
 }
 
-/// Which web page a window shows, for the reading of long pages (`ScreenDocument`): its element and address. They are asked
-/// only when the title is another than last time, so a look at a page already known asks nothing.
+/// Which web page a window shows, for the reading of long pages (`ScreenDocument`): its element and address.
+/// `identity` keeps the title cache so long-page sweeps avoid extra bus calls while the title stays unchanged;
+/// `page` always reads the live address so `snapshot.pageFingerprint` never goes stale under the same title.
 final class PageIdentities: Sendable {
     private let known = Mutex<[Accessible: (title: String, document: UInt64, address: UInt64)]>([:])
 
     func identity(in tree: AccessibilityBus.Tree, title: String, on bus: AccessibilityBus) async -> UInt64? {
-        await page(in: tree, title: title, on: bus)?.document
+        guard let page = tree.nodes.first(where: { $0.role == AccessibleKind.webDocument && $0.states.contains(.showing) })?.object
+        else { return nil }
+        if let before = known.withLock({ $0[page] }), before.title == title { return before.document }
+        return await fetch(page, title: title, on: bus)?.document
     }
 
     func page(in tree: AccessibilityBus.Tree, title: String, on bus: AccessibilityBus) async -> (document: UInt64, address: UInt64)? {
         guard let page = tree.nodes.first(where: { $0.role == AccessibleKind.webDocument && $0.states.contains(.showing) })?.object
         else { return nil }
-        if let before = known.withLock({ $0[page] }), before.title == title { return (before.document, before.address) }
+        return await fetch(page, title: title, on: bus)
+    }
+
+    private func fetch(_ page: Accessible, title: String, on bus: AccessibilityBus) async -> (document: UInt64, address: UInt64)? {
         // A sweep that goes on holds the states of when it began: the person may have gone to another tab since.
         guard await bus.states(of: page)?.contains(.showing) == true, let address = await bus.address(of: page),
               let url = URL(string: address) else { return nil }
