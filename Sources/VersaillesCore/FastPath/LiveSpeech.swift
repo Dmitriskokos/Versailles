@@ -734,7 +734,7 @@ public struct LiveSpeechCoordinator: Sendable {
         guard !finished else { return [] }
         source = Source(origin: transcript.origin, conversation: transcript.conversation, locale: transcript.locale,
                         isJudgedRequest: transcript.isJudgedRequest, measured: transcript.measured, heardSince: transcript.earliestStart,
-                        wasRaised: transcript.wasRaised)
+                        wasRaised: transcript.wasRaised, soundWhileSaid: transcript.soundWhileSaid)
         var transcript = transcript
         transcript.text = SpokenImperatives.canonical(transcript.text)
         if transcript.isFinal {
@@ -1491,6 +1491,8 @@ public struct LiveSpeechCoordinator: Sendable {
         /// Of the whole speech: a clause of it began then at the earliest.
         var heardSince: UInt64?
         var wasRaised = false
+        /// Whether this Mac played sound at some moment while the whole speech was said (`Transcript.soundWhileSaid`).
+        var soundWhileSaid: Bool? = nil
         /// When the words of a clause cut now began, and when it is cut.
         var said: (since: Date, until: Date)?
     }
@@ -1502,6 +1504,7 @@ public struct LiveSpeechCoordinator: Sendable {
                                 conversation: source.conversation, isJudgedRequest: source.isJudgedRequest)
         (clause.measured, clause.heardSince) = (source.measured, source.heardSince)
         clause.wasRaised = source.wasRaised
+        clause.soundWhileSaid = source.soundWhileSaid
         return clause
     }
 
