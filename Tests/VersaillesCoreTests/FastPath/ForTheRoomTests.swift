@@ -98,4 +98,20 @@ struct ForTheRoomTests {
     func questionsAboutTheAppItself(_ text: String, _ isTheirs: Bool) {
         #expect(isForTheRoom(text) == isTheirs, "\(text)")
     }
+
+    /// A clear request followed by a comma and a reason mentioning somebody at home stays a request.
+    @Test("a request followed by a reason mentioning family", arguments: [
+        ("risca o do lixo, meu marido já levou", false), ("abre o Spotify, minha filha quer ouvir", false),
+        ("cross off the trash one, my husband already took it", false), ("open Spotify, my daughter wants to listen", false),
+        ("meu marido já levou o lixo", true), ("minha filha quer ouvir Spotify", true),
+        ("risca o do lixo pro meu marido", true), ("abre a porta, meu marido chegou", true),
+        ("abre o Spotify, filha", true), ("abre o Spotify, você não ouviu?", true),
+        ("leva o lixo, meu marido esqueceu", true), ("abre o Spotify, vai buscar seu irmão", true),
+        ("my husband already took out the trash", true), ("my daughter wants to listen to Spotify", true),
+        ("open Spotify for my daughter", true), ("open the door, my husband is here", true),
+        ("take out the trash, my husband forgot", true), ("open Spotify, honey", true),
+    ])
+    func requestWithHouseholdReason(_ text: String, _ isTheirs: Bool) {
+        #expect(isForTheRoom(text) == isTheirs, "\(text)")
+    }
 }

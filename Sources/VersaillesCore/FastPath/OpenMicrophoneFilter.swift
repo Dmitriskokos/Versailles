@@ -241,6 +241,7 @@ public enum OpenMicrophoneFilter {
     public static func isForTheRoom(_ text: String, after subject: Subject) -> Bool {
         // "Avisa ela que eu já cheguei e vem jantar" is what to write, after a message.
         if callsBetweenCommas(text) || !(subject.isAMessage && passesOn(text)) && LongerSentence.goesOnWithSomebodyThere(text) { return true }
+        if isRequestFollowedByReason(text, after: subject) { return false }
         var words = CalledByName.words(text)
         while let first = words.first, words.count > 1, leadIns.contains(first) || ["nao", "no", "sim", "yes", "isso"].contains(first) { words.removeFirst() }
         guard let first = words.first else { return false }
@@ -296,8 +297,11 @@ public enum OpenMicrophoneFilter {
             if word == "meia", before == "e" || index + 1 < words.count && words[index + 1] == "hora" { return false }
             if ["carro", "onibus", "car", "bus"].contains(word), ["de", "by"].contains(before) { return false }
             if meals.contains(word), !scheduling.isDisjoint(with: words[..<index]) { return false }
-            // "Move pro lixo", "drag it to the trash", but "leva o lixo".
-            if ["lixo", "trash"].contains(word) { return !(["no", "pro", "ao", "to"].contains(before) || before == "the" && index > 1 && ["in", "to"].contains(words[index - 2])) }
+            // "Move pro lixo", "drag it to the trash", "risca o do lixo", "cross off the trash one", but "leva o lixo".
+            if ["lixo", "trash"].contains(word) {
+                let isListed = listVerbs.contains(words[0])
+                return !isListed && !(["no", "pro", "ao", "to"].contains(before) || before == "the" && index > 1 && ["in", "to"].contains(words[index - 2]))
+            }
             return true
         }
     }
@@ -537,6 +541,29 @@ public enum OpenMicrophoneFilter {
         return false
     }
 
+
+    /// "Risca o do lixo, meu marido já levou" / "abre o Spotify, minha filha quer ouvir": a clear request followed by a comma
+    /// and a statement explaining why keeps being a request even when the reason mentions somebody at home.
+    private static func isRequestFollowedByReason(_ text: String, after subject: Subject) -> Bool {
+        guard text.contains(",") || text.contains(";"), !text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") else { return false }
+        let clauses = LongerSentence.clauses(of: text)
+        guard clauses.count >= 2, let first = clauses.first, first.text.last.map({ ",;".contains($0) }) == true else { return false }
+        let isRequest = LongerSentence.orders(first.words) || isListRequest(first.words)
+        guard isRequest, !isForTheRoom(first.text, after: subject) else { return false }
+        return clauses.dropFirst().allSatisfy { clause in
+            guard clause.words.count >= 3, !clause.isOfAQuestion, !clause.hasTheMark else { return false }
+            if clause.words.contains(where: { vocatives.contains($0) }) && clause.words.count == 1 { return false }
+            if let head = clause.words.first, telling.contains(head) || ofTheBody.contains(head) { return false }
+            return !LongerSentence.orders(clause.words) && !addressesSomebody(clause.words) && !speaksOfUs(clause.words)
+        }
+    }
+
+    private static let listVerbs: Set<String> = ["risca", "risque", "cross", "scratch"]
+    private static func isListRequest(_ words: [String]) -> Bool {
+        guard let first = words.first, listVerbs.contains(first), words.count >= 2 else { return false }
+        if first == "cross" || first == "scratch" { return words.dropFirst().first == "off" && words.count >= 3 }
+        return ["o", "a", "os", "as", "esse", "essa", "este", "esta", "isso"].contains(words[1])
+    }
 
     // MARK: - Words
 
