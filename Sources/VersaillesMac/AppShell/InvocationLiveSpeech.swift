@@ -76,6 +76,9 @@ final class InvocationLiveSpeech {
     var takeover: (words: Transcript, turn: Task<Task<Void, Never>?, Never>)?
     /// A stop said in the middle of the speech, on its way to the session. Nothing queued starts before it arrives.
     private(set) var stopTask: Task<Void, Never>?
+    /// A stop this speech saw, and the requests said after it: the stop never takes them, even when both carry the same time.
+    private(set) var voiceStopAt: Date?
+    private var afterVoiceStop: Set<UUID> = []
     /// Left the queue, and the one before it still ends. Nil by then: it was given up.
     private(set) var starting: LiveSpeechRequest?
     /// The session ignored a clause said while holding: the end says so instead of closing as done.
@@ -169,6 +172,8 @@ final class InvocationLiveSpeech {
         stopTask = nil
         takeover = nil
         starting = nil
+        voiceStopAt = nil
+        afterVoiceStop.removeAll()
     }
 
     func stopWaitingForStability() {
@@ -331,11 +336,20 @@ final class InvocationLiveSpeech {
     /// or starting: a stop may have reached the session just before it began.
     @discardableResult
     func dropWhatWaits(saidUntil stop: Date = .distantFuture) -> Bool {
-        func isDropped(_ request: LiveSpeechRequest) -> Bool { Self.said(request).map { $0 <= stop } == true }
+        func isDropped(_ request: LiveSpeechRequest) -> Bool {
+            if voiceStopAt == stop, let id = Self.requestID(request), afterVoiceStop.contains(id) { return false }
+            return Self.said(request).map { $0 <= stop } == true
+        }
         let wasStarting = starting.map(isDropped) == true
         if wasStarting { starting = nil }
         queue.removeAll(where: isDropped)
         return wasStarting || running.map { $0.updatedAt <= stop } == true
+    }
+
+    /// A stop this speech saw is on its way: what comes after it is a new request, never what the stop takes.
+    func stopSeen(at moment: Date) {
+        voiceStopAt = moment
+        afterVoiceStop.removeAll()
     }
 
     /// Stopped by the hand, or by a word that did not come through here: who stops it wants everything quiet. What was said after the
@@ -392,6 +406,9 @@ final class InvocationLiveSpeech {
             case let .immediate(transcript), let .clauseTurn(transcript), let .finalTurn(transcript): verdicts[transcript.id] = heardVerdict
             case .deferred, .stop, .takeBack, .finalHandled, .corrected: break
             }
+        }
+        if voiceStopAt != nil {
+            for request in incoming { if let id = Self.requestID(request) { afterVoiceStop.insert(id) } }
         }
         queue.append(contentsOf: incoming)
         guard queueTask == nil else { return }
@@ -608,6 +625,7 @@ final class InvocationLiveSpeech {
         host?.stopSaid()
         let previous = stopTask
         let keepsMicrophone = host?.actsOnPartials == true, moment = all ? said.updatedAt : .distantPast
+        stopSeen(at: moment)
         stopTask = Task { [coordinator] in
             await previous?.value
             await coordinator.stop(saidAt: moment, keepsMicrophone: keepsMicrophone)
@@ -668,6 +686,13 @@ final class InvocationLiveSpeech {
     private nonisolated static func said(_ request: LiveSpeechRequest) -> Date? {
         switch request.kind {
         case let .immediate(words), let .clauseTurn(words), let .finalTurn(words): words.updatedAt
+        case .deferred, .stop, .finalHandled, .corrected, .takeBack: nil
+        }
+    }
+
+    private nonisolated static func requestID(_ request: LiveSpeechRequest) -> UUID? {
+        switch request.kind {
+        case let .immediate(words), let .clauseTurn(words), let .finalTurn(words): words.id
         case .deferred, .stop, .finalHandled, .corrected, .takeBack: nil
         }
     }
