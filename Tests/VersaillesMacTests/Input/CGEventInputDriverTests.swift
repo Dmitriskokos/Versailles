@@ -99,6 +99,27 @@ struct CGEventInputDriverTests {
         #expect(classifier.classify(type: .keyUp, keyCode: 0, userData: 0) == nil)
     }
 
+    @Test func classifierReportsRealScrollWheelAndFiltersSynthetic() {
+        let classifier = CGUserInputClassifier(agentTag: 0x5645_5253_0000_0001)
+        let hid = Int64(CGEventSourceStateID.hidSystemState.rawValue)
+        let otherPID: Int64 = 999_999
+
+        #expect(classifier.classify(
+            type: .scrollWheel, userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID
+        ) == .scrollWheel)
+        #expect(classifier.classify(
+            type: .scrollWheel, userData: classifier.agentTag, sourceStateID: hid, sourceUnixProcessID: otherPID
+        ) == nil)
+        #expect(classifier.classify(
+            type: .scrollWheel, userData: 0, sourceStateID: 0, sourceUnixProcessID: otherPID
+        ) == nil)
+        #expect(classifier.classify(
+            type: .scrollWheel, userData: 0, sourceStateID: hid,
+            sourceUnixProcessID: Int64(ProcessInfo.processInfo.processIdentifier)
+        ) == nil)
+        #expect(MacUserInputEvent.scrollWheel.portable == .scrollWheel)
+    }
+
     @Test func isSyntheticFiltersTagNonHIDAndOwnPID() {
         let classifier = CGUserInputClassifier(agentTag: 0x5645_5253_0000_0001)
         let hid = Int64(CGEventSourceStateID.hidSystemState.rawValue)

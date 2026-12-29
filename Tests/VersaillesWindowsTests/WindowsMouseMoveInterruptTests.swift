@@ -128,6 +128,21 @@ struct WindowsMouseMoveInterruptTests {
         #expect(kind == 1)
     }
 
+    @Test("real wheel scroll reports kind 5 and injected wheel scroll is ignored")
+    func wheelScrollClassificationAndHubDelivery() async {
+        var filter = makeFilter(at: (200, 200))
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEWHEEL), 200, 200, 0, 0, 10, 96) == 5)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEHWHEEL), 200, 200, 0, 0, 20, 96) == 5)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEWHEEL), 200, 200, Self.injected, Self.tag, 30, 96) == -1)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEHWHEEL), 200, 200, 0, Self.tag, 40, 96) == -1)
+
+        let hub = WindowsUserActivityHub(agentTag: Self.tag)
+        var events = hub.userActivityWithPoint.makeAsyncIterator()
+        hub.deliver(kind: 5, x: 42, y: 84, timestampMs: 1_000)
+        let heard = await events.next()
+        #expect(heard?.0 == .scrollWheel && heard?.1 == Point(x: 42, y: 84))
+    }
+
     @Test("deadzone keeps the same apparent logical distance at 100%, 150%, and 200% monitor scale")
     func deadzoneScalesWithMonitorDPI() {
         for (dpi, below, atThreshold) in [(UInt32(96), Int32(5), Int32(6)), (144, 8, 9), (192, 11, 12), (0, 5, 6)] {

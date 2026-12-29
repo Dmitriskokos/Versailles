@@ -17,6 +17,7 @@ public enum MacUserInputEvent: Hashable, Sendable {
     /// itself, in points (top-left origin, y down — the `CGEvent.location` convention).
     case mouseClicked(point: Point)
     case keyPressed
+    case scrollWheel
 
     /// The portable equivalent event, for bridges that only need the interruption signal.
     public var portable: UserInputEvent {
@@ -25,6 +26,7 @@ public enum MacUserInputEvent: Hashable, Sendable {
         case .mouseMoved: .mouseMoved
         case .mouseClicked: .mouseClicked
         case .keyPressed: .keyPressed
+        case .scrollWheel: .scrollWheel
         }
     }
 }
@@ -715,6 +717,8 @@ public final class CGEventInputDriver: InputDriver, @unchecked Sendable {
             macActivityHub.yield(.mouseClicked(point: Point(x: event.location.x, y: event.location.y)))
         case .keyPressed:
             macActivityHub.yield(.keyPressed)
+        case .scrollWheel:
+            macActivityHub.yield(.scrollWheel)
         }
     }
 }
