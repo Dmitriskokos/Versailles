@@ -383,7 +383,7 @@ struct WindowRequestTests {
         for system in HostSystem.allCases {
             var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: apps, system: system), generator: generator,
                                           plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux)))
-            engine.citedApplications = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora", "com.example.calc"] })
+            engine.citedApplications = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora", "com.example.letters", "com.example.calc"] })
             var transcript = RoutingFixtures.transcript(request)
             transcript.origin = .typed
             let decision = try await engine.route(transcript: transcript, snapshot: Self.screen(), screenImage: nil,
