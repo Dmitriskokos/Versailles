@@ -54,7 +54,7 @@ extension TurnRouterEngine {
             let steps = actions.map { action in
                 var rationale: String?
                 if case .performElementAction = action { rationale = TabCommands.switchRationale }
-                if case let .press(combo) = action, combo.key == "w" {
+                if case let .press(combo) = action, combo.isCloseWindowCommand {
                     rationale = closing
                 }
                 return ActionStep(id: UUID(), action: action, rationale: rationale, origin: .fastPath,

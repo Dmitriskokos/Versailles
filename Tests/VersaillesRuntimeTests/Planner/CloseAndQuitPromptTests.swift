@@ -38,6 +38,11 @@ struct CloseAndQuitPromptTests {
                 #expect(note?.contains("quit-app") == true && note?.contains("close-window") == true, "\(system) \(request): \(String(describing: note))")
             }
         }
+        for request in ["fecha ele", "fecha ela", "close it", "quit it"] {
+            let note = RequestHints.note(for: request, on: system, now: Self.now, calendar: Self.calendar)
+            #expect(note?.contains("do not quit") == true || note?.contains("never quit") == true,
+                    "\(system) \(request) must not push to quitting when referring to an item inside an app: \(String(describing: note))")
+        }
     }
 
     @Test("Planner closing a terminal the person asked to close is not asked about when closeOrQuit is off")

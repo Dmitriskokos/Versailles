@@ -502,6 +502,9 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
                 )
                 step.textPlacement = fast.textPlacement
                 step.isAllThatWasAsked = actions.count == 1 && fast.remainder == nil
+                if actions.count == 1, let snapshot, action.isLocalCloseOrQuit {
+                    step.expectedApplication = snapshot.app
+                }
                 return step
             }
             metrics.totalDuration = started.duration(to: clock.now)

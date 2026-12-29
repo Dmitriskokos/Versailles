@@ -76,7 +76,7 @@ extension CommandGrammar {
     }
 
     private func isFront(_ app: FastPathApplication, snapshot: AccessibilitySnapshot?) -> Bool {
-        guard let front = snapshot?.app.bundleID ?? appResolver?.frontBundleID() else { return false }
+        guard let front = snapshot?.app.bundleID else { return false }
         return front.caseInsensitiveCompare(app.bundleID) == .orderedSame
     }
 

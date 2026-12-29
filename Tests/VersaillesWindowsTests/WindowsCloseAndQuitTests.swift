@@ -61,7 +61,7 @@ struct WindowsCloseAndQuitTests {
                         }
                         RegisterClassW(&kind)
                         window = CreateWindowExW(0, name.baseAddress, wideString("Versailles close test"),
-                                                 DWORD(WS_OVERLAPPEDWINDOW | WS_VISIBLE), 120, 120, 320, 240,
+                                                 DWORD(WS_OVERLAPPEDWINDOW) | DWORD(WS_VISIBLE), 120, 120, 320, 240,
                                                  nil, nil, GetModuleHandleW(nil), nil)
                         if let window { CloseBox.table.withLock { CloseBox.byHandle[handleValue(window)] = self } }
                     }

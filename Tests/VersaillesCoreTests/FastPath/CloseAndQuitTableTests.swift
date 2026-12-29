@@ -81,7 +81,7 @@ struct CloseAndQuitTableTests {
             #expect(lines(inFront, on: system) == [quitLine(on: system)], "\(system) front \(text): \(lines(inFront, on: system))")
 
             let noSnapshot = evaluate(text, on: system, front: nil, frontBundle: terminal.bundleID)
-            #expect(lines(noSnapshot, on: system) == [quitLine(on: system)], "\(system) noSnapshot \(text): \(lines(noSnapshot, on: system))")
+            #expect(lines(noSnapshot, on: system) == ["open \"Terminal\"", quitLine(on: system)], "\(system) noSnapshot \(text): \(lines(noSnapshot, on: system))")
         }
     }
 

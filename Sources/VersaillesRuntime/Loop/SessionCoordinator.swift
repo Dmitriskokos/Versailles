@@ -8134,6 +8134,15 @@ public actor SessionCoordinator {
         if let refusal = await ensureOpenedApplicationInFront(before: step, generation: generation) {
             return refusal
         }
+        if let expected = step.expectedApplication,
+           !Self.sameApplication(currentObservation?.metadata?.focusedApp ?? currentObservation?.snapshot.app, expected) {
+            let reason = "\(expected.name) left the front before closing"
+            let outcome: ActionOutcome = .failed(reason: reason)
+            await dependencies.journal.record(step: step, outcome: outcome, duration: .zero, effectApplied: false)
+            await dependencies.eventBus.publish(.stepFinished(step, outcome))
+            diagnose("step refused action=\(LoopDiagnostics.verb(of: step.action)) origin=fastPath reason=expectedAppLeftFront")
+            return .failure(reason: reason, userMessage: SpokenMessages.openedApplicationNotInFront(expected.name), refused: true)
+        }
 
         // 1. Validate action and @eN references against the current snapshot.
         do {
@@ -8850,13 +8859,13 @@ public actor SessionCoordinator {
         var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
             await dependencies.executor.executeLastStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
-                approvedApplication: gateContext.focusedApp, openURLWith: urlApplication(for: step),
+                approvedApplication: step.expectedApplication ?? gateContext.focusedApp, openURLWith: urlApplication(for: step),
                 scrollPoint: scroll?.point
             )
         } else {
             await dependencies.executor.executeStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
-                approvedApplication: gateContext.focusedApp, openURLWith: urlApplication(for: step),
+                approvedApplication: step.expectedApplication ?? gateContext.focusedApp, openURLWith: urlApplication(for: step),
                 scrollPoint: scroll?.point
             )
         }
@@ -8899,7 +8908,9 @@ public actor SessionCoordinator {
                 turnProgram.record(
                     step.action,
                     resultApp: executionResult.openedApplication,
-                    front: gateContext.focusedApp ?? observationBefore?.metadata?.focusedApp ?? observationBefore?.snapshot.app
+                    front: gateContext.focusedApp ?? observationBefore?.metadata?.focusedApp ?? observationBefore?.snapshot.app,
+                    element: resolvedElement,
+                    system: system
                 )
             }
         }
@@ -11776,10 +11787,12 @@ public actor SessionCoordinator {
             opened: opening.map { .init(app: $0.app, launchedSince: $0.launchedSince, frontBefore: $0.frontBefore) }, at: timeSource.now())
     }
 
-    /// What "fecha ele" may be of, said next: the one program every completed step of this turn happened in.
+    /// What "fecha ele" may be of, said next: the one program every completed step of this turn happened in,
+    /// when nothing inside it was opened or created.
     private func keepProgram(generation: UInt64) {
         guard activeTurnGeneration == generation else { return }
-        dependencies.recentRequest.note(program: turnProgram.single, at: timeSource.now())
+        let program = turnCreatedItemApplication == nil && turnItem == nil && turnRequestedNewItem == nil ? turnProgram.single : nil
+        dependencies.recentRequest.note(program: program, at: timeSource.now())
     }
 
     /// "Agora fecha ele", with the program of the request before still in front and nothing open over it: "fecha o <programa>", which is read, and
