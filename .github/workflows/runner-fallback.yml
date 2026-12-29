@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   recover:
+    name: Recover ${{ github.event.workflow_run.id }} (${{ github.event.action }} ${{ github.event.workflow_run.run_attempt }})
     if: >-
       github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.event == 'pull_request' ||
@@ -32,7 +33,7 @@ jobs:
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       EVENT: ${{ github.event.workflow_run.event }}
     steps:
-      - name: Retry only work that never got a machine
+      - name: Retry only work that never reached the build
         shell: bash
         run: |
           api="repos/$GITHUB_REPOSITORY/actions"
@@ -73,8 +74,16 @@ jobs:
               def mac: (.labels // []) | index("offstage-macos-gui") != null;
               def external: mac or ((.labels // []) | any(startswith("instabox-")));
               def refused: .status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out");
+              def interrupted:
+                ((.steps // []) | map(.name) | index("Wait for the queue decision")) as $gate |
+                external and .conclusion == "cancelled" and $gate != null and
+                all(.steps[]?; .conclusion != "failure") and
+                (.steps[$gate].conclusion == "cancelled" or
+                  (.steps[$gate].conclusion == "skipped" and any(.steps[:$gate][]; .conclusion == "cancelled")));
               if .total_count != (.jobs | length) then "incomplete"
               elif .total_count == 0 then "waiting"
+              elif .total_count == 1 and (.jobs[0] | interrupted) then "at-gate"
+              elif .total_count == 1 and (.jobs[0] | started and external and .conclusion == "cancelled") then "interrupted"
               elif all(.jobs[]; started) then "stop"
               elif any(.jobs[]; started) then "partial"
               elif .total_count == 1 and .jobs[0].conclusion == "cancelled" and
@@ -105,13 +114,22 @@ jobs:
               [[ $newest == "$RUN:$((ATTEMPT + 1))" ]] && return 0
               [[ $newest == "$RUN:$ATTEMPT" ]] || exit 0
               current=$(job) || continue
-              [[ $current == "$expected" ]] || exit 0
+              # A refusal may arrive between the final read and the cancel request.
+              case "$expected:$current:$confirmed" in
+                cancelled:refused:*) ;;
+                cancelled:at-gate:yes) echo "::warning::Run $RUN was cancelled during setup, before the build." ;;
+                cancelled:interrupted:*|cancelled:at-gate:no)
+                  echo "::error::Run $RUN was cancelled after assignment. Inspect the steps before retrying."
+                  exit 1 ;;
+                *) [[ $current == "$expected" ]] || exit 0 ;;
+              esac
               if timeout 15s gh api -X POST "$run/rerun"; then return 0; fi
             done
             [[ $(latest) == "$RUN:$((ATTEMPT + 1))" ]] && return 0
             echo "::error::Could not restart run $RUN after three tries. Check attempt $ATTEMPT and rerun it manually if still unclaimed."
             exit 1
           }
+          confirmed=no
           # Only the completion event owns a hosted cancellation. A manual cancellation has no such annotation.
           if [[ $ACTION == completed ]]; then
             state=$(job)
@@ -130,6 +148,9 @@ jobs:
             done
             [[ $newest == "$RUN:3" ]] || { echo "::error::Cannot confirm attempt 3 of run $RUN."; exit 1; }
           fi
+          # Report a persistent loss of activity data even if backup succeeds.
+          unreadable=no
+          trap 'if [[ $unreadable == yes ]]; then echo "::error::Could not confirm Mac activity for run $RUN."; exit 1; fi' EXIT
           while true; do
             status=$(job)
             case "$status" in
@@ -139,25 +160,42 @@ jobs:
                 if [[ $status == mac:* ]]; then
                   deadline=${status#mac:}
                   if last=$(last_mac_use); then
+                    unreadable=no
                     next=$((last + 600))
                   else
+                    unreadable=yes
                     echo "::warning::Cannot read Mac activity. Checking again in a minute."
                     next=$(($(date +%s) + 60))
                   fi
                   if (( next > deadline )); then next=$deadline; fi
                   delay=$((next - $(date +%s)))
-                  if (( delay > 0 )); then sleep "$delay"; continue; fi
+                  # Release a late runner promptly without rescanning the other runs.
+                  if (( delay > 0 )); then
+                    while (( delay > 0 )); do
+                      sleep "$((delay < 15 ? delay : 15))"
+                      current=$(job)
+                      case "$current" in
+                        mac:*) delay=$((delay - 15)) ;;
+                        refused|expired) break ;;
+                        *) exit 0 ;;
+                      esac
+                    done
+                    continue
+                  fi
                 fi
                 newest=$(latest)
                 [[ $newest == "$RUN:$ATTEMPT" ]] || exit 0
                 current=$(job)
+                if [[ $current == refused ]]; then status=refused; break; fi
                 [[ $current == "$status" || $current == expired ]] || exit 0
                 if (( SECONDS > 2520 )); then
                   echo "::error::Too little time left to cancel and retry run $RUN safely."
                   exit 1
                 fi
                 # The server may have accepted a cancellation even if its response was lost.
-                if ! timeout 15s gh api -X POST "$run/cancel" > /dev/null; then
+                if timeout 15s gh api -X POST "$run/cancel" > /dev/null; then
+                  confirmed=yes
+                else
                   echo "::warning::No confirmation for cancellation of run $RUN. Checking its state before retrying."
                 fi
                 status=cancelled

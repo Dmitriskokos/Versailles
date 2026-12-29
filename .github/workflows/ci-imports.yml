@@ -11,6 +11,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   linux-imports:
@@ -24,6 +25,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Wait for the queue decision
+        if: github.run_attempt == '1' && startsWith(vars.LINUX_RUNNER, 'instabox-') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: ./.github/queue
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Check portable imports
         run: ./scripts/check-portable.sh
       - name: Build portable targets

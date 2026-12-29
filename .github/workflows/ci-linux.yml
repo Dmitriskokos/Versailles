@@ -11,6 +11,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   linux-portable:
@@ -31,6 +32,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Wait for the queue decision
+        if: github.run_attempt == '1' && startsWith(vars.LINUX_RUNNER, 'instabox-') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: ./.github/queue
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
       # What the desktop part and its tests need: the headers of `hasDesktopLibraries` in Package.swift, the voice, the
       # Portuguese of Brazil (a suite skips itself without it), and GTK with a screen of its own for the window of
       # Settings. Before the name of the build, which lists the installed packages.
@@ -55,10 +62,12 @@ jobs:
       # The image has no zstd, and without it the cache is packed with gzip, which is several times slower.
       # The tests of the scripts need python3 and xxd. Without python3 one of them skips itself and passes.
       - name: Install zstd, python3 and xxd
-        run: apt-get -qq update && apt-get -qq install -y zstd python3 xxd > /dev/null
+        run: apt-get -qq update && apt-get -qq install -y zstd python3 xxd jq > /dev/null
       - name: Test the scripts
         run: |
           failed=0
+          bash scripts/tests/ci-count-test.sh || failed=1
+          bash scripts/tests/ci-recovery-test.sh || failed=1
           for test in ci-runner-test test-filter-test release-files-test; do
             sh "scripts/tests/$test.sh" || failed=1
           done
