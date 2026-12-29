@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 import VersaillesCore
 @testable import VersaillesLinux
+@testable import VersaillesRuntime
 
 @Suite("A long page on Linux is read to its end", .serialized)
 struct LinuxSweepTests {
@@ -86,5 +87,64 @@ struct LinuxSweepTests {
         let second = await pages.page(in: tree, title: "Portal", on: bus)
         #expect(second?.address == URL(string: "https://example.com/settings").map(PageAddress.fingerprint(of:)))
         #expect(second?.document != first?.document)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func linuxPageFingerprintDrivesRuntimeConsumers() async {
+        let address = Mutex("https://example.com/inbox")
+        let program = FakeProgram(labels: 3, pace: 0, address: { path in path == "/a/1" ? address.withLock { $0 } : nil })
+        let bus = AccessibilityBus(way: program.way), pages = PageIdentities()
+        let tree = await read(program, bus, sweep: nil, limit: 100)
+        let browser = AppRef(bundleID: "org.mozilla.firefox", name: "Firefox", pid: 99)
+        let element = ScreenElement(
+            id: ElementID(rawValue: "e1"), role: .link, rawRole: "AXLink", label: "Primeiro",
+            frame: Rect(x: 10, y: 10, width: 120, height: 30), isEnabled: true, actions: ["AXPress"], app: browser
+        )
+        var before = AccessibilitySnapshot(app: browser, windowTitle: "Portal", elements: [element], capturedAt: Date())
+        before.pageFingerprint = await pages.page(in: tree, title: "Portal", on: bus)?.address
+        #expect(BroughtApplication.showsPage(before))
+        address.withLock { $0 = "https://example.com/article" }
+        var now = AccessibilitySnapshot(app: browser, windowTitle: "Portal", elements: [element], capturedAt: Date())
+        now.pageFingerprint = await pages.page(in: tree, title: "Portal", on: bus)?.address
+        let click = RepeatedStepGuard.Worked(
+            action: .click(target: .element(element.id), button: .left, count: 1),
+            scene: StepScene(targetRole: .link, targetName: "Primeiro"),
+            changedScreen: true, round: 0, byModel: true
+        )
+        #expect(OnePressRequest.isDone("entra no primeiro", by: click, on: before, leaving: now, system: .linux))
+        #expect(!OnePressRequest.isDone("entra no primeiro", by: click, on: before, leaving: before, system: .linux))
+        #expect(!DraftScreen.isStillInFront(before, now: now))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func whatNeverAnswersIsNotTakenForRead() async {
+        let program = FakeProgram(labels: 20, pace: 0, silent: ["/a/5"])
+        let bus = AccessibilityBus(way: program.way), id = UUID()
+        let first = await read(program, bus, sweep: id, limit: 3_000)
+        #expect(first.truncated && first.nodes.count == 20)
+        let asked = program.counted.asked
+        let second = await read(program, bus, sweep: id, limit: 3_000)
+        #expect(second.truncated && second.nodes.count == 20 && program.counted.asked == asked)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func whatIsGoneLeavesNothingUnread() async {
+        let program = FakeProgram(labels: 20, pace: 0, gone: ["/a/5"])
+        let tree = await read(program, AccessibilityBus(way: program.way), sweep: UUID(), limit: 3_000)
+        #expect(!tree.truncated && tree.nodes.count == 20)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [("GetState", 45), ("Get", 45)])
+    func aSweepThatIsCalledOffGoesOnLaterWithNothingLost(method: String, nth: Int) async {
+        let (reached, there) = AsyncStream<Void>.makeStream()
+        let seen = Mutex(0)
+        let program = FakeProgram(labels: 100, heard: { asked, _ in
+            if asked == method, seen.withLock({ $0 += 1; return $0 }) == nth { there.yield() }
+        })
+        let bus = AccessibilityBus(way: program.way), id = UUID()
+        let first = Task { await read(program, bus, sweep: id, limit: 3_000) }
+        for await _ in reached { break }
+        first.cancel()
+        #expect(await first.value.truncated)
+        let tree = await read(program, bus, sweep: id, limit: 3_000)
+        #expect(!tree.truncated && tree.nodes.count == 101)
+        #expect(tree.nodes.dropFirst().allSatisfy { $0.name == "Label" })
     }
 }
