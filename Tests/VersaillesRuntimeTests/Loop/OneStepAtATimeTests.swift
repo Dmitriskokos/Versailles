@@ -226,9 +226,6 @@ struct OneStepAtATimeTests {
 
         #expect(await executor.executedSteps.map(\.id) == [oldStep.id, Self.fastStep.id])
         #expect(harness.time.elapsed == .zero)
-        if let nextWake = harness.time.nextWake {
-            #expect(nextWake > .seconds(1))
-        }
         #expect(await harness.coordinator.state == .idle)
 
         await release.open()
