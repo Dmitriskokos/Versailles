@@ -187,7 +187,7 @@ public struct ProviderFactory: Sendable {
             let reportID = safeProviderID(entry.id, index: index)
             let reportRef = safeSecretRef(entry.secretRef)
 
-            guard entry.enabled else {
+            guard entry.enabled && (!ConfiguredProvider.basaltSession || entry.isBasaltText) else {
                 skippedDisabledIDs.append(reportID)
                 continue
             }
@@ -251,6 +251,12 @@ public struct ProviderFactory: Sendable {
                 let provider = try await instantiate(entry: normalizedEntry, secret: resolvedSecret, path: path, reportID: reportID, reportRef: reportRef)
                 await registry.register(provider, priority: normalizedEntry.priority, enabled: true)
                 registeredIDs.append(normalizedEntry.id)
+                if ConfiguredProvider.basaltSession, normalizedEntry.isBasaltText,
+                   let key = resolvedSecret, !key.reveal().isEmpty {
+                    let local = BasaltDecisionProvider(key: key, transport: modelTransport)
+                    await registry.register(local, priority: 100, enabled: true)
+                    registeredIDs.append(local.id)
+                }
             } catch let issue as ProviderBuildIssue {
                 issues.append(issue)
             } catch {
@@ -371,7 +377,7 @@ public struct ProviderFactory: Sendable {
                 includeStreamUsage: includeUsage,
                 timeout: timeout,
                 capabilities: entry.capabilities,
-                reasoningEffort: entry.defaultReasoningEffort
+                reasoningEffort: ConfiguredProvider.basaltSession ? "none" : entry.defaultReasoningEffort
             )
             return OpenAICompatibleGenerator(configuration: config, transport: modelTransport)
 

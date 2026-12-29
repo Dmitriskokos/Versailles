@@ -671,3 +671,18 @@ extension ProvidersConfiguration {
         return result
     }
 }
+
+public extension ConfiguredProvider {
+    /// Opt in per launch. Only this exact local endpoint can receive decision evidence.
+    static var basaltSession: Bool { CommandLine.arguments.contains("--basalt-local") }
+
+    var isBasaltText: Bool {
+        enabled && type == .openAICompatible && effectiveKind == .generator &&
+        baseURL?.absoluteString == BasaltDecisionProvider.base && model == "basalt" &&
+        secretRef != nil
+    }
+
+    var suppliesDecisionKey: Bool {
+        Self.basaltSession ? isBasaltText : enabled && effectiveKind == .decision
+    }
+}
