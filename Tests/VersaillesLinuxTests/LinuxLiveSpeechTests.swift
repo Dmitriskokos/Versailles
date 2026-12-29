@@ -324,9 +324,7 @@ private final class UnansweredOverlay: Overlay {
         #expect(await app.opened == ["Calculadora"])
         #expect(app.microphone.isOpen && app.microphone.opens == 1, "the person is still talking")
         app.writer.ends(with: "Abre a calculadora e abre o relógio.")
-        let sentences = app.writer.sentences
-        try await app.pauses(until: "the sentence ends") { app.writer.sentences > sentences }
-        try await app.opens(2)
+        try await app.pauses(until: "the end brings the rest") { await app.opened.count >= 2 }
         try await app.rests()
         #expect(await app.opened == ["Calculadora", "Relógio"], "the end brings only the rest")
         await app.end()
