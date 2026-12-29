@@ -63,10 +63,7 @@ import VersaillesTestSupport
         defer { bench.end() }
 
         let opening = Task { await bench.assembly.beginSpokenTestListening(onWords: { _ in }) }
-        for _ in 0..<100 where !microphone.enteredStart {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(microphone.enteredStart)
+        try #require(await microphone.waitsForStart(), "the microphone was never asked to open")
 
         let cancelling = Task { await bench.assembly.cancelSpokenTestListening() }
         gate.continuation.yield()
@@ -180,10 +177,7 @@ import VersaillesTestSupport
         defer { bench.end() }
 
         let opening = Task { await bench.assembly.beginMicrophoneTest(onLevel: { _ in }, onEnded: { _ in }) }
-        for _ in 0..<100 where !microphone.enteredStart {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(microphone.enteredStart)
+        try #require(await microphone.waitsForStart(), "the microphone was never asked to open")
 
         let cancelling = Task { await bench.assembly.stopMicrophoneTest() }
         gate.continuation.yield()
@@ -410,7 +404,8 @@ private final class CountingAudioInput: AudioInput, @unchecked Sendable {
     private let lock = NSLock()
     private let gateBeforeOpen: AsyncStream<Void>?
     private let failStart: Bool
-    private var startedBeforeGate = false
+    private let startEvents: AsyncStream<Void>
+    private let startEvent: AsyncStream<Void>.Continuation
     private var closeGate: AsyncStream<Void>?
     private var heldAtClose = false
     private var openCount = 0
@@ -422,9 +417,26 @@ private final class CountingAudioInput: AudioInput, @unchecked Sendable {
     init(gateBeforeOpen: AsyncStream<Void>? = nil, failStart: Bool = false) {
         self.gateBeforeOpen = gateBeforeOpen
         self.failStart = failStart
+        (startEvents, startEvent) = AsyncStream<Void>.makeStream()
     }
 
-    var enteredStart: Bool { lock.withLock { startedBeforeGate } }
+    /// The event itself, however long a busy machine takes: the ceiling only ends a test whose app never opens the microphone.
+    func waitsForStart(within limit: Duration = .seconds(60)) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { [startEvents] in
+                for await _ in startEvents { return true }
+                return false
+            }
+            group.addTask {
+                try? await Task.sleep(for: limit)
+                return false
+            }
+            let entered = await group.next() ?? false
+            group.cancelAll()
+            return entered
+        }
+    }
+
     var enteredStop: Bool { lock.withLock { heldAtClose } }
     /// The next `stop` waits until what comes back is finished.
     func holdTheNextClose() -> AsyncStream<Void>.Continuation {
@@ -441,7 +453,7 @@ private final class CountingAudioInput: AudioInput, @unchecked Sendable {
     }
 
     func start(_ config: AudioInputConfiguration) async throws -> AsyncThrowingStream<AudioChunk, Error> {
-        lock.withLock { startedBeforeGate = true }
+        startEvent.yield()
         if let gateBeforeOpen {
             for await _ in gateBeforeOpen { break }
         }
