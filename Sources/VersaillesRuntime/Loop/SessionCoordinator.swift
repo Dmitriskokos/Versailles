@@ -6834,10 +6834,13 @@ public actor SessionCoordinator {
                                 return .goesOn
                             }
                             repeatRefused = true
+                            let isToggle = guardRefusal == .toggle
                             let differentValue = guardRefusal == .differentValue
-                            diagnose("step refused action=\(verb) reason=\(differentValue ? "differentValue" : "repeated"); one new round")
+                            let reason = isToggle ? "toggle" : differentValue ? "differentValue" : "repeated"
+                            diagnose("step refused action=\(verb) reason=\(reason); one new round")
                             pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
-                                pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text, differentValue: differentValue)
+                                pendingPlannerNote,
+                                RepeatedStepGuard.note(for: step.action, request: transcript.text, differentValue: differentValue, isToggle: isToggle)
                             )
                             shouldReplan = true
                             return .goesOn
