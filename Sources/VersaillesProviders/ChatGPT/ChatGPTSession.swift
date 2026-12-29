@@ -189,6 +189,29 @@ public struct ChatGPTSession: ChatGPTTokenSource {
         try await gate.run { try await write(TokenRecord(tokens), .session) }
     }
 
+    /// Saves the tokens and the registration of a completed sign-in as one change: if either
+    /// write fails, both slots keep what they held before.
+    func saveSignedIn(registration: ChatGPTRegistration, tokens: ChatGPTTokens) async throws {
+        try await gate.run {
+            let oldRegistration = try await storage { try await store.value(for: .registration) }
+            let oldSession = try await storage { try await store.value(for: .session) }
+            do {
+                try await write(TokenRecord(tokens), .session)
+                try await write(registration, .registration)
+            } catch {
+                try? await storage {
+                    if let oldSession { try await store.setValue(oldSession, for: .session) }
+                    else { try await store.removeValue(for: .session) }
+                }
+                try? await storage {
+                    if let oldRegistration { try await store.setValue(oldRegistration, for: .registration) }
+                    else { try await store.removeValue(for: .registration) }
+                }
+                throw error
+            }
+        }
+    }
+
     // MARK: - Renewal
 
     private func isExpiring(_ tokens: ChatGPTTokens) -> Bool {
