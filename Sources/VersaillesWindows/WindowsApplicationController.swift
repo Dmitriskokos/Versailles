@@ -837,10 +837,12 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         // Watch desktop-wide so a launcher, Store broker, or single-instance handoff wakes the wait even from another pid.
         let changes = reader.changes(for: nil)
         @Sendable func found() -> (window: WindowInfo, at: ContinuousClock.Instant)? {
-            let new = applicationWindows().filter { !before.contains(handleValue($0.handle)) }
-            let hasEnded = launched > 0 && processExecutablePath(pid: launched) == nil
-            let window = (launched > 0 ? new.first { $0.pid == launched } : nil) ?? openWindow(of: app)
-                ?? new.first { $0.isForeground && (hasEnded || KnownApplications.isTerminal($0.appRef.bundleID)) }
+            let window = Self.matchedWindow(
+                launched: launched,
+                in: applicationWindows(),
+                besides: before,
+                hasEnded: Self.launcherHasEnded(pid: launched, executablePath: processExecutablePath(pid:)),
+                openMatch: { openWindow(of: app) })
             return window.map { ($0, .now) }
         }
         func settle(_ window: WindowInfo) async -> Int32 {
@@ -871,5 +873,16 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         }
         guard let first else { return nil }
         return await settle(first)
+    }
+
+    /// Shortcuts launch with pid 0, whose executable path is nil, matching how `main` treated a launcher that already exited.
+    static func launcherHasEnded(pid: Int32, executablePath: (Int32) -> String?) -> Bool { executablePath(pid) == nil }
+
+    static func matchedWindow(
+        launched: Int32, in windows: [WindowInfo], besides before: Set<Int>, hasEnded: Bool, openMatch: () -> WindowInfo?
+    ) -> WindowInfo? {
+        let new = windows.filter { !before.contains(handleValue($0.handle)) }
+        return new.first { $0.pid == launched } ?? openMatch()
+            ?? new.first { $0.isForeground && (hasEnded || KnownApplications.isTerminal($0.appRef.bundleID)) }
     }
 }

@@ -289,6 +289,15 @@ struct WindowsOpenWindowTests {
         }
     }
 
+    @Test func aShortcutWithZeroPidAcceptsTheNewForegroundWindow() {
+        let handle = HWND(bitPattern: 9)!
+        let spawned = WindowInfo(handle: handle, pid: 1234, title: "App", frame: Rect(x: 0, y: 0, width: 100, height: 100), isVisible: true, isForeground: true)
+        let hasEnded = WindowsApplicationController.launcherHasEnded(pid: 0, executablePath: { _ in nil })
+        #expect(hasEnded)
+        let found = WindowsApplicationController.matchedWindow(launched: 0, in: [spawned], besides: [], hasEnded: hasEnded, openMatch: { nil })
+        #expect(found?.pid == 1234)
+    }
+
     /// The desktop and the taskbar belong to the Explorer, which was open for as long as the computer was on.
     @Test func theDesktopIsNoWindowOfAnApplication() {
         #expect(!applicationWindows().contains { ["Progman", "WorkerW", "Shell_TrayWnd"].contains(windowClass($0.handle)) })
