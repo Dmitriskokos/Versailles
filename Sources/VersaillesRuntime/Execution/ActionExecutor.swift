@@ -2678,6 +2678,9 @@ public struct ActionExecutor: Sendable {
                 || (!existingTokens.isEmpty && containsTokens(existingTokens, in: $0))
         }
         let targetClauses = relevant.isEmpty ? (clauses.count == 1 ? clauses : []) : relevant
+        // A clause that says to change the value replaces it, whatever else it says: "continua 12 mas troca para 14"
+        // and "o resto fica 12, muda para 14" must not read as completing the field.
+        if targetClauses.contains(where: { clause in clause.contains { replaceVerbs.contains($0) } }) { return false }
         return targetClauses.contains { clauseAsksToAppend($0, existingTokens: existingTokens) }
     }
 
@@ -2709,9 +2712,11 @@ public struct ActionExecutor: Sendable {
         return false
     }
 
-    /// Matches `"escreve/põe/bota/coloca/digita mais um 4"` and `"write/put/type/enter one more 4"`,
-    /// never `"mais 2 pontos, deixa 14"`.
+    /// Matches `"escreve/põe/bota/coloca/digita mais um 4"` and `"write/put/type/enter one more 4"`. Also, when the
+    /// number closes the clause, `"coloca mais 4"`, `"põe 4 a mais"` and `"put 4 more"`. Never `"mais 2 pontos, deixa 14"`
+    /// nor `"põe 14 em vez de mais 4"`, where no verb sits right before `mais` at the end.
     private static func hasMoreDigitPhrase(_ words: [String]) -> Bool {
+        let last = words.count - 1
         for index in words.indices {
             if moreDigitVerbsPT.contains(words[index]), index + 3 < words.count,
                words[index + 1] == "mais", ["um", "uma", "1"].contains(words[index + 2]),
@@ -2719,6 +2724,12 @@ public struct ActionExecutor: Sendable {
             if moreDigitVerbsEN.contains(words[index]), index + 3 < words.count,
                ["one", "1"].contains(words[index + 1]), words[index + 2] == "more",
                words[index + 3].first?.isNumber == true { return true }
+            if moreDigitVerbsPT.contains(words[index]), index + 2 == last, words[index + 1] == "mais",
+               words[index + 2].first?.isNumber == true { return true }
+            if moreDigitVerbsPT.contains(words[index]), index + 3 == last, words[index + 1].first?.isNumber == true,
+               words[index + 2] == "a", words[index + 3] == "mais" { return true }
+            if moreDigitVerbsEN.contains(words[index]), index + 2 == last, words[index + 1].first?.isNumber == true,
+               words[index + 2] == "more" { return true }
         }
         return false
     }
