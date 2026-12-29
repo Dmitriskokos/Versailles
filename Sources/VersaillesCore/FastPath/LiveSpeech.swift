@@ -1076,7 +1076,7 @@ public struct LiveSpeechCoordinator: Sendable {
     private static func closesOrDeletes(_ segment: LiveSpeechSegment, clause: Reading, on system: HostSystem) -> Bool {
         if case let .press(combo)? = clause.action {
             if case .wifi(false)? = SystemSetting(key: combo.key) { return true }
-            if combo.modifiers.contains(.command), ["w", "q"].contains(combo.key) { return true }
+            if combo.isCloseOrQuitCommand || combo.modifiers.contains(.command) && ["w", "q"].contains(combo.key) { return true }
             if ["delete", "backspace", "forward-delete"].contains(combo.key) { return true }
         }
         if case .closeTab? = clause.intent { return true }
