@@ -3,7 +3,7 @@ param($Run, $Sha, $Ref)
 $ErrorActionPreference = 'Stop'
 Set-Location C:\ci\src
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$repo = 'graseeel/Versailles'
+$repo = 'Grasel-Labs/Versailles'
 $scratch = 'C:\ci\cache'
 if ($Ref -eq 'main') {
     $branch = 'refs/heads/main'
