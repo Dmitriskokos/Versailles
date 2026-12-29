@@ -21,6 +21,8 @@ enum RepeatedStepGuard {
         var stepID: UUID?
         /// Another page, application or window came with it, or with the wait after it.
         var leads = false
+        /// Origin of the window holding the target when the step ran, so a moved window keeps the same toggle matched.
+        var windowOrigin: Point?
     }
 
     enum Kind: Equatable, Sendable {
@@ -28,11 +30,14 @@ enum RepeatedStepGuard {
         case onceIfItWorked
         /// Sends, pays or deletes: never again on a guess, whatever the screen shows.
         case once
+        /// A toggle control (like mute): clicking it again undoes it, even if the screen did not appear to change.
+        case toggle
     }
 
     enum Refusal: Equatable, Sendable {
         case repeated
         case differentValue
+        case toggle
     }
 
     /// `before`: the steps of this turn that worked before `last`, oldest first. When the words say how many, that many
@@ -57,6 +62,7 @@ enum RepeatedStepGuard {
     static func refusal(
         _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
         request: String,
+        windowOrigin: Point? = nil,
         fieldValue: @autoclosure () -> String? = nil,
         fieldShowsError: @autoclosure () -> Bool = false,
         isSearchOrAddressBar: @autoclosure () -> Bool = false,
@@ -70,21 +76,30 @@ enum RepeatedStepGuard {
             action, scene: scene, after: last, before: before, round: round, request: request,
             fieldValue: fieldValue(), fieldShowsError: fieldShowsError(), isSearchOrAddressBar: isSearchOrAddressBar()
         ) { return .differentValue }
-        let repeatsLast = isSame(action, scene, last)
+        let isToggle = kind == .toggle
+        let repeatsLast = isSame(action, scene, last, isToggle: isToggle, windowOrigin: windowOrigin)
         // "Apagar" in the dialog that "Apagar" opened answers it: it is still the first one.
         if repeatsLast, scene.isInDialog, !last.scene.isInDialog { return nil }
         guard asked > 1 else {
+            if isToggle {
+                return (before + [last]).contains {
+                    $0.round < round && isSame(action, scene, $0, isToggle: true, windowOrigin: windowOrigin)
+                } ? .toggle : nil
+            }
             return repeatsLast && last.round < round && (kind == .once || last.changedScreen) ? .repeated : nil
         }
         var done = 0
         var previous: Worked?
         for step in before + [last] {
             defer { previous = step }
-            guard isSame(action, scene, step), kind == .once || step.changedScreen else { continue }
-            if step.scene.isInDialog, let previous, !previous.scene.isInDialog, isSame(action, scene, previous) { continue }
+            guard isSame(action, scene, step, isToggle: isToggle, windowOrigin: windowOrigin),
+                  kind == .once || isToggle || step.changedScreen else { continue }
+            if step.scene.isInDialog, let previous, !previous.scene.isInDialog,
+               isSame(action, scene, previous, isToggle: isToggle, windowOrigin: windowOrigin) { continue }
             done += 1
         }
-        return done >= asked ? .repeated : nil
+        guard done >= asked else { return nil }
+        return isToggle ? .toggle : .repeated
     }
 
     /// True when the planner tries a different value in the same single-line non-search, non-address-bar field right
@@ -282,11 +297,13 @@ enum RepeatedStepGuard {
             if ["n", "t", "w", "q", "v"].contains(combo.key) { return .onceIfItWorked }
             return combo.key == "return" || combo.key == "delete" && !focusTakesText ? .once : nil
         case .click(.element, .left, _), .performElementAction:
+            if case let .performElementAction(_, actionName) = action, ["AXIncrement", "AXDecrement"].contains(actionName) { return nil }
             // The tab just chosen is the one in front: choosing it again is never what is left. A box pressed again is as it was.
             if scene.targetRole == .tab || isBox(scene) { return .onceIfItWorked }
             guard let role = scene.targetRole, [.button, .menuItem, .link].contains(role), let name = scene.targetName else { return nil }
             let asked = ConfirmationCategoryPolicy.requestedCategories(in: name)
             if !asked.isDisjoint(with: [.sendOrPublish, .payOrBuy, .deleteRecoverably, .deletePermanently]) { return .once }
+            if [.button, .menuItem].contains(role), isToggleButton(name) { return .toggle }
             return words(name).first.map(makingWords.contains) == true ? .onceIfItWorked : nil
         case .typeText:
             return .onceIfItWorked
@@ -297,7 +314,9 @@ enum RepeatedStepGuard {
 
     private static func isBox(_ scene: StepScene) -> Bool { scene.targetRole == .checkbox || scene.targetRole == .radio }
 
-    private static func isSame(_ action: Action, _ scene: StepScene, _ last: Worked) -> Bool {
+    private static func isSame(
+        _ action: Action, _ scene: StepScene, _ last: Worked, isToggle: Bool = false, windowOrigin: Point? = nil
+    ) -> Bool {
         switch (action, last.action) {
         case (.click(.element, _, _), .click(.element, _, _)), (.click(.element, _, _), .performElementAction),
              (.performElementAction, .click(.element, _, _)), (.performElementAction, .performElementAction):
@@ -305,7 +324,8 @@ enum RepeatedStepGuard {
             // its place: "Mark as completed" is "Mark as incomplete" once pressed, and a list has the same name on every box.
             guard scene.targetRole == last.scene.targetRole else { return false }
             if isBox(scene) { return PlannerRoundPolicy.isSamePlace(scene.targetFrame, last.scene.targetFrame) }
-            return scene.targetName != nil && scene.targetName == last.scene.targetName
+            guard scene.targetName != nil && scene.targetName == last.scene.targetName else { return false }
+            return !isToggle || isSameTogglePlace(scene, windowOrigin: windowOrigin, as: last)
         case let (.typeText(text, _), .typeText(typed, _)):
             return text == typed && scene.targetRole == last.scene.targetRole && scene.targetName == last.scene.targetName
                 // A field may grow with what is written in it, but its corner stays.
@@ -313,6 +333,22 @@ enum RepeatedStepGuard {
         default:
             return action == last.action
         }
+    }
+
+    /// Distinguishes two same-named toggle buttons on different rows/bars while still matching a single toggle after its window moves.
+    /// Without a frame on either side, falls back to role and name.
+    private static func isSameTogglePlace(_ scene: StepScene, windowOrigin: Point?, as last: Worked) -> Bool {
+        guard let current = scene.targetFrame, let previous = last.scene.targetFrame else { return true }
+        if let currentWindow = windowOrigin, let previousWindow = last.windowOrigin {
+            let relCurrent = Rect(
+                x: current.origin.x - currentWindow.x, y: current.origin.y - currentWindow.y,
+                width: current.size.width, height: current.size.height)
+            let relPrevious = Rect(
+                x: previous.origin.x - previousWindow.x, y: previous.origin.y - previousWindow.y,
+                width: previous.size.width, height: previous.size.height)
+            return PlannerRoundPolicy.isSamePlace(relCurrent, relPrevious)
+        }
+        return PlannerRoundPolicy.isSamePlace(current, previous)
     }
 
     /// How many times the words ask for the same step; nil when they ask for several without saying how many. Known: one
@@ -466,10 +502,14 @@ enum RepeatedStepGuard {
     }
 
     /// The round after a refused step is told what happened. The line carries sizes, never typed text.
-    static func note(for action: Action, request: String, differentValue: Bool = false) -> String {
+    static func note(for action: Action, request: String, differentValue: Bool = false, isToggle: Bool = false) -> String {
         let line = ActionJournal.sanitizedActionLine(for: action) ?? LoopDiagnostics.verb(of: action)
         let asked = timesAsked(request) ?? 1
-        let why = if differentValue {
+        let why = if isToggle {
+            asked > 1
+                ? "it is a toggle control that already ran \(asked) times in <history>, which is how many the request asks for."
+                : "it is a toggle control that already worked in <history>, and clicking it again would undo it."
+        } else if differentValue {
             "it writes a different value into the same field right after a value that worked, and the request asks for one."
         } else if asked > 1 {
             "it already ran \(asked) times in <history>, which is how many the request asks for."
@@ -479,6 +519,49 @@ enum RepeatedStepGuard {
         return "Your step \(line) did not run: \(why) Write only what is left, from this screen; if nothing is left, "
             + "write only done."
     }
+
+    /// True for ordinary toggle buttons (like mute, play/pause, full screen, captions) where clicking again undoes the action.
+    /// Counters, steppers, and navigation buttons stay repeatable.
+    private static func isToggleButton(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !["+", "-", "−", ">", "<"].contains(trimmed) else { return false }
+        let tokens = words(trimmed)
+        guard !tokens.isEmpty, tokens.allSatisfy({ !repeatableWords.contains($0) }) else { return false }
+        let joined = tokens.joined(separator: " ")
+        if togglePhrases.contains(joined) { return true }
+        let padded = " \(joined) "
+        return togglePhrases.contains { phrase in
+            padded.contains(" \(phrase) ") && (phrase.contains(" ") || toggleLeadingWords.contains(tokens[0]))
+        }
+    }
+
+    private static let repeatableWords: Set<String> = [
+        "proximo", "proxima", "next", "anterior", "previous", "avancar", "avanca", "advance", "forward",
+        "voltar", "back", "mais", "menos", "more", "less", "aumentar", "diminuir", "increase", "decrease",
+        "increment", "decrement",
+    ]
+
+    private static let toggleLeadingWords: Set<String> = [
+        "mudo", "mutar", "desmutar", "mute", "unmute", "silenciar", "play", "pause", "pausar", "reproduzir",
+        "shuffle", "aleatorio", "embaralhar", "repeat", "repetir", "loop", "legenda", "legendas", "captions",
+        "subtitles", "cc", "fullscreen", "toggle", "alternar", "ativar", "desativar", "ligar", "desligar",
+        "enable", "disable", "pin", "unpin", "fixar", "desafixar", "favoritar", "desfavoritar",
+        "curtir", "descurtir", "like", "unlike", "star", "unstar", "bookmark", "unbookmark",
+        "lock", "unlock", "travar", "destravar", "follow", "unfollow", "seguir",
+    ]
+
+    private static let togglePhrases: Set<String> = toggleLeadingWords.union([
+        "deixar de seguir", "parar de seguir",
+        "ativar som", "desativar som", "reativar som", "ligar som", "desligar som",
+        "ativar o som", "desativar o som", "reativar o som", "ligar o som", "desligar o som",
+        "tirar som", "tirar o som", "bota som",
+        "ativar audio", "desativar audio", "reativar audio", "ligar audio", "desligar audio",
+        "ativar o audio", "desativar o audio", "reativar o audio", "ligar o audio", "desligar o audio",
+        "turn on sound", "turn off sound", "sound on", "sound off", "toggle mute",
+        "closed captions", "tela cheia", "full screen", "sair da tela cheia", "exit full screen",
+        "modo escuro", "dark mode", "modo claro", "light mode", "turn on", "turn off",
+        "nao perturbe", "do not disturb", "modo aviao", "airplane mode",
+    ])
 
     private static let correctionPhrases: [String] = [
         "na verdade", "quer dizer", "ou melhor", "em vez de", "ao inves de", "desculpa", "desculpe",
