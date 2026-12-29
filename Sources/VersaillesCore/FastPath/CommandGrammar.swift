@@ -1439,7 +1439,8 @@ public struct CommandGrammar: Sendable {
         if let originalRemainder, let placed = DictatedWords.barePlacement(originalRemainder),
            placed.text.split(separator: " ").count <= Self.longestDictation {
             // Before the signs are written: "ponto final" is a stop the person asked for.
-            let text = inTerminal ? Self.withoutTheClosingStop(placed.text) : placed.text
+            let stripped = inTerminal ? Self.withoutTheClosingStop(placed.text) : placed.text
+            let text = inTerminal ? TerminalDictation.command(stripped) : stripped
             return .local([.typeText(text: WordsToWrite.written(text), into: nil)])
         }
         guard let first = words.first, FieldTypingRequest.typingVerbs.contains(first) else { return nil }
@@ -1503,7 +1504,8 @@ public struct CommandGrammar: Sendable {
                 }
                 if lower.split(separator: " ").count <= Self.longestDictation {
                     // Before the signs are written: "ponto final" is a stop the person asked for.
-                    return .local([.typeText(text: WordsToWrite.written(inTerminal ? Self.withoutTheClosingStop(tail) : tail), into: nil)])
+                    let prepared = inTerminal ? TerminalDictation.command(Self.withoutTheClosingStop(tail)) : tail
+                    return .local([.typeText(text: WordsToWrite.written(prepared), into: nil)])
                 }
                 return .noMatch(.openEndedTask)
             }

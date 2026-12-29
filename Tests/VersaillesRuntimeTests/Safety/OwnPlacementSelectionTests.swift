@@ -19,7 +19,7 @@ struct OwnPlacementSelectionTests {
         // Over a field of a page the line break makes the gate ask.
         var step = ActionStep(id: UUID(), action: .typeText(text: "Fim\n", into: nil), origin: .planner)
         step.textPlacement = placement
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         guard case let .confirm(request, _, _, _) = await gate.evaluate(step: step, context: context) else { return nil }
         return request.onScreen
     }

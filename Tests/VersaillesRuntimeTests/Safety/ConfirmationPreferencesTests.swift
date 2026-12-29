@@ -123,7 +123,7 @@ struct ConfirmationPreferencesTests {
                                  frame: Rect(x: 0, y: 0, width: 80, height: 30), isEnabled: true, actions: ["AXPress"],
                                  app: mail)
         let store = InMemoryConfirmationPreferencesStore()
-        let gate = SafetyStepGate(preferencesStore: store)
+        let gate = SafetyStepGate.forTests(preferencesStore: store)
         let step = ActionStep(id: UUID(), action: .click(target: .element(send.id), button: .left, count: 1),
                               origin: .planner)
         let context = StepGateContext(
@@ -179,7 +179,7 @@ struct ConfirmationPreferencesTests {
                                   frame: Rect(x: 0, y: 0, width: 200, height: 30), isEnabled: true, isFocused: true,
                                   app: shell)
         let typing = ActionStep(id: UUID(), action: .typeText(text: "maria.silva@example.com", into: nil), origin: .planner)
-        let official = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let official = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         func gateContext(web: Bool) -> StepGateContext {
             StepGateContext(
                 snapshot: AccessibilitySnapshot(app: shell, windowTitle: "Página", elements: [field], capturedAt: Date(),

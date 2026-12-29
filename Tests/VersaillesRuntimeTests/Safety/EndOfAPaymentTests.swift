@@ -121,7 +121,7 @@ struct EndOfAPaymentTests {
             let context = StepGateContext(
                 snapshot: PostScreens.screen("Loja", nodes), focusedApp: PostScreens.app, screenTextInPrompt: false, url: URL(string: "https://loja.example/fone"),
                 userRequestText: "clica em \(name)", turnID: UUID(), speaker: .person, isWebPage: true)
-            let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.default))
+            let gate = SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.default))
             guard case let .confirm(_, found?, _, terms) = await gate.evaluate(step: LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: .fastPath), context: context) else { return nil }
             var evaluation = found
             evaluation.summary = found.summary.replacingOccurrences(of: name, with: "X")
@@ -141,7 +141,7 @@ struct EndOfAPaymentTests {
             let context = StepGateContext(
                 snapshot: screen, focusedApp: PostScreens.app, screenTextInPrompt: false, url: URL(string: "https://loja.example/fone"), sensitiveFlows: [.checkout],
                 userRequestText: "clica em \(name)", turnID: UUID(), speaker: .person, isWebPage: true)
-            let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.default))
+            let gate = SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.default))
             guard case let .confirm(_, _, _, terms) = await gate.evaluate(step: LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: .fastPath), context: context) else { return nil }
             return terms
         }
@@ -262,7 +262,7 @@ struct EndOfAPaymentTests {
             let context = StepGateContext(
                 snapshot: PostScreens.screen("Loja", nodes), focusedApp: PostScreens.app, screenTextInPrompt: false, url: URL(string: "https://loja.example/fone"),
                 userRequestText: "aperta o enter", turnID: UUID(), speaker: .person, isWebPage: true)
-            let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)))
+            let gate = SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)))
             return LastStepOfAPurchaseTests.Answer(await gate.evaluate(step: LoopTestFixtures.step(Action(line: "press return")!, origin: .fastPath), context: context))
         }
         #expect(await answer(["Total: R$ 172,80", "Visa •••• 4242"]) == .pays)

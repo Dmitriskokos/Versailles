@@ -120,8 +120,8 @@ struct CloseItTests {
             )
             let coordinator = SessionCoordinator(
                 dependencies: .init(
-                    router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { notes.add($0) }),
-                    gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: system),
+                    router: InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { notes.add($0) }),
+                    gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: system),
                     executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                     journal: journal, eventBus: EventBus(), diagnostics: { notes.add($0) }, mediaPlayback: SilentMedia(), recentRequest: recent
                 ),

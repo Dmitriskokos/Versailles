@@ -29,7 +29,7 @@ struct WhoMayAnswerTests {
                                        frame: Rect(x: 0, y: 0, width: 90, height: 30), isEnabled: true, actions: ["AXPress"], app: app)
             let snapshot = AccessibilitySnapshot(app: app, windowTitle: "Janela", elements: [button], capturedAt: Date(timeIntervalSince1970: 1_000))
             coordinator = SessionCoordinator(dependencies: .init(
-                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
+                router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(snapshot: snapshot), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 stopListener: listener, mediaPlayback: Silence(), hostTime: { time.host }, onTheirWay: onTheirWay), timeSource: time.source)
         }

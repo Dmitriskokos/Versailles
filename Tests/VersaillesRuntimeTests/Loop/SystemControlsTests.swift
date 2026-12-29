@@ -17,7 +17,7 @@ struct SystemControlsTests {
     @Test(arguments: ["volume-80", "brightness-up", "dark-mode-on", "wifi-off"])
     func modelCannotSendASettingAsAKey(_ key: String) async throws {
         let step = ActionStep(id: UUID(), action: try #require(Action(line: "press \(key)")), origin: .planner)
-        guard case .block = await SafetyStepGate().evaluate(step: step, input: .init()) else {
+        guard case .block = await SafetyStepGate.forTests().evaluate(step: step, input: .init()) else {
             Issue.record("A model could change a setting")
             return
         }
@@ -30,12 +30,12 @@ struct SystemControlsTests {
         }
         let asked = Asked(), voice = FakeVoiceIO()
         let session = SessionCoordinator(dependencies: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(settings: [.darkMode]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            router: InvokedRouter(engine: TurnRouterEngine(settings: [.darkMode]), agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
             controls: SystemControls(setDarkMode: {
                 await asked.add($0)
                 return result
             }),
-            gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
+            gate: SafetyStepGate.forTests(), executor: FakeStepExecutor(), observer: FakeObserver(),
             voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
         await session.runTurn(transcript: LoopTestFixtures.asked(words))
         let spoken = await voice.spokenTexts
@@ -72,12 +72,12 @@ struct SystemControlsTests {
                                   (.unanswered, appText("A tela não respondeu.", "The screen didn't answer."))] {
             let asked = Asked(), voice = FakeVoiceIO()
             let session = SessionCoordinator(dependencies: .init(
-                router: InvokedRouter(engine: TurnRouterEngine(settings: [.brightness]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+                router: InvokedRouter(engine: TurnRouterEngine(settings: [.brightness]), agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
                 controls: SystemControls(setBrightness: {
                     await asked.add($0)
                     return result
                 }),
-                gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
+                gate: SafetyStepGate.forTests(), executor: FakeStepExecutor(), observer: FakeObserver(),
                 voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
             await session.runTurn(transcript: LoopTestFixtures.asked(words))
             #expect(await asked.all == [change])
@@ -222,11 +222,11 @@ struct SystemControlsTests {
         let offline = TurnRouterEngine(decisionProvider: FakeDecisionProvider(failure: .network("offline")),
                                        generator: FakeGeneratorProvider(failure: .network("offline")), settings: [.wifi])
         let session = SessionCoordinator(dependencies: .init(
-            router: InvokedRouter(engine: offline, agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            router: InvokedRouter(engine: offline, agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
             controls: SystemControls(isWiFiOn: { try await radio.read() }, keepsInternetWithoutWiFi: { radio.hasCable },
                                      setWiFi: { await radio.set($0, after: voice.spokenTexts) },
                                      showWiFiSettings: { await radio.open() }, hearsWithoutNetwork: { radio.hearsOffline }),
-            gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
+            gate: SafetyStepGate.forTests(), executor: FakeStepExecutor(), observer: FakeObserver(),
             voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
         await session.runTurn(transcript: LoopTestFixtures.asked(words))
         let spoken = await voice.spokenTexts
@@ -306,9 +306,9 @@ struct SystemControlsTests {
     private func session(_ night: Night, voice: FakeVoiceIO) -> SessionCoordinator {
         SessionCoordinator(dependencies: .init(
             router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(appResolver: ReadInPiecesTests.Installed(), system: .mac), settings: [.wifi]),
-                                  agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+                                  agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
             controls: SystemControls(isWiFiOn: { await night.isOn }, setWiFi: { await night.set($0, after: voice.spokenTexts) }),
-            gate: SafetyStepGate(),
+            gate: SafetyStepGate.forTests(),
             executor: FakeStepExecutor { step in
                 if case let .openApplication(name) = step.action { await night.opened(name) }
                 return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
@@ -389,9 +389,9 @@ struct SystemControlsTests {
         let output = Output()
         let voice = FakeVoiceIO()
         let session = SessionCoordinator(dependencies: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(settings: [.volume]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            router: InvokedRouter(engine: TurnRouterEngine(settings: [.volume]), agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
             controls: SystemControls(setVolume: { await output.set($0) }),
-            gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
+            gate: SafetyStepGate.forTests(), executor: FakeStepExecutor(), observer: FakeObserver(),
             voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
         await session.runTurn(transcript: LoopTestFixtures.asked(said))
         #expect(await output.requests == [percent])
@@ -402,9 +402,9 @@ struct SystemControlsTests {
     @Test func aSoundSystemThatDoesNotAnswerIsSaid() async {
         let voice = FakeVoiceIO()
         let session = SessionCoordinator(dependencies: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(settings: [.volume]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            router: InvokedRouter(engine: TurnRouterEngine(settings: [.volume]), agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
             controls: SystemControls(setVolume: { _ in .unanswered }),
-            gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
+            gate: SafetyStepGate.forTests(), executor: FakeStepExecutor(), observer: FakeObserver(),
             voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
         await session.runTurn(transcript: LoopTestFixtures.asked("volume em 30"))
         #expect(await voice.spokenTexts == [appText("O som não respondeu.", "The sound system didn't answer.")])
@@ -416,8 +416,8 @@ struct SystemControlsTests {
     func withNoControlTheRequestGoesToTheModel(_ said: String) async {
         let voice = FakeVoiceIO()
         let session = SessionCoordinator(dependencies: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
-            gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
+            router: InvokedRouter(engine: TurnRouterEngine(), agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
+            gate: SafetyStepGate.forTests(), executor: FakeStepExecutor(), observer: FakeObserver(),
             voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
         await session.runTurn(transcript: LoopTestFixtures.asked(said))
         // With no model connected, the model's way ends asking for its key.

@@ -185,7 +185,7 @@ struct DragByReferenceTests {
                 ScreenElement(id: ElementID(rawValue: "pl"), role: .other, rawRole: "paragraph", title: "Parágrafo Linux", frame: Self.folder, parent: page.id, depth: 1, app: app),
             ]
             let snapshot = AccessibilitySnapshot(app: app, elements: [source] + rejected, capturedAt: Date())
-            let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system)
+            let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system)
             for bad in rejected {
                 var withBad = StepGateContext(
                     snapshot: snapshot, focusedApp: app, now: Date(timeIntervalSince1970: 1),

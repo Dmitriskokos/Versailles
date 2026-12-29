@@ -78,7 +78,7 @@ struct SeenDoneSequenceTests {
         )
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                router: InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { _ in }),
                 gate: FakeStepGate(),
                 executor: executor,
                 observer: observer,

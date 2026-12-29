@@ -112,7 +112,7 @@ struct InvocationQuestionTests {
         let session = SessionCoordinator(
             dependencies: .init(
                 router: onTwoPosts ? await RoutingServices(registry: ProviderRegistry()).makeRouter() : router,
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: ActionExecutor(input: FakeInputDriver(), applications: FakeApplicationController(),
                                          accessibility: FakeAccessibilityReader()),
                 observer: onTwoPosts ? TwoPostsObserver() : FinderObserver(), voice: pipeline, overlay: overlay,

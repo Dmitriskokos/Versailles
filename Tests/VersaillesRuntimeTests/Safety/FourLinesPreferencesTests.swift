@@ -75,7 +75,7 @@ struct FourLinesPreferencesTests {
             focusedApp: app, screenTextInPrompt: true, sensitiveFlows: [.checkout], userRequestText: "compra isso"
         )
         let fresh = InMemoryConfirmationPreferencesStore()
-        guard case .confirm = await SafetyStepGate(preferencesStore: fresh).evaluate(step: step, context: context) else {
+        guard case .confirm = await SafetyStepGate.forTests(preferencesStore: fresh).evaluate(step: step, context: context) else {
             Issue.record("paying asks by default")
             return
         }
@@ -83,7 +83,7 @@ struct FourLinesPreferencesTests {
         let saved = InMemoryConfirmationPreferencesStore(.init(asksBefore: [
             .sendOrPublish, .deletePermanently, .passwordManagersAndInstallers,
         ]))
-        guard case .allow = await SafetyStepGate(preferencesStore: saved).evaluate(step: step, context: context) else {
+        guard case .allow = await SafetyStepGate.forTests(preferencesStore: saved).evaluate(step: step, context: context) else {
             Issue.record("the previous choice to not ask before paying is kept")
             return
         }

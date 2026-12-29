@@ -9,7 +9,7 @@ struct OneReplyPerRequestTests {
     /// Presses `button` once on each screen, in one turn, with `written` in the box, and `remove` beside it; true for each press that ran
     /// unasked.
     private func run(_ button: String, _ request: String, written: [String], remove: String? = nil) async -> [Bool] {
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), turn = UUID()
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), turn = UUID()
         var result: [Bool] = []
         for text in written {
             let screen = StepScreen.page([
