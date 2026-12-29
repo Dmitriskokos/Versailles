@@ -26,10 +26,10 @@ enum DeletingKeyGuard {
     }
 
     /// The same for whoever has the element and the application at hand, without a whole reading of the screen.
+    /// Ctrl+- is read here too, where the spreadsheet is known: outside it, it only makes the text smaller.
     static func deletes(_ combo: KeyCombo, at element: ScreenElement?, in app: AppRef?, isWebPage: Bool,
                         of system: HostSystem = .current) -> Bool {
         if combo.key == "delete" || combo.key == "forward-delete" { return true }
-        guard combo.mayDelete(on: system) else { return false }
         var target = TargetContext(app: app, element: element, isWebPage: isWebPage)
         target.system = system
         return combo.meaning(at: target).key == "delete"

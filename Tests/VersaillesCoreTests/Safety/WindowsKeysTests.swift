@@ -150,8 +150,11 @@ struct WindowsKeysTests {
             #expect(try Desk.key("forward-delete").mayDelete(on: system))
             #expect(try Desk.key("cmd+delete").mayDelete(on: system))
             let offTheMac = system != .mac
-            for line in ["ctrl+d", "cmd+d", "ctrl+minus", "cmd+minus"] {
+            for line in ["ctrl+d", "cmd+d"] {
                 #expect(try Desk.key(line).mayDelete(on: system) == offTheMac, "\(line) \(system)")
+            }
+            for line in ["ctrl+minus", "cmd+minus"] {
+                #expect(try !Desk.key(line).mayDelete(on: system), "\(line) \(system)")
             }
             #expect(try !Desk.key("cmd+w").mayDelete(on: system))
         }

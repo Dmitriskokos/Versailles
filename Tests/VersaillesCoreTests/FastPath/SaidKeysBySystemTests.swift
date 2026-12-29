@@ -70,6 +70,15 @@ struct SaidKeysBySystemTests {
         }
     }
 
+    @Test("Zoom out is not counted as deleting")
+    func zoomOutIsNoDelete() {
+        for system in [HostSystem.windows, .linux] {
+            let decision = FastPathEngine(system: system).evaluate(transcript: transcript("diminui o zoom", final: true), sessionOpen: true, snapshot: nil, lastActionLine: nil)
+            #expect(decision.actionLines == ["press cmd+minus"], "\(system) \(decision.actionLines)")
+            #expect(decision.consequences(saying: "diminui o zoom", on: system).isEmpty, "\(system)")
+        }
+    }
+
     @Test("other words are not taken for them")
     func inThePlaceOfOthers() {
         for (said, onWindows, onTheMac) in [("aperta control d", true, false), ("aperta delete", true, true), ("aperta control b", false, false)] {

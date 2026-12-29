@@ -288,8 +288,8 @@ enum RepeatedStepGuard {
             return .onceIfItWorked
         case let .press(combo):
             let modifiers = Set(combo.modifiers)
-            // What deletes an item off the Mac is Del, and Ctrl+D in the Explorer and in the mail.
-            if system != .mac, !focusTakesText, combo.mayDelete(on: system) { return .once }
+            // What deletes an item off the Mac is Del, and Ctrl+D in the Explorer and in the mail. Ctrl+- deletes a line only in a spreadsheet.
+            if system != .mac, !focusTakesText, combo.mayDelete(on: system) || deletesALineInASheet(combo, scene: scene, on: system) { return .once }
             if combo.isCloseOrQuitCommand { return .onceIfItWorked }
             guard modifiers.contains(.command) else {
                 return combo.key == "delete" && modifiers.isEmpty && !focusTakesText ? .once : nil
@@ -313,6 +313,12 @@ enum RepeatedStepGuard {
     }
 
     private static func isBox(_ scene: StepScene) -> Bool { scene.targetRole == .checkbox || scene.targetRole == .radio }
+
+    /// Ctrl+- takes away the line chosen in a spreadsheet, where the target is a cell or a row.
+    private static func deletesALineInASheet(_ combo: KeyCombo, scene: StepScene, on system: HostSystem) -> Bool {
+        system != .mac && combo.key == "minus" && (combo.modifiers == [.command] || combo.modifiers == [.control])
+            && [.cell, .row].contains(scene.targetRole)
+    }
 
     private static func isSame(
         _ action: Action, _ scene: StepScene, _ last: Worked, isToggle: Bool = false, windowOrigin: Point? = nil
