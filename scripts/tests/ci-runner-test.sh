@@ -1,10 +1,10 @@
 #!/bin/sh
-# Evaluates `runs-on` of the macOS job in .github/workflows/ci.yml for each kind of run (no network).
+# Evaluates `runs-on` of the macOS job in .github/workflows/ci-mac.yml for each kind of run (no network).
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-WORKFLOW=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)/.github/workflows/ci.yml
-[ -f "$WORKFLOW" ] || { echo "FAIL: ci.yml not found at $WORKFLOW" >&2; exit 1; }
+WORKFLOW=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)/.github/workflows/ci-mac.yml
+[ -f "$WORKFLOW" ] || { echo "FAIL: ci-mac.yml not found at $WORKFLOW" >&2; exit 1; }
 
 python3 -I - "$WORKFLOW" <<'PY'
 import re
