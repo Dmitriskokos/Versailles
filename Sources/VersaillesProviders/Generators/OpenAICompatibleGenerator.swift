@@ -269,7 +269,15 @@ public struct OpenAICompatibleGenerator: GeneratorProvider, Sendable {
             }
         }
 
-        let encodedMessages = base.messages.map(encodeMessage)
+        var encodedMessages = base.messages.map(encodeMessage)
+        if CommandLine.arguments.contains("--basalt-local"), configuration.baseURL.absoluteString == BasaltDecisionProvider.base {
+            let rule = "Use Russian for user-facing replies unless requested otherwise. Preserve all structured schemas, tool names, and keys."
+            if encodedMessages.first?["role"] as? String == "system", let original = encodedMessages.first?["content"] as? String {
+                encodedMessages[0]["content"] = original + "\n" + rule
+            } else {
+                encodedMessages.insert(["role": "system", "content": rule], at: 0)
+            }
+        }
         var payload: [String: Any] = [
             "model": model,
             "messages": encodedMessages,
