@@ -145,7 +145,10 @@ enum WindowsWindowPlacement {
         var lastAsk = Array(repeating: Date.distantPast, count: entries.count)
         let deadline = Date().addingTimeInterval(1.5)
         while Date() < deadline {
-            guard (try? await Task.sleep(for: .milliseconds(20))) != nil else { break }
+            do { try await Task.sleep(for: .milliseconds(20)) } catch {
+                for entry in entries { _ = try? move(entry.window, to: entry.original.whole, resizing: true) }
+                return .taken
+            }
             if Task.isCancelled {
                 for entry in entries { _ = try? move(entry.window, to: entry.original.whole, resizing: true) }
                 return .taken
@@ -156,7 +159,7 @@ enum WindowsWindowPlacement {
                 if isAt(now.whole, whole(for: entry.move.to, seeing: now)) { done[index] = true; continue }
                 let own = Size(width: Double(now.seen.right - now.seen.left), height: Double(now.seen.bottom - now.seen.top))
                 let kept = entry.move.place.frame(in: entry.move.area, keeping: own)
-                let fallback = whole(for: Rect(x: kept.minX, y: kept.minY, width: kept.width, height: kept.height), seeing: now)
+                let fallback = whole(for: kept, seeing: now)
                 if isAt(now.whole, fallback) && abs(own.width - entry.move.to.size.width) > 4 { done[index] = true; continue }
                 allDone = false
                 if Date().timeIntervalSince(lastAsk[index]) >= 0.1 {

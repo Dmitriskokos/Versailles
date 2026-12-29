@@ -50,7 +50,7 @@ extension WindowsMenuCommand {
     public func recentlyPlacedWindows() async -> [RecentlyPlacedWindow] { PlacedWindowLogWindows.shared.recent() }
 
     public func performWindowMoves(_ moves: [WindowMove]) async -> WindowMoveOutcome {
-        await WindowsWindowPlacement.swap(moves)
+        await swapMoves(moves)
     }
 
     public func restoreWindows(_ restores: [WindowRestore]) async -> Bool {
@@ -58,7 +58,10 @@ extension WindowsMenuCommand {
             WindowMove(id: $0.id, app: $0.app, from: $0.frame, to: $0.frame,
                        place: WindowSwapPlanner.place(covering: $0.frame, in: $0.area), area: $0.area)
         }
-        if case .done(_) = await WindowsWindowPlacement.swap(moves) { return true }
+        // Undo is asked on purpose and finishes even from a task already cancelled: the swap must not inherit it.
+        let swapMoves = self.swapMoves
+        let outcome = await Task.detached { await swapMoves(moves) }.value
+        if case .done(_) = outcome { return true }
         return false
     }
 }

@@ -100,30 +100,33 @@ extension AXMenuCommand {
 
     public func restoreWindows(_ restores: [WindowRestore]) async -> Bool {
         guard AXIsProcessTrusted(), !restores.isEmpty else { return false }
-        let isCancelled = OSAllocatedUnfairLock(initialState: false)
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                Self.queue.async {
-                    var all = true
-                    for restore in restores {
-                        guard let window = Self.movableWindow(id: restore.id, app: restore.app) else { all = false; continue }
-                        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-                        Self.tell(window, restore.frame)
-                        var last: Rect?, rested = 0
-                        while ContinuousClock.now < deadline, !isCancelled.withLock({ $0 }) {
-                            let now = window.frame
-                            if Self.close(now, restore.frame, within: 3) { last = now; break }
-                            rested = now == last ? rested + 1 : 0
-                            last = now
-                            if rested >= 3 { Self.tell(window, restore.frame); rested = 0 }
-                            usleep(10_000)
-                        }
-                        if !Self.close(window.frame, restore.frame, within: 4) { all = false }
+        return await Self.restore(restores) { Self.movableWindow(id: $0.id, app: $0.app) }
+    }
+
+    /// Puts back the windows of a swap. Undo is asked on purpose and finishes even when the task that asks is already
+    /// cancelled: a request called off after the swap still owes the person both windows as they were.
+    static func restore<W: MovableWindow & Sendable>(_ restores: [WindowRestore], find: @escaping @Sendable (WindowRestore) -> W?) async -> Bool {
+        await withCheckedContinuation { continuation in
+            Self.queue.async {
+                var all = true
+                for restore in restores {
+                    guard let window = find(restore) else { all = false; continue }
+                    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+                    Self.tell(window, restore.frame)
+                    var last: Rect?, rested = 0
+                    while ContinuousClock.now < deadline {
+                        let now = window.frame
+                        if Self.close(now, restore.frame, within: 3) { last = now; break }
+                        rested = now == last ? rested + 1 : 0
+                        last = now
+                        if rested >= 3 { Self.tell(window, restore.frame); rested = 0 }
+                        usleep(10_000)
                     }
-                    continuation.resume(returning: all)
+                    if !Self.close(window.frame, restore.frame, within: 4) { all = false }
                 }
+                continuation.resume(returning: all)
             }
-        } onCancel: { isCancelled.withLock { $0 = true } }
+        }
     }
 
     // MARK: - Moving both windows together (on `AXMenuCommand.queue`)
@@ -145,6 +148,7 @@ extension AXMenuCommand {
             windows.append((move, window, frame))
         }
         let originals = windows.map { WindowRestore(id: $0.move.id, app: $0.move.app, frame: $0.original, area: $0.move.area) }
+        let hands = windows.map { _ in Hands() }
         // Both are told first, before any wait: they move together, not one after the other.
         for entry in windows { tell(entry.window, entry.move.to) }
         struct SwapProgress { var last: Rect?; var rested = 0; var corrections = 0; var isDone = false }
@@ -153,7 +157,10 @@ extension AXMenuCommand {
         let limit: Duration = .seconds(1.5), late: Duration = .milliseconds(300)
         while true {
             if isCancelled() {
-                for entry in windows { tell(entry.window, entry.original) }
+                // A window the person took in hand is theirs: put back only the others.
+                for (index, entry) in windows.enumerated() where !hands[index].haveTouched(entry.window.frame) {
+                    tell(entry.window, entry.original)
+                }
                 return .taken
             }
             var allDone = true
@@ -220,7 +227,7 @@ extension AXMenuCommand {
         return windows.min { distance($0.frame, frame) < distance($1.frame, frame) }.flatMap { distance($0.frame, frame) <= 24 ? $0 : nil }
     }
 
-    private static func tell(_ window: AXMovableWindow, _ frame: Rect) {
+    private static func tell<W: MovableWindow>(_ window: W, _ frame: Rect) {
         window.resize(to: frame.size)
         window.move(to: frame.origin)
         window.resize(to: frame.size)

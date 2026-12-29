@@ -337,6 +337,10 @@ struct WindowRequestTests {
         ("inverte as posições", "swap-windows"), ("troca um com o outro", "swap-windows"), ("põe um no lugar do outro", "swap-windows"),
         ("Troque ele de lugar.", "swap-windows"), ("swap them", "swap-windows"), ("swap the windows", "swap-windows"),
         ("switch sides", "swap-windows"), ("switch places", "swap-windows"), ("swap places", "swap-windows"),
+        ("troca a posição deles", "swap-windows"), ("troca a posição das janelas", "swap-windows"), ("troca as posições", "swap-windows"),
+        ("troca as janelas de lugar", "swap-windows"), ("troca a janela da esquerda com a da direita", "swap-windows"),
+        ("troca o da esquerda com o da direita", "swap-windows"), ("inverte a posição das duas", "swap-windows"),
+        ("swap their positions", "swap-windows"), ("swap the left and right windows", "swap-windows"),
         ("troca o Lumora com o Cartas", "swap-windows \"Lumora\" \"Cartas\""),
         ("troca o Notas e o Safari de lugar", "swap-windows \"Notas\" \"Safari\""),
         ("swap Lumora and Cartas", "swap-windows \"Lumora\" \"Cartas\""), ("swap Lumora with Cartas", "swap-windows \"Lumora\" \"Cartas\""),
@@ -375,6 +379,8 @@ struct WindowRequestTests {
     @Test("What is not a swap of windows goes to whoever reads the screen or stays as it was", arguments: [
         "troca de aba", "troca de app", "troca a música", "troca essa palavra por outra", "troca a imagem de lugar",
         "switch to Lumora", "swap", "troca o texto com o título", "troca a nota", "inverte a ordem das palavras",
+        "troca isso", "troca ele", "troca ela", "inverte isso", "switch it", "switch window", "switch windows", "switch apps",
+        "troca janela", "troca o app", "troca o",
     ])
     func notASwap(_ request: String) { #expect(lines(request) == nil) }
 

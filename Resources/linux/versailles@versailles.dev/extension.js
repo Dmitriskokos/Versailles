@@ -537,7 +537,7 @@ const METHODS = {
         }
         try {
             const answer = await swap(items.map(item => ({window: item.window, to: item.move.to, place: item.move.place})), {
-                taken: () => items.some(item => item.grabbed.taken),
+                taken: index => items[index].grabbed.taken,
                 scale: window => global.display.get_monitor_scale(window.get_monitor()),
             });
             if (answer === true) return 'done';

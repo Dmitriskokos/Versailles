@@ -138,9 +138,8 @@ enum WindowRequest {
             let rest = Array(words.dropFirst())
             // "Switch to Safari" goes somewhere; "troca de aba" swaps something else.
             if ["switch", "swap", "troca", "troque", "trocar", "inverte", "inverta", "inverter", "invert"].contains(verb), let first = rest.first {
-                if ["to", "para", "pra", "pro", "a", "ao"].contains(first) && verb != "swap" && verb != "switch" { return nil }
+                if ["to", "para", "pra", "pro", "ao"].contains(first) { return nil }
                 if first == "de", rest.count >= 2, !Self.swapEndings.flatMap({ $0 }).contains(rest[1]) { return nil }
-                if verb == "switch", ["to", "para", "pra"].contains(first) { return nil }
             }
             if rest.isEmpty { return nil }
             // Pair said whole: "um com o outro", "um no lugar do outro".
@@ -155,19 +154,36 @@ enum WindowRequest {
                 break
             }
             let head = endingLength.map { Array(rest.dropLast($0)) } ?? rest
-            // English words alone: "switch sides", "switch places", "swap positions", "invert them".
-            if head.count == 1, let word = head.first, Self.soloSwapObjects.contains(word) { return WindowSwap() }
-            let stripped = head.drop { articles.contains($0) || ["two", "duas", "dois", "2"].contains($0) }
-            if stripped.isEmpty || stripped.allSatisfy({ Self.pronouns.contains($0) || Self.windowObjects.contains($0) }) { return WindowSwap() }
-            if stripped.count == 1, let word = stripped.first, Self.soloSwapObjects.contains(word) { return WindowSwap() }
-            // Two applications: "o terminal com o navegador", "o Notas e o Safari", "Terminal and Safari".
-            let headArray = Array(stripped)
-            guard let middle = headArray.firstIndex(where: { Self.swapConnectors.contains($0) }) else { return nil }
-            let left = Array(headArray[..<middle]), right = Array(headArray[(middle + 1)...])
+            let stripped = Array(head.drop { articles.contains($0) || ["two", "duas", "dois", "2"].contains($0) })
+            let core = stripped.filter { !articles.contains($0) && !Self.swapFillers.contains($0) }
+            if core.isEmpty { return endingLength != nil ? WindowSwap() : nil }
+            // Pronouns, windows and positions: "inverte eles", "swap the windows", "inverte as posições".
+            if core.allSatisfy({ Self.pronouns.contains($0) || Self.windowObjects.contains($0) || Self.soloSwapObjects.contains($0) }) {
+                if core.contains(where: Self.soloSwapObjects.contains) { return WindowSwap() }
+                // "switch windows" goes to another window; "switch sides" is a swap.
+                if verb == "switch" { return nil }
+                if endingLength != nil { return WindowSwap() }
+                // Singular without "de lugar/posição/lado" is something else: "troca isso", "troca ele".
+                if core.contains(where: Self.pluralSwapObjects.contains) { return WindowSwap() }
+                return nil
+            }
+            // Two applications or two sides of the screen: "o terminal com o navegador", "o da esquerda com o da direita".
+            guard let middle = stripped.firstIndex(where: { Self.swapConnectors.contains($0) }) else { return nil }
+            let left = Array(stripped[..<middle]), right = Array(stripped[(middle + 1)...])
+            if Self.describesTwoSides(left) && Self.describesTwoSides(right) { return WindowSwap() }
             guard let first = applicationSide(left, applications), let second = applicationSide(right, applications)
             else { return nil }
-            guard first.bundleID != second.bundleID || !right.isEmpty else { return nil }
-            return WindowSwap(first: first.displayName, second: second.displayName)
+            return WindowSwap(first: first.displayName, second: second.displayName,
+                              firstBundleID: first.bundleID, secondBundleID: second.bundleID)
+        }
+
+        /// Whether one side of "troca o da esquerda com o da direita" names a side of the screen, not an application.
+        private static func describesTwoSides(_ words: [String]) -> Bool {
+            let sideWords: Set<String> = ["esquerda", "direita", "lado", "lados", "left", "right", "side", "sides"]
+            let fillers: Set<String> = ["da", "do", "de", "das", "dos", "the", "of", "no", "na", "em"]
+            let meaningful = words.filter { !articles.contains($0) && !fillers.contains($0) }
+            guard meaningful.contains(where: sideWords.contains) else { return false }
+            return meaningful.allSatisfy { sideWords.contains($0) || windowObjects.contains($0) }
         }
 
         /// The application of one side of "troca o terminal com o navegador".
@@ -218,6 +234,13 @@ enum WindowRequest {
         private static let windowObjects: Set<String> = ["janela", "janelas", "window", "windows", "app", "apps", "aplicativo", "aplicativos"]
         /// Said after the verb alone: "inverte as posições", "switch sides", "switch places".
         private static let soloSwapObjects: Set<String> = ["posicao", "posicoes", "lugar", "lugares", "lado", "lados", "sides", "places", "positions"]
+        /// Plural pronouns and window words: "troca eles", "swap the windows"; singular needs a place ending.
+        private static let pluralSwapObjects: Set<String> = [
+            "eles", "elas", "them", "both", "janelas", "windows", "apps", "aplicativos", "posicoes", "positions", "lados", "places", "sides",
+        ]
+        private static let swapFillers: Set<String> = [
+            "deles", "delas", "their", "das", "dos", "dessas", "desses", "destes", "destas", "both", "ambas", "ambos", "two", "duas", "dois", "2",
+        ]
         private static let swapEndings: [[String]] = [
             ["de", "posicao"], ["de", "posicoes"], ["de", "lugar"], ["de", "lados"], ["de", "lado"],
             ["de", "um", "pro", "outro"], ["de", "uma", "pra", "outra"],

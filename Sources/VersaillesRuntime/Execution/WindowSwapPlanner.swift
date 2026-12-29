@@ -22,10 +22,10 @@ public enum WindowSwapPlanner {
     ) -> WindowSwapPlan {
         let ordered = windows
         if let first = swap.first, let second = swap.second {
-            return named(first, second, among: ordered)
+            return named(first, swap.firstBundleID, second, swap.secondBundleID, among: ordered)
         }
         if let first = swap.first, swap.second == nil {
-            guard let window = ordered.first(where: { matches($0, first) }) else { return .missing(first) }
+            guard let window = ordered.first(where: { matches($0, first, id: swap.firstBundleID) }) else { return .missing(first) }
             return unnamed(among: ordered, recent: recent, front: window)
         }
         return unnamed(among: ordered, recent: recent)
@@ -63,14 +63,18 @@ public enum WindowSwapPlanner {
         abs(lhs.minX - rhs.minX) + abs(lhs.maxX - rhs.maxX) + abs(lhs.minY - rhs.minY) + abs(lhs.maxY - rhs.maxY)
     }
 
-    private static func matches(_ window: SwappableWindow, _ name: String) -> Bool {
+    private static func matches(_ window: SwappableWindow, _ name: String, id: String? = nil) -> Bool {
+        if let id {
+            if let bundle = window.app.bundleID { return bundle.caseInsensitiveCompare(id) == .orderedSame }
+        }
         if let bundle = window.app.bundleID, bundle.caseInsensitiveCompare(name) == .orderedSame { return true }
         return TextNormalizer.normalize(window.app.name) == TextNormalizer.normalize(name)
     }
 
-    private static func named(_ first: String, _ second: String, among windows: [SwappableWindow]) -> WindowSwapPlan {
-        let firstWindows = windows.filter { matches($0, first) }
-        let secondWindows = windows.filter { matches($0, second) }
+    private static func named(_ first: String, _ firstID: String?, _ second: String, _ secondID: String?,
+                              among windows: [SwappableWindow]) -> WindowSwapPlan {
+        let firstWindows = windows.filter { matches($0, first, id: firstID) }
+        let secondWindows = windows.filter { matches($0, second, id: secondID) }
         guard let a = firstWindows.first else { return .missing(first) }
         guard let b = secondWindows.first(where: { $0.id != a.id }) else { return .missing(second) }
         return pair(a, b)
@@ -79,18 +83,16 @@ public enum WindowSwapPlanner {
     private static func unnamed(
         among windows: [SwappableWindow], recent: [RecentlyPlacedWindow], front: SwappableWindow? = nil
     ) -> WindowSwapPlan {
-        // The last two windows this application placed, when they are still visible.
-        var recentWindows: [SwappableWindow] = []
-        for placed in recent {
-            guard recentWindows.count < 2 else { break }
-            guard let found = matching(placed, among: windows), !recentWindows.contains(where: { $0.id == found.id }) else { continue }
-            recentWindows.append(found)
+        // The newest placed window and the first older one not over it: two in the same half swap nothing.
+        let placed = recentWindows(recent, among: windows)
+        if let newest = placed.first, let other = placed.dropFirst().first(where: { !coversMuch(newest, $0) }) {
+            return pair(newest, other)
         }
-        if recentWindows.count == 2 { return pair(recentWindows[0], recentWindows[1]) }
 
-        // The two visible windows in front that split the screen.
-        for (index, first) in windows.enumerated() where index + 1 < windows.count {
-            for second in windows[(index + 1)...] where divides(first, second) {
+        // The two visible windows in front that split the screen; one covered by another in front does not enter.
+        let visible = windows.enumerated().filter { isVisible($0.element, at: $0.offset, among: windows) }.map(\.element)
+        for (index, first) in visible.enumerated() where index + 1 < visible.count {
+            for second in visible[(index + 1)...] where divides(first, second) {
                 return pair(first, second)
             }
         }
@@ -101,8 +103,9 @@ public enum WindowSwapPlanner {
             if windows.count == 1, front.block == nil {
                 let current = place(covering: front.frame, in: front.area)
                 let toPlace = opposite(of: current)
-                return .flips(WindowMove(id: front.id, app: front.app, from: front.frame, to: toPlace.frame(in: front.area),
-                                         place: toPlace, area: front.area))
+                let to = toPlace.frame(in: front.area)
+                guard to != front.frame else { return .notEnough }
+                return .flips(WindowMove(id: front.id, app: front.app, from: front.frame, to: to, place: toPlace, area: front.area))
             }
         }
 
@@ -111,8 +114,9 @@ public enum WindowSwapPlanner {
             if let block = only.block { return .cannotMove(only.app, block) }
             let current = place(covering: only.frame, in: only.area)
             let toPlace = opposite(of: current)
-            return .flips(WindowMove(id: only.id, app: only.app, from: only.frame, to: toPlace.frame(in: only.area),
-                                     place: toPlace, area: only.area))
+            let to = toPlace.frame(in: only.area)
+            guard to != only.frame else { return .notEnough }
+            return .flips(WindowMove(id: only.id, app: only.app, from: only.frame, to: to, place: toPlace, area: only.area))
         }
         if windows.count == 2 { return pair(windows[0], windows[1]) }
         guard windows.count >= 2 else { return .notEnough }
@@ -120,6 +124,41 @@ public enum WindowSwapPlanner {
         let others = windows.filter { $0.id != first.id }
         guard let opposite = oppositeWindow(of: first, among: others) else { return pair(first, others[0]) }
         return pair(first, opposite)
+    }
+
+    private static func recentWindows(_ recent: [RecentlyPlacedWindow], among windows: [SwappableWindow]) -> [SwappableWindow] {
+        var result: [SwappableWindow] = []
+        for placed in recent {
+            guard let found = matching(placed, among: windows), !result.contains(where: { $0.id == found.id }) else { continue }
+            result.append(found)
+        }
+        return result
+    }
+
+    private static func coversMuch(_ first: SwappableWindow, _ second: SwappableWindow) -> Bool {
+        let overlap = first.frame.intersection(second.frame).map(areaOf) ?? 0
+        let smaller = min(areaOf(first.frame), areaOf(second.frame))
+        guard smaller > 0 else { return false }
+        return overlap > 0.05 * smaller
+    }
+
+    /// Whether `other` covers most of `window`, so `window` is not in view.
+    private static func hides(_ other: SwappableWindow, _ window: SwappableWindow) -> Bool {
+        let overlap = other.frame.intersection(window.frame).map(areaOf) ?? 0
+        let own = areaOf(window.frame)
+        guard own > 0 else { return false }
+        return overlap > 0.5 * own
+    }
+
+    /// Whether no window in front of `window` lies over it enough to hide it.
+    private static func isVisible(_ window: SwappableWindow, at index: Int, among windows: [SwappableWindow]) -> Bool {
+        for (otherIndex, other) in windows.enumerated() where other.id != window.id {
+            guard hides(other, window) else { continue }
+            if window.isFront && !other.isFront { continue }
+            if other.isFront && !window.isFront { return false }
+            if otherIndex < index { return false }
+        }
+        return true
     }
 
     private static func matching(_ placed: RecentlyPlacedWindow, among windows: [SwappableWindow]) -> SwappableWindow? {
@@ -171,7 +210,7 @@ public enum WindowSwapPlanner {
     private static func pair(_ first: SwappableWindow, _ second: SwappableWindow) -> WindowSwapPlan {
         if let block = first.block { return .cannotMove(first.app, block) }
         if let block = second.block { return .cannotMove(second.app, block) }
-        guard first.id != second.id else { return .notEnough }
+        guard first.id != second.id, first.frame != second.frame else { return .notEnough }
         return .swaps([move(of: first, to: second), move(of: second, to: first)])
     }
 

@@ -88,22 +88,44 @@ export const kept = (window, [x, y, width, height]) => {
  * before anything moves. Returns true, `'taken'`, `'refused'`, or `{blocked: index, why: 'fullscreen'|'maximized'|'system'}`.
  */
 export async function swap(items, {taken = () => false, isLeft = () => false, scale = () => 1, now = () => GLib.get_monotonic_time() / 1000} = {}) {
+    const BOTH_MAXIMIZED = 3;
     for (let i = 0; i < items.length; i++) {
         const window = items[i].window;
         if (window.is_fullscreen()) return {blocked: i, why: 'fullScreen'};
-        if (window.get_maximize_flags()) return {blocked: i, why: 'maximized'};
+        if (window.get_maximize_flags() === BOTH_MAXIMIZED) return {blocked: i, why: 'maximized'};
         if (!window.allows_move()) return {blocked: i, why: 'system'};
     }
-    const originals = items.map(({window}) => ({window, frame: {...window.get_frame_rect()}}));
-    const restore = () => {
-        for (const {window, frame} of originals) window.move_resize_frame(true, frame.x, frame.y, frame.width, frame.height);
+    const originals = items.map(({window}) => ({window, frame: {...window.get_frame_rect()}, flags: window.get_maximize_flags()}));
+    // A window the person took in hand is theirs: put back only the others.
+    const held = () => items.map((_, index) => taken(index));
+    const restore = (grabbed = []) => {
+        for (let i = 0; i < originals.length; i++) {
+            if (grabbed[i]) continue;
+            const {window, frame, flags} = originals[i];
+            if (flags && flags !== BOTH_MAXIMIZED) window.set_maximize_flags(flags);
+            else window.move_resize_frame(true, frame.x, frame.y, frame.width, frame.height);
+        }
     };
+    // One direction maximized (Super+Arrow) is a half, not a maximized window: clear it as `place` does and go on.
+    if (items.some(({window}) => {
+        const flags = window.get_maximize_flags();
+        return flags && flags !== BOTH_MAXIMIZED;
+    })) {
+        for (const {window} of items) {
+            const flags = window.get_maximize_flags();
+            if (flags && flags !== BOTH_MAXIMIZED) window.unmaximize();
+        }
+        await later(50);
+        const grabbed = held();
+        if (grabbed.some(Boolean) || isLeft()) { restore(grabbed); return 'taken'; }
+    }
     const tell = (item, frame) => item.window.move_resize_frame(true, ...frame);
     for (const item of items) tell(item, item.to);
     const state = items.map(() => ({done: false, last: null, rested: 0, asked: now()}));
     const began = now();
     while (true) {
-        if (taken() || isLeft()) { restore(); return 'taken'; }
+        const grabbed = held();
+        if (grabbed.some(Boolean) || isLeft()) { restore(grabbed); return 'taken'; }
         let all = true;
         for (let i = 0; i < items.length; i++) {
             if (state[i].done) continue;

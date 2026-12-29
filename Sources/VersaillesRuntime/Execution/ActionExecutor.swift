@@ -3185,6 +3185,11 @@ public struct ActionExecutor: Sendable {
     static let windowSwapUnavailableReason = "The system cannot swap windows"
 
     private func swapWindows(_ swap: WindowSwap, tracker: StepMetadataTracker) async throws {
+        var swap = swap
+        if let resolver = applicationResolver {
+            if let first = swap.first, let id = resolver.resolveApplication(named: first)?.bundleID { swap.firstBundleID = id }
+            if let second = swap.second, let id = resolver.resolveApplication(named: second)?.bundleID { swap.secondBundleID = id }
+        }
         guard let menuCommand, let windows = await menuCommand.swappableWindows() else {
             throw TargetResolutionError.windowSwap(Self.windowSwapUnavailableReason)
         }

@@ -1,14 +1,19 @@
 import Foundation
 
 /// A request to swap two windows: each one goes to the place and size of the other. Names are the display names
-/// the application catalog gives, or nil when the request names neither of them.
+/// the application catalog gives, or nil when the request names neither of them. The bundle identifiers, when known,
+/// choose the windows; the names stay for the sentence.
 public struct WindowSwap: Hashable, Codable, Sendable {
     public var first: String?
     public var second: String?
+    public var firstBundleID: String?
+    public var secondBundleID: String?
 
-    public init(first: String? = nil, second: String? = nil) {
+    public init(first: String? = nil, second: String? = nil, firstBundleID: String? = nil, secondBundleID: String? = nil) {
         self.first = first
         self.second = second
+        self.firstBundleID = firstBundleID
+        self.secondBundleID = secondBundleID
     }
 }
 

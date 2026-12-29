@@ -50,7 +50,7 @@ struct WindowSwapTests {
     @Test("Without names, the last two windows placed are taken when they are still visible")
     func recentPair() {
         let a = Self.window(1, Self.lumora, Self.leftHalf, front: true), b = Self.window(2, Self.cartas, Self.rightHalf)
-        let c = Self.window(3, Self.terminal, Rect(x: 300, y: 300, width: 500, height: 400))
+        let c = Self.window(3, Self.terminal, Rect(x: 40, y: 300, width: 400, height: 400))
         let recent = [RecentlyPlacedWindow(app: Self.cartas, frame: Self.rightHalf), RecentlyPlacedWindow(app: Self.terminal, frame: c.frame)]
         let plan = WindowSwapPlanner.plan(WindowSwap(), windows: [a, b, c], recent: recent)
         guard case let .swaps(moves) = plan else { Issue.record("not a swap: \(plan)"); return }
@@ -64,6 +64,44 @@ struct WindowSwapTests {
         let plan = WindowSwapPlanner.plan(WindowSwap(), windows: [floating, a, b])
         guard case let .swaps(moves) = plan else { Issue.record("not a swap: \(plan)"); return }
         #expect(Set(moves.map(\.id)) == [a.id, b.id])
+    }
+
+    @Test("The owner's sequence: the newest placed window walks past the one over it to the window on the other half", arguments: [
+        (false, 2, 3), (true, 1, 3),
+    ] as [(Bool, UInt64, UInt64)])
+    func ownerSequence(_ reversed: Bool, _ first: UInt64, _ second: UInt64) {
+        let notesApp = AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 13)
+        let browser = Self.window(3, AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 15), Self.rightHalf)
+        let terminal = Self.window(1, Self.terminal, Self.leftHalf)
+        let notes = Self.window(2, notesApp, Self.leftHalf, front: true)
+        let recent = reversed
+            ? [RecentlyPlacedWindow(app: Self.terminal, frame: Self.leftHalf), RecentlyPlacedWindow(app: notesApp, frame: Self.leftHalf), RecentlyPlacedWindow(app: browser.app, frame: Self.rightHalf)]
+            : [RecentlyPlacedWindow(app: notesApp, frame: Self.leftHalf), RecentlyPlacedWindow(app: Self.terminal, frame: Self.leftHalf), RecentlyPlacedWindow(app: browser.app, frame: Self.rightHalf)]
+        let windows = reversed ? [terminal, notes, browser] : [notes, terminal, browser]
+        let plan = WindowSwapPlanner.plan(WindowSwap(), windows: windows, recent: recent)
+        guard case let .swaps(moves) = plan else { Issue.record("not a swap: \(plan)"); return }
+        #expect(Set(moves.map(\.id)) == [first, second])
+        #expect(moves[0].to != moves[0].from && moves[1].to != moves[1].from)
+    }
+
+    @Test("A window covered by another in front does not join the pair that splits the screen", arguments: [false, true])
+    func coveredWindowDoesNotSplit(_ reversed: Bool) {
+        let notesApp = AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 13)
+        let browser = Self.window(3, AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 15), Self.rightHalf)
+        let front = Self.window(reversed ? 1 : 2, reversed ? Self.terminal : notesApp, Self.leftHalf, front: true)
+        let covered = Self.window(reversed ? 2 : 1, reversed ? notesApp : Self.terminal, Self.leftHalf)
+        let plan = WindowSwapPlanner.plan(WindowSwap(), windows: [front, covered, browser])
+        guard case let .swaps(moves) = plan else { Issue.record("not a swap: \(plan)"); return }
+        #expect(Set(moves.map(\.id)) == [front.id, browser.id])
+    }
+
+    @Test("Two windows in the same frame do not report a swap that changes nothing")
+    func noOpIsNotSuccess() {
+        let a = Self.window(1, Self.lumora, Self.leftHalf), b = Self.window(2, Self.cartas, Self.leftHalf)
+        guard case .notEnough = WindowSwapPlanner.plan(WindowSwap(), windows: [a, b]) else {
+            Issue.record("reported a swap of equal windows")
+            return
+        }
     }
 
     @Test("Two windows of one application are swapped too")
@@ -122,6 +160,23 @@ struct WindowSwapTests {
         let top = Self.window(4, Self.terminal, Rect(x: 0, y: 25, width: 1440, height: 438))
         let bottom = Self.window(5, Self.lumora, Rect(x: 0, y: 463, width: 1440, height: 437))
         #expect(WindowSwapPlanner.divides(top, bottom))
+    }
+
+    @Test("A swap named after the catalog finds a window with another name by the same identifier")
+    func namedByCatalogID() throws {
+        let notes = Self.window(1, AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 13), Self.leftHalf)
+        let safari = Self.window(2, AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 15), Self.rightHalf)
+        let apps = InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Notes", bundleID: "com.apple.Notes", path: "/Applications/Notes.app"),
+            InstalledApp(displayName: "Safari", bundleID: "com.apple.Safari", path: "/Applications/Safari.app"),
+        ])
+        let finder = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.apple.Notes", "com.apple.Safari"] })
+        let actions = try #require(WindowRequest.actions(for: "troca o Notes com o Safari", front: nil, applications: finder, on: .mac))
+        guard case let .swapWindows(swap) = actions.first else { Issue.record("not a swap: \(actions)"); return }
+        #expect(try actions.first?.line(on: .mac) == "swap-windows \"Notes\" \"Safari\"")
+        let plan = WindowSwapPlanner.plan(swap, windows: [notes, safari])
+        guard case let .swaps(moves) = plan else { Issue.record("not a swap: \(plan)"); return }
+        #expect(Set(moves.map(\.id)) == [notes.id, safari.id])
     }
 
     @Test("The planner is told the one swap-windows line only when the request swaps windows")
@@ -188,11 +243,12 @@ struct WindowSwapExecutorTests {
     private static let left = Rect(x: 0, y: 25, width: 720, height: 875)
     private static let right = Rect(x: 720, y: 25, width: 720, height: 875)
 
-    private func executor(_ menu: SwapMenu) -> ActionExecutor {
+    private func executor(_ menu: SwapMenu, resolver: (any FastPathApplicationResolving)? = nil) -> ActionExecutor {
         ActionExecutor(
             input: FakeInputDriver(), applications: FakeApplicationController(runningApplications: [Self.lumora, Self.cartas]),
-            accessibility: FakeAccessibilityReader(snapshots: [], frontmost: Self.lumora), clock: RecordingClock(),
-            menuCommand: menu, style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) }, system: .mac)
+            accessibility: FakeAccessibilityReader(snapshots: [], frontmost: Self.lumora),
+            applicationResolver: resolver, clock: RecordingClock(), menuCommand: menu,
+            style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) }, system: .mac)
     }
 
     @Test("One step swaps the pair, keeps where each was, and undo puts both back")
@@ -211,6 +267,26 @@ struct WindowSwapExecutorTests {
         #expect(await menu.moved.map(\.id) == [1, 2])
         #expect(await executor(menu).restoreWindows(undo))
         #expect(await menu.restored == undo)
+    }
+
+    @Test("The model's short names reach the window by the catalog identifier, not its visible name")
+    func modelNamesResolved() async throws {
+        let chromeApp = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 15)
+        let notesApp = AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 13)
+        let a = SwappableWindow(id: 1, app: chromeApp, frame: Self.left, area: Self.area, isFront: true)
+        let b = SwappableWindow(id: 2, app: notesApp, frame: Self.right, area: Self.area)
+        let undo = [WindowRestore(id: 1, app: chromeApp, frame: Self.left, area: Self.area),
+                    WindowRestore(id: 2, app: notesApp, frame: Self.right, area: Self.area)]
+        let menu = SwapMenu([a, b], outcome: .done(undo: undo))
+        let catalog = InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Google Chrome", bundleID: "com.google.Chrome", path: "/Applications/Google Chrome.app"),
+            InstalledApp(displayName: "Notes", bundleID: "com.apple.Notes", path: "/Applications/Notes.app"),
+        ])
+        let step = ActionStep(id: UUID(), action: .swapWindows(WindowSwap(first: "Chrome", second: "Notes")), origin: .fastPath,
+                              provenance: StepProvenance(referencedElementIDs: [], textFromScreen: false, snapshotGeneration: 1))
+        let result = await executor(menu, resolver: catalog).executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: chromeApp)
+        #expect(result.outcome == .success)
+        #expect(Set(await menu.moved.map(\.id)) == [1, 2])
     }
 
     @Test("A named app with no visible window fails with the sentence that names it, and nothing moves")

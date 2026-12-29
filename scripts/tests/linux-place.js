@@ -211,4 +211,70 @@ async function extension() {
     check(stuck.frame.x === 0 && other.frame.x === 960, `Both put back: ${JSON.stringify(stuck.frame)} ${JSON.stringify(other.frame)}`);
 }
 
-print('linux-place: all 13 cases passed');
+// 14. A half snapped with Super+Arrow (only one maximize direction) is still swapped; both directions are maximized.
+{
+    for (const flags of [1, 2]) {
+        const left = fakeWindow({frame: {x: 0, y: 32, width: 960, height: 1048}, flags, restored: {x: 0, y: 32, width: 960, height: 1048}});
+        const right = fakeWindow({frame: {x: 960, y: 32, width: 960, height: 1048}});
+        const answer = await swap([
+            {window: left, to: [960, 32, 960, 1048], place: [0.5, 0, 0.5, 1]},
+            {window: right, to: [0, 32, 960, 1048], place: [0, 0, 0.5, 1]},
+        ], {now: fakeClock(), scale: () => 1});
+        check(answer === true, `One maximize direction (${flags}) is not maximized: ${JSON.stringify(answer)}`);
+        check(left.calls.includes('unmaximize'), `The one-way mark is cleared: ${left.calls}`);
+        check(left.frame.x === 960 && right.frame.x === 0, `Both swap: ${JSON.stringify(left.frame)} ${JSON.stringify(right.frame)}`);
+    }
+    const both = fakeWindow({flags: 3});
+    const answer = await swap([{window: both, to: [960, 32, 960, 1048], place: [0.5, 0, 0.5, 1]}], {now: fakeClock(), scale: () => 1});
+    check(answer && answer.why === 'maximized', `Both directions together are maximized: ${JSON.stringify(answer)}`);
+}
+
+// 15. The person grabbed one window: the other is put back, and the held one is not moved by restore.
+{
+    const first = fakeWindow({frame: {x: 0, y: 32, width: 960, height: 1048}});
+    const second = fakeWindow({frame: {x: 960, y: 32, width: 960, height: 1048}});
+    const answer = await swap([
+        {window: first, to: [960, 32, 960, 1048], place: [0.5, 0, 0.5, 1]},
+        {window: second, to: [0, 32, 960, 1048], place: [0, 0, 0.5, 1]},
+    ], {taken: index => index === 1, now: fakeClock(), scale: () => 1});
+    check(answer === 'taken', `Taken by the person: ${answer}`);
+    check(first.frame.x === 0 && first.frame.width === 960, `The other is put back: ${JSON.stringify(first.frame)}`);
+    const movedBack = second.calls.filter(c => c.startsWith('move:'));
+    check(movedBack.length === 1 && movedBack[0] === 'move:0,32,960,1048', `The held window is not moved by restore: ${second.calls}`);
+}
+
+// 16. `windows.js` says maximized only when both directions are: Super+Arrow in one direction is a half.
+async function describeWindow() {
+    const folder = Gio.File.new_for_uri(import.meta.url).resolve_relative_path('../../../Resources/linux/versailles@versailles.dev');
+    const [, bytes] = folder.get_child('windows.js').load_contents(null);
+    globalThis.windowStandIns = {
+        GLib: {get_monotonic_time: () => 0}, Meta: {WindowClientType: {X11: 1}}, Mtk: {Rectangle: class {}},
+        Shell: {WindowTracker: {get_default: () => ({get_window_app: () => null})}}, Main: {},
+    };
+    const source = `const {${Object.keys(globalThis.windowStandIns)}} = globalThis.windowStandIns;\n`
+        + new TextDecoder().decode(bytes).replace(/^import .*$/gm, '');
+    const file = `${GLib.dir_make_tmp('versailles-windows-XXXXXX')}/windows.js`;
+    GLib.file_set_contents(file, source);
+    return (await import(GLib.filename_to_uri(file, null))).describe;
+}
+{
+    const describe = await describeWindow();
+    globalThis.global = {workspace_manager: {get_active_workspace: () => ({})}};
+    for (const [flags, expected] of [[1, false], [2, false], [3, true]]) {
+        const actor = {
+            visible: true,
+            meta_window: {
+                get_id: () => 1, get_pid: () => 2, get_title: () => '', get_window_type: () => 0, get_wm_class: () => null,
+                get_frame_rect: () => ({x: 0, y: 0, width: 960, height: 1048}),
+                get_buffer_rect: () => ({x: 100, y: 0, width: 960, height: 1048}),
+                has_focus: () => true, get_client_type: () => 0, is_fullscreen: () => false,
+                get_maximize_flags: () => flags, minimized: false,
+                showing_on_its_workspace: () => true, located_on_workspace: () => true,
+            },
+        };
+        const maximized = describe(actor).maximized;
+        check(maximized === expected, `Maximize flags ${flags} describe as maximized=${maximized}, not ${expected}`);
+    }
+}
+
+print('linux-place: all 16 cases passed');

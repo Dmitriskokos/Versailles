@@ -191,7 +191,10 @@ final class LinuxWindowCommand: MenuCommandPressing {
             WindowMove(id: $0.id, app: $0.app, from: $0.frame, to: $0.frame,
                        place: WindowSwapPlanner.place(covering: $0.frame, in: $0.area), area: $0.area)
         }
-        if case .done(_) = await performWindowMoves(moves) { return true }
-        return false
+        // Undo is asked on purpose and finishes even from a task already cancelled: the shell call must not inherit it.
+        return await Task.detached { [self] in
+            if case .done(_) = await performWindowMoves(moves) { return true }
+            return false
+        }.value
     }
 }

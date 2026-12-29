@@ -22,7 +22,7 @@ struct LinuxSwappingTests {
             case "Swap": return #""done""#
             default: return "null"
             }
-        })
+        }, picture: nil)
         let command = LinuxWindowCommand(shell: GnomeShell(bus: gnome.way))
         let windows = try #require(await command.swappableWindows())
         #expect(windows.count == 2)
@@ -30,7 +30,7 @@ struct LinuxSwappingTests {
         guard case let .swaps(moves) = plan else { Issue.record("not a swap: \(plan)"); return }
         let outcome = await command.performWindowMoves(moves)
         guard case let .done(undo) = outcome else { Issue.record("not done: \(outcome)"); return }
-        #expect(undo.map(\.id) == [7, 8])
+        #expect(undo.map { $0.id } == [7, 8])
         let swap = try #require(gnome.everythingAsked.first { $0.method == "Swap" })
         #expect(swap.arguments.contains("\"id\":7") && swap.arguments.contains("\"id\":8"))
         #expect(swap.arguments.contains("\"to\":[960,32,960,1048]") || swap.arguments.contains("\"to\":[960,32,960,1048.0]"))
@@ -51,7 +51,7 @@ struct LinuxSwappingTests {
             case "Swap": return #""blocked:8:fullScreen""#
             default: return "null"
             }
-        })
+        }, picture: nil)
         let command = LinuxWindowCommand(shell: GnomeShell(bus: gnome.way))
         let windows = try #require(await command.swappableWindows())
         guard case let .cannotMove(app, why) = WindowSwapPlanner.plan(WindowSwap(), windows: windows) else {
@@ -63,10 +63,30 @@ struct LinuxSwappingTests {
 
     @Test("Undoing the swap puts both windows back")
     func restore() async throws {
-        let gnome = FakeShell(reply: { call in call.method == "Swap" ? #""done""# : "null" })
+        let gnome = FakeShell(reply: { call in call.method == "Swap" ? #""done""# : "null" }, picture: nil)
         let command = LinuxWindowCommand(shell: GnomeShell(bus: gnome.way))
         let restore = WindowRestore(id: 7, app: AppRef(bundleID: nil, name: "Terminal", pid: 40),
                                     frame: Rect(x: 0, y: 32, width: 960, height: 1048), area: Rect(x: 0, y: 32, width: 1920, height: 1048))
         #expect(await command.restoreWindows([restore]))
+    }
+
+    @Test("Undoing the swap works even when the task is already cancelled")
+    func restoreWhenCancelled() async throws {
+        let gnome = FakeShell(reply: { call in call.method == "Swap" ? #""done""# : "null" }, picture: nil)
+        let command = LinuxWindowCommand(shell: GnomeShell(bus: gnome.way))
+        let area = Rect(x: 0, y: 32, width: 1920, height: 1048)
+        let restores = [
+            WindowRestore(id: 7, app: AppRef(bundleID: nil, name: "Terminal", pid: 40),
+                          frame: Rect(x: 0, y: 32, width: 960, height: 1048), area: area),
+            WindowRestore(id: 8, app: AppRef(bundleID: nil, name: "Firefox", pid: 41),
+                          frame: Rect(x: 960, y: 32, width: 960, height: 1048), area: area),
+        ]
+        let done = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await command.restoreWindows(restores)
+        }.value
+        #expect(done)
+        let swap = try #require(gnome.everythingAsked.first { $0.method == "Swap" })
+        #expect(swap.arguments.contains("\"id\":7") && swap.arguments.contains("\"id\":8"))
     }
 }
