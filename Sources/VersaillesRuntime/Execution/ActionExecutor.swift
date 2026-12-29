@@ -1388,6 +1388,10 @@ public struct ActionExecutor: Sendable {
             let element = try await pinElement(elementID, approvedTarget: approvedTarget)
             try Task.checkCancellation()
             if resuming != nil, !VideoPlayback.stillPaused(element) { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+            if name.caseInsensitiveCompare("AXSelectAll") == .orderedSame {
+                _ = try await selectAll(in: element, context: context)
+                return
+            }
             if let titles = ItemDeletion.menuTitles(for: name) {
                 // The menu takes what is chosen now, which has to be the very item that was judged.
                 guard element.isSelected else { throw ApprovedElementError.changed(elementID, attribute: "selection") }
