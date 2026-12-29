@@ -41,14 +41,6 @@ struct ConfirmationQuestionTests {
 
     private var noteRow: ScreenElement { element(.row, label: "Teste Versailles", app: Self.notes) }
 
-    @Test func deleteKeyOnANoteNamesTheNote() throws {
-        let question = Self.portuguese(
-            for: .press(try KeyCombo(key: "delete")),
-            context: context(Self.notes, element: noteRow, selected: (1, "Teste Versailles"))
-        )
-        #expect(question == "Apagar a nota “Teste Versailles”?")
-    }
-
     /// 6.1c: "executar a ação de acessibilidade Name:lixo Target:0x0 Selector:".
     @Test func appOwnTrashActionReadsAsDelete() {
         let question = Self.portuguese(

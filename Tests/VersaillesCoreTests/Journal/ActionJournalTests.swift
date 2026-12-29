@@ -308,6 +308,10 @@ struct ActionJournalTests {
         #expect(!retained.contains(where: { $0.id == e1.id }))
         #expect(await journal.undoAction(for: e1.id) == nil)
         #expect(retained.contains(where: { $0.id == e3.id }))
+        let undoPayloads = Mirror(reflecting: journal).children.first { $0.label == "undoPayloads" }?.value as? [UUID: Secret]
+        let payloadIDs: Set<UUID> = undoPayloads.map { Set($0.keys) } ?? []
+        #expect(!payloadIDs.contains(e1.id))
+        #expect(payloadIDs == Set(retained.map(\.id)))
         _ = e2
     }
 

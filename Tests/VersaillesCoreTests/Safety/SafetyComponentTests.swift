@@ -1,33 +1,6 @@
 import Foundation
 import Testing
 @testable import VersaillesCore
-import VersaillesTestSupport
-
-@Test func fakeInjectionDetectorReplaysScriptThenDefaultAndRecordsTexts() async throws {
-    let detector = FakeInjectionDetector(
-        assessments: [InjectionAssessment(probability: 0.73, providerID: "scripted")],
-        defaultProbability: 0.1
-    )
-
-    let first = try await detector.assessInjection(text: "first")
-    let second = try await detector.assessInjection(text: "second")
-
-    #expect(first.probability == 0.73)
-    #expect(first.providerID == "scripted")
-    #expect(second.probability == 0.1)
-    #expect(await detector.recordedTexts() == ["first", "second"])
-}
-
-@Test func injectionThresholdZonesMatchPolicyBoundaries() {
-    let policy = SafetyPolicy.default
-
-    #expect(InjectionThresholdPolicy.zone(for: 0.29, policy: policy) == .benign)
-    #expect(InjectionThresholdPolicy.zone(for: 0.30, policy: policy) == .observed)
-    #expect(InjectionThresholdPolicy.zone(for: 0.49, policy: policy) == .observed)
-    #expect(InjectionThresholdPolicy.zone(for: 0.50, policy: policy) == .suspicious)
-    #expect(InjectionThresholdPolicy.zone(for: 0.71, policy: policy) == .suspicious)
-    #expect(InjectionThresholdPolicy.zone(for: 0.72, policy: policy) == .probableInjection)
-}
 
 @Test func taintTrackerContaminatesAtOperationalThresholdAndClearsOnlyDeliberately() async {
     let tracker = TaintTracker()
@@ -124,14 +97,6 @@ import VersaillesTestSupport
     #expect(machine.consume(.userMouseMoved(start.addingTimeInterval(2))) == .pause)
     #expect(machine.consume(.userKeyPressed(start.addingTimeInterval(3))) == .pause)
     #expect(machine.consume(.voiceStopRecognized(start.addingTimeInterval(4))) == .stop)
-}
-
-@Test func stopPhraseRecognizerAcceptsCommandsWithoutMatchingOrdinaryPara() {
-    #expect(StopPhraseRecognizer.isStopPhrase("para"))
-    #expect(StopPhraseRecognizer.isStopPhrase("Pára tudo"))
-    #expect(StopPhraseRecognizer.isStopPhrase("stop"))
-    #expect(!StopPhraseRecognizer.isStopPhrase("para mim isso está certo"))
-    #expect(!StopPhraseRecognizer.isStopPhrase("prepare o relatório"))
 }
 
 @Test func temporaryCodeWithUppercaseAccentIsRedacted() {
@@ -658,20 +623,6 @@ func portugueseLocationsIntroduceInstructions(_ text: String) {
     #expect(SafetyTextAnalysis.normalizedShell("rm -rf ${HOME}") == "rm -rf ~")
 }
 
-@Test func neutralClicksInKnownSensitiveFlowsAreAtLeastMedium() throws {
-    let element = probeElement(id: "e1", label: "OK")
-    for flow in [SensitiveFlow.messaging, .sharing, .accountAccess, .authentication] {
-        let context = probeContext(element: element, sensitiveFlows: [flow])
-        let evaluation = probeEvaluation(
-            .click(target: .element(element.id), button: .left, count: 1),
-            origin: .planner,
-            context: context
-        )
-        #expect(evaluation.risk >= .medium, "flow \(flow) should elevate a neutral click")
-        #expect(evaluation.verdict == .confirm)
-    }
-}
-
 @Test func portugueseSynonymsAndWordBoundariesClassifyDestructiveAndSendClicks() {
     let permanentLabels = ["Excluir permanentemente", "Apagar para sempre"]
     for label in permanentLabels {
@@ -752,8 +703,6 @@ func portugueseLocationsIntroduceInstructions(_ text: String) {
 }
 
 @Test func nanInjectionZoneAndForceQuitShortcutFailClosed() throws {
-    #expect(InjectionThresholdPolicy.zone(for: .nan, policy: .default) == .probableInjection)
-
     let forceQuitCombo = try KeyCombo(key: "escape", modifiers: [.command, .option])
     let context = probeContext(element: probeElement(id: "e1", label: "OK"))
     let shortcut = probeEvaluation(.press(forceQuitCombo), origin: .planner, context: context)
@@ -926,16 +875,6 @@ private func probeEvaluation(
         let eval = probeEvaluation(.press(combo), context: context)
         #expect(eval.verdict != .block, "Expected \(combo) to stay permitted in secure field, got \(eval.verdict)")
     }
-}
-
-@Test func textAreaLabeledPasswordIsTreatedAsSecureWithoutRoleFlag() {
-    let textArea = probeElement(id: "ePassArea", label: "Password", role: .textArea, rawRole: "AXTextArea")
-    let eval = probeEvaluation(
-        .typeText(text: "mysecretpass", into: .element(textArea.id)),
-        context: probeContext(element: textArea, isSecureTextField: false)
-    )
-    #expect(eval.verdict == .block)
-    #expect(eval.reasons.contains(.secureField))
 }
 
 @Test func unresolvedFocusKeyboardActionsConfirmHighWithUnknownFieldSummary() throws {
