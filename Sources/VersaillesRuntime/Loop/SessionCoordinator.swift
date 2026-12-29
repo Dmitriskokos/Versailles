@@ -1418,10 +1418,19 @@ public actor SessionCoordinator {
                         stop: saidAt ?? Date())
     }
 
-    private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String, stop: Date) async {
-        // A stop older than the listening now open belongs to what it already stopped; a request running is never spared.
+    /// A hand stop older than the listening now open belongs to what it already stopped; a request reading its sound is never spared.
+    private func isOldHandStopForThisListening(_ source: InterruptSource, stop: Date) -> Bool {
+        let isByHand: Bool = switch source {
+        case .ui, .shortcut, .escapeKey: true
+        case .voice, .text, .userMouse, .userKeyboard, .safety: false
+        }
+        guard isByHand, measuringShortcuts == 0, state == .listening, activeTurnTask == nil, let opened = listeningOpenedAt else { return false }
         // With the clock turned back, the open time is ahead of now: in doubt, stop.
-        if state == .listening, activeTurnTask == nil, let opened = listeningOpenedAt, stop < opened, Date() >= opened { return }
+        return stop < opened && Date() >= opened
+    }
+
+    private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String, stop: Date) async {
+        if isOldHandStopForThisListening(source, stop: stop) { return }
         // One more, with nothing begun since the last: it is for what was said until now.
         if wasStopped { lastInterruption = max(lastInterruption, stop) }
         endVerification()
