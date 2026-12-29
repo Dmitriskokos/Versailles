@@ -511,6 +511,17 @@ enum PlannerRoundPolicy {
             : "\(summary), but the screen stopped changing. I couldn't confirm whether the request finished."
     }
 
+    /// Said aloud and published when the model waited twice after a worked step: never carries names read from the screen.
+    static func waitedForNothingSpokenMessage(
+        after last: RepeatedStepGuard.Worked? = nil,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> String {
+        guard last != nil else { return waitedForNothingMessage(after: nil, preferredLanguages: preferredLanguages) }
+        return SpokenMessages.isPortuguese(preferredLanguages)
+            ? "Fiz o último passo, mas a tela não mudou mais. Não consegui confirmar se o pedido terminou."
+            : "I did the last step, but the screen stopped changing. I couldn't confirm whether the request finished."
+    }
+
     private static func workedStepSummary(_ step: RepeatedStepGuard.Worked, portuguese pt: Bool) -> String {
         func trimmedName(_ raw: String?) -> String? {
             guard let raw else { return nil }

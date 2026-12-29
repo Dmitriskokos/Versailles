@@ -7624,11 +7624,11 @@ public actor SessionCoordinator {
                     await finishHere(telling: whatIsNotDone(isOpen: isOpen, asksToPlay: soundBefore == false, worked), generation: generation)
                     return
                 }
-                await presentFailure(
-                    asked ? PlaybackRequest.notPlayingMessage(opened: !opened.isEmpty)
-                        : PlannerRoundPolicy.waitedForNothingMessage(after: worked.last),
-                    generation: generation
-                )
+                let failureMessage = asked ? PlaybackRequest.notPlayingMessage(opened: !opened.isEmpty)
+                    : PlannerRoundPolicy.waitedForNothingMessage(after: worked.last)
+                let failureSpoken = asked ? failureMessage
+                    : PlannerRoundPolicy.waitedForNothingSpokenMessage(after: worked.last)
+                await presentFailure(failureMessage, spoken: failureSpoken, generation: generation)
                 guard canContinueGeneration(generation) else { return }
                 await emitTiming(stage: .turnFinished, detail: worked.isEmpty ? "nothing-done" : "unconfirmed")
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)

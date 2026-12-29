@@ -421,7 +421,7 @@ struct WaitingAnswersTests {
         #expect(PlannerRoundPolicy.waitedForNothingNote(after: .openApplication(name: "Mail")) == nil)
     }
 
-    @Test("after a worked step, two waits report what was done and that completion was unconfirmed")
+    @Test("after a worked step, two waits report what was done on screen without speaking screen text")
     func afterWorkedStepTwoWaitsSayUnconfirmed() async throws {
         let mute = item("m", .button, "Mudo")
         let click = LoopTestFixtures.step(.click(target: .element(mute.id), button: .left, count: 1), origin: .planner)
@@ -429,8 +429,20 @@ struct WaitingAnswersTests {
         let router = FakeTurnRouter(
             routeHandler: { _, _ in .planner(stream: makePlannedStream([.action(click)])) },
             continueHandler: { _, _ in makePlannedStream([.action(wait)]) })
-        let harness = LoopTestHarness(observer: FakeObserver(snapshot: screen([mute])), router: router)
+        let harness = LoopTestHarness(
+            observer: FakeObserver(snapshot: screen([mute])),
+            router: router,
+            configuration: SessionCoordinatorConfiguration(speakReplies: true))
+        let events = await harness.eventBus.subscribe()
         await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("bota o som de volta"))
+        await harness.eventBus.publish(.assistantSpeech("sentinel"))
+        var spokenEvents: [String] = []
+        for await event in events {
+            if case let .assistantSpeech(text) = event {
+                if text == "sentinel" { break }
+                spokenEvents.append(text)
+            }
+        }
         let errors = await harness.overlay.states.filter { $0.0 == .error }.compactMap(\.1)
         #expect(errors.count == 1)
         let message = try #require(errors.first)
@@ -438,6 +450,14 @@ struct WaitingAnswersTests {
         #expect(!message.contains("Parei sem terminar o pedido"), "\(message)")
         #expect(!message.contains("stopped without finishing"), "\(message)")
         #expect(message.contains("confirmar") || message.contains("confirm"), "\(message)")
+
+        let spoken = await harness.voice.spokenTexts
+        let expectedSpoken = PlannerRoundPolicy.waitedForNothingSpokenMessage(
+            after: .init(action: click.action, scene: StepScene(targetRole: .button, targetName: "Mudo"), changedScreen: true, round: 0))
+        #expect(spoken.contains(expectedSpoken), "\(spoken)")
+        #expect(spoken.allSatisfy { !$0.contains("Mudo") }, "voice must not speak screen text: \(spoken)")
+        #expect(spokenEvents.contains(expectedSpoken), "\(spokenEvents)")
+        #expect(spokenEvents.allSatisfy { !$0.contains("Mudo") }, "event must not carry screen text: \(spokenEvents)")
     }
 
     @Test("waitedForNothingMessage summarizes the last worked step without leaking typed text")
@@ -456,5 +476,9 @@ struct WaitingAnswersTests {
         let enTyped = PlannerRoundPolicy.waitedForNothingMessage(after: typed, preferredLanguages: ["en-US"])
         #expect(!ptTyped.contains("segredo-123") && !ptTyped.contains("Parei sem terminar"))
         #expect(!enTyped.contains("segredo-123") && !enTyped.contains("stopped without finishing"))
+        #expect(PlannerRoundPolicy.waitedForNothingSpokenMessage(after: open, preferredLanguages: ["pt-BR"])
+            == "Fiz o último passo, mas a tela não mudou mais. Não consegui confirmar se o pedido terminou.")
+        #expect(PlannerRoundPolicy.waitedForNothingSpokenMessage(after: open, preferredLanguages: ["en-US"])
+            == "I did the last step, but the screen stopped changing. I couldn't confirm whether the request finished.")
     }
 }
