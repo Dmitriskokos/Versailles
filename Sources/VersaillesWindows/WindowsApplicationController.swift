@@ -107,7 +107,11 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         if let running = Self.runningProgram(of: resolved) {
             do {
                 Self.letWhatOpensComeForward()
-                if resolved.storeID != nil { _ = try launch(resolved) } else { try shellExecute(resolved.path) }
+                if resolved.storeID != nil || executableStem(ofPath: resolved.path).lowercased() == "systemsettings" {
+                    _ = try launch(resolved)
+                } else {
+                    try shellExecute(resolved.path)
+                }
             } catch let VersaillesError.system(operation, code) {
                 throw VersaillesError.providerUnavailable(
                     ApplicationOpenFailure.launchFailedReason(resolved.displayName, detail: "\(operation) \(code)"))
@@ -819,10 +823,10 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
     /// never by a fixed pause: the wait ends as soon as the window is there. Two seconds is only its ceiling.
     private static func awaitWindow(of app: ResolvedApplication, launched: Int32, besides before: Set<Int>) async -> Int32? {
         let reader = WindowsAccessibilityReader()
-        let appRef = launched > 0 ? AppRef(bundleID: processExecutablePath(pid: launched).map(applicationIdentity(ofPath:))
-                                            ?? applicationIdentity(ofPath: app.path), name: app.displayName, pid: launched) : nil
-        let changes = reader.changes(for: appRef)
-        func found() -> (window: WindowInfo, at: ContinuousClock.Instant)? {
+        defer { withExtendedLifetime(reader) {} }
+        // Watch desktop-wide so a launcher, Store broker, or single-instance handoff wakes the wait even from another pid.
+        let changes = reader.changes(for: nil)
+        @Sendable func found() -> (window: WindowInfo, at: ContinuousClock.Instant)? {
             let new = applicationWindows().filter { !before.contains(handleValue($0.handle)) }
             let hasEnded = launched > 0 && processExecutablePath(pid: launched) == nil
             let window = (launched > 0 ? new.first { $0.pid == launched } : nil) ?? openWindow(of: app)
@@ -838,28 +842,23 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
             return window.pid
         }
         if let early = found() { return await settle(early.window) }
-        let stream = Task<WindowInfo?, Never> {
-            for await change in changes {
-                guard !Task.isCancelled else { break }
-                guard change.kind == .windowCreated || change.kind == .applicationActivated || change.kind == .focusChanged else { continue }
-                if let window = found()?.window { return window }
-            }
-            return nil
-        }
-        let ceiling = Task<WindowInfo?, Never> {
-            try? await Task.sleep(for: .seconds(2))
-            return nil
-        }
         let first = await withTaskGroup(of: WindowInfo?.self) { group in
-            group.addTask { await stream.value }
-            group.addTask { await ceiling.value }
+            group.addTask {
+                for await change in changes {
+                    guard !Task.isCancelled else { break }
+                    guard change.kind == .windowCreated || change.kind == .applicationActivated || change.kind == .focusChanged else { continue }
+                    if let window = found()?.window { return window }
+                }
+                return nil
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(2))
+                return nil
+            }
             let result = await group.next() ?? nil
             group.cancelAll()
             return result
         }
-        stream.cancel()
-        ceiling.cancel()
-        withExtendedLifetime(reader) {}
         guard let first else { return nil }
         return await settle(first)
     }

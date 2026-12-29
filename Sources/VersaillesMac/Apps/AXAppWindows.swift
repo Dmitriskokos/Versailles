@@ -88,12 +88,13 @@ enum AXAppWindows {
             // The stream is ended before the waiting task is cancelled: one waiting on it never wakes otherwise, and the group would wait for it.
             continuation.finish()
             group.cancelAll()
+            guard !Task.isCancelled else { return false }
             return first || state(of: pid) == .shown
         }
     }
 
-    /// Installs an `AXObserver` on `pid` for `AXWindowCreated` (and `AXUIElementShow`-like activation through the application), asking `notify` on
-    /// its own run loop. Nil when it could not be installed: the caller still has the ceiling.
+    /// Installs an `AXObserver` on `pid` for window creation and unminimizing, asking `notify` on its own run loop.
+    /// Nil when it could not be installed: the caller still has the ceiling.
     private static func observeWindowCreated(pid: pid_t, notify: @escaping @Sendable () -> Void) -> Observation? {
         guard pid > 0, pid != ProcessInfo.processInfo.processIdentifier, AXIsProcessTrusted() else { return nil }
         var observer: AXObserver?
@@ -102,41 +103,75 @@ enum AXAppWindows {
         let pointer = Unmanaged.passRetained(context).toOpaque()
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, 0.2)
-        let added = AXObserverAddNotification(observer, application, kAXWindowCreatedNotification as CFString, pointer)
-        guard added == .success || added == .notificationAlreadyRegistered else {
+        let notifications = [kAXWindowCreatedNotification, kAXWindowDeminiaturizedNotification]
+        let added = notifications.filter { notification in
+            let status = AXObserverAddNotification(observer, application, notification as CFString, pointer)
+            return status == .success || status == .notificationAlreadyRegistered
+        }
+        guard !added.isEmpty else {
             Unmanaged<WindowObservationContext>.fromOpaque(pointer).release()
             return nil
         }
-        return Observation(observer: observer, context: pointer)
+        let target = ObservedTarget(observer: observer, application: application)
+        let refcon = ObservedPointer(pointer)
+        return Observation(
+            source: AXObserverGetRunLoopSource(observer),
+            cleanup: {
+                for notification in added {
+                    AXObserverRemoveNotification(target.observer, target.application, notification as CFString)
+                }
+            },
+            release: { Unmanaged<WindowObservationContext>.fromOpaque(refcon.raw).release() }
+        )
+    }
+
+    private final class ObservedTarget: @unchecked Sendable {
+        let observer: AXObserver
+        let application: AXUIElement
+        init(observer: AXObserver, application: AXUIElement) {
+            self.observer = observer
+            self.application = application
+        }
+    }
+
+    private final class ObservedPointer: @unchecked Sendable {
+        let raw: UnsafeMutableRawPointer
+        init(_ raw: UnsafeMutableRawPointer) { self.raw = raw }
     }
 
     /// A run loop of its own for one observer, so the caller's thread is never the one that has to pump it.
-    private final class Observation: @unchecked Sendable {
+    final class Observation: @unchecked Sendable {
+        private struct LoopState {
+            var runLoop: CFRunLoop?
+            var stopped = false
+            var didStop = false
+        }
         private final class State: @unchecked Sendable {
-            let observer: AXObserver
             let source: CFRunLoopSource
-            let runLoop = MacLockedState<CFRunLoop?>(nil)
+            let loop = MacLockedState(LoopState())
             let ready = DispatchSemaphore(value: 0)
             let finished = DispatchSemaphore(value: 0)
-            init(observer: AXObserver) {
-                self.observer = observer
-                source = AXObserverGetRunLoopSource(observer)
-            }
+            init(source: CFRunLoopSource) { self.source = source }
         }
         private let state: State
-        private let context: UnsafeMutableRawPointer
+        private let release: @Sendable () -> Void
         private let thread: Thread
 
-        init(observer: AXObserver, context: UnsafeMutableRawPointer) {
-            let state = State(observer: observer)
+        init(source: CFRunLoopSource, cleanup: @escaping @Sendable () -> Void = {}, release: @escaping @Sendable () -> Void = {}) {
+            let state = State(source: source)
             self.state = state
-            self.context = context
+            self.release = release
             let thread = Thread {
                 let runLoop = CFRunLoopGetCurrent()
-                state.runLoop.withValue { $0 = runLoop }
+                state.loop.withValue { $0.runLoop = runLoop }
                 CFRunLoopAddSource(runLoop, state.source, .defaultMode)
                 state.ready.signal()
-                CFRunLoopRun()
+                while !state.loop.read({ $0.stopped }) {
+                    CFRunLoopRunInMode(.defaultMode, 1.0, false)
+                }
+                CFRunLoopRemoveSource(runLoop, state.source, .defaultMode)
+                cleanup()
+                state.loop.withValue { $0.runLoop = nil }
                 state.finished.signal()
             }
             self.thread = thread
@@ -145,16 +180,28 @@ enum AXAppWindows {
             thread.start()
         }
 
+        deinit { stop() }
+
         func stop() {
-            // Waits for the run loop to be there, or for the thread to have ended before it was added: stopping nothing leaves it running.
+            let shouldStop = state.loop.withValue { loop -> Bool in
+                guard !loop.didStop else { return false }
+                loop.didStop = true
+                loop.stopped = true
+                return true
+            }
+            guard shouldStop else { return }
+            // Waits for the run loop to be installed before queuing the stop block, so stopping before entry still wakes it immediately.
             state.ready.wait()
-            if let runLoop = state.runLoop.withValue({ $0 }) {
+            if let runLoop = state.loop.read({ $0.runLoop }) {
+                CFRunLoopPerformBlock(runLoop, CFRunLoopMode.defaultMode.rawValue) {
+                    CFRunLoopStop(runLoop)
+                }
                 CFRunLoopStop(runLoop)
-                state.runLoop.withValue { $0 = nil }
+                CFRunLoopWakeUp(runLoop)
             }
             state.finished.wait()
             withExtendedLifetime(state) {}
-            Unmanaged<WindowObservationContext>.fromOpaque(context).release()
+            release()
         }
     }
 
@@ -206,14 +253,17 @@ public struct AppWindowReturning: Sendable {
         case .minimized:
             _ = unminimize(app.pid)
             guard await waitForWindow(app.pid) else {
+                try Task.checkCancellation()
                 throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(name))
             }
         case .none:
             // The reopen event first (a click on the Dock icon), and its "New Window" item only when no window comes.
             _ = reopen(app.pid)
             guard await waitForWindow(app.pid) else {
+                try Task.checkCancellation()
                 _ = await newWindow(app)
                 guard await waitForWindow(app.pid) else {
+                    try Task.checkCancellation()
                     throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(name))
                 }
                 return
@@ -229,4 +279,5 @@ extension AXAppWindows {
     static func hasWindow(_ pid: pid_t) -> Bool? {
         guard pid > 0, AXIsProcessTrusted() else { return nil }
         return state(of: pid) == .shown
-    }}
+    }
+}

@@ -326,7 +326,9 @@ struct LinuxApplicationsTests {
         }
         let entries = DesktopEntries(folders: [root.path])
         let controller = LinuxApplicationController(entries: entries, shell: GnomeShell(bus: gnome.way), windowWait: .milliseconds(30))
-        await #expect(throws: VersaillesError.self) { _ = try await controller.open(application: "Somente Bandeja") }
+        await #expect(throws: VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason("Somente Bandeja"))) {
+            _ = try await controller.open(application: "Somente Bandeja")
+        }
         #expect(gnome.everythingAsked.contains { $0.method == "Open" && $0.arguments.contains("org.example.tray") })
     }
 }

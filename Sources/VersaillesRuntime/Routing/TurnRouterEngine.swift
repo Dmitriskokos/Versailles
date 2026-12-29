@@ -674,8 +674,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         }
         // The item is not there for a window that already fills the screen, and what the model sees tells. One with no window at all gets
         // it first, in the loop (`ActionExecutor`), and then the item is pressed by that step.
-        if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, await menuCommand.hasWindow(of: app) != false,
-           fastPath.fillsTheScreen(transcript, front: app),
+        if fastPath.system == .mac, let menuCommand, let app = snapshot?.app,
+           fastPath.fillsTheScreen(transcript, front: app), await menuCommand.hasWindow(of: app) != false,
            try await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
             metrics.pressedMenuItem = true
             metrics.totalDuration = started.duration(to: ContinuousClock.now)
@@ -684,10 +684,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         // Read with that one in front, where it will be: what is in front now is opened again when it is named.
         guard var steps = windowSteps(transcript, on: snapshot, front: awaited, generation: generation) else { return nil }
         // A window that has no window to move gets one first, in the loop (`ActionExecutor`): no menu item to press here.
-        let target = awaited ?? snapshot?.app
-        let hasWindow = if let target { await menuCommand?.hasWindow(of: target) } else { nil as Bool? }
-        if hasWindow != false, awaited == nil, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
-           fastPath.system != .windows, let place = WindowPlace(keys) {
+        if awaited == nil, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
+           fastPath.system != .windows, let place = WindowPlace(keys), await menuCommand.hasWindow(of: app) != false {
             let isThere = try await place.place(app, by: menuCommand)
             metrics.pressedMenuItem = isThere == true
             if isThere != false {

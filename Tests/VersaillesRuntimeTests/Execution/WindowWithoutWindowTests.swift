@@ -29,9 +29,10 @@ struct WindowWithoutWindowTests {
     /// A menu of the Mac that answers whether the app has a window from a queue: one answer per question, the last repeating for ever.
     private actor WindowlessMenu: MenuCommandPressing {
         private var answers: [Bool]
-        private(set) var moved: [WindowPlace] = [], asked: [AppRef] = []
+        private(set) var moved: [WindowPlace] = [], asked: [AppRef] = [], hasWindowAsked: [AppRef] = []
         init(_ answers: [Bool]) { self.answers = answers }
         func hasWindow(of app: AppRef) async -> Bool? {
+            hasWindowAsked.append(app)
             guard !answers.isEmpty else { return nil }
             return answers.count > 1 ? answers.removeFirst() : answers[0]
         }
@@ -119,7 +120,14 @@ struct WindowWithoutWindowTests {
             #expect(steps.compactMap { try? $0.action.line(on: system) } == ["open \"Terminal\"", try Action.press(combo).line(on: system)])
         }
         // The app that is not in front is opened by its own step: the menu of what is in front is never asked.
-        let (moved, asked) = (await menu.moved, await menu.asked)
-        #expect(moved.isEmpty && asked.isEmpty)
+        let (moved, asked, hasWindowAsked) = (await menu.moved, await menu.asked, await menu.hasWindowAsked)
+        #expect(moved.isEmpty && asked.isEmpty && hasWindowAsked.isEmpty)
+    }
+
+    @Test("A request that does not touch the front window never asks whether it has one")
+    func unrelatedTurnDoesNotAskHasWindow() async throws {
+        let menu = WindowlessMenu([true])
+        _ = try await route("que horas são", menu: menu, front: Self.front)
+        #expect(await menu.hasWindowAsked.isEmpty)
     }
 }

@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import Testing
 @testable import VersaillesMac
@@ -70,5 +71,94 @@ struct AppWindowReturningTests {
             == "O Terminal está aberto, mas não abriu uma janela.")
         #expect(ApplicationOpenFailure.userMessage(appName: "Terminal", reason: ApplicationOpenFailure.noWindowReason("Terminal"), preferredLanguages: ["en-US"])
             == "Terminal is open, but it didn't open a window.")
+    }
+
+    @Test("Cancelling while waiting for a window stops before pressing New Window")
+    func cancelledWaitStopsBeforeNewWindow() async {
+        let record = Record(states: [.none], waits: [false, false])
+        let task = Task {
+            try await Self.returning(record).ensureWindow(of: Self.app, named: "Terminal")
+        }
+        task.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+        #expect(!record.seen.contains("newWindow"))
+    }
+
+    private final class LeakProbe: @unchecked Sendable {}
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func increment() { lock.withLock { count += 1 } }
+        var value: Int { lock.withLock { count } }
+    }
+
+    private static func makeDummySource() throws -> CFRunLoopSource {
+        var context = CFRunLoopSourceContext()
+        return try #require(CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context))
+    }
+
+    @Test("The observer releases its context and cleans up on stop, even when stopped immediately after starting")
+    func observerStopsCleanlyUnderImmediateStop() throws {
+        let source = try Self.makeDummySource()
+        for _ in 0..<50 {
+            let cleanups = Counter(), releases = Counter()
+            weak var leaked: LeakProbe?
+            do {
+                let probe = LeakProbe()
+                leaked = probe
+                let observation = AXAppWindows.Observation(
+                    source: source,
+                    cleanup: { cleanups.increment() },
+                    release: {
+                        withExtendedLifetime(probe) {}
+                        releases.increment()
+                    }
+                )
+                observation.stop()
+                // Stopping a second time is a no-op and never double-releases.
+                observation.stop()
+            }
+            #expect(cleanups.value == 1)
+            #expect(releases.value == 1)
+            #expect(leaked == nil)
+        }
+    }
+
+    @Test("Dropping an observer without calling stop still cleans up and releases its context")
+    func observerDeinitStopsAndReleases() throws {
+        let source = try Self.makeDummySource()
+        let events = Record(states: [], waits: [])
+        weak var leaked: LeakProbe?
+        do {
+            let probe = LeakProbe()
+            leaked = probe
+            let observation = AXAppWindows.Observation(
+                source: source,
+                cleanup: { events.note("cleanup") },
+                release: {
+                    withExtendedLifetime(probe) {}
+                    events.note("release")
+                }
+            )
+            _ = observation
+        }
+        #expect(events.seen == ["cleanup", "release"])
+        #expect(leaked == nil)
+    }
+
+    @Test("The observer keeps its context alive until after cleanup completes")
+    func observerReleasesAfterCleanup() throws {
+        let source = try Self.makeDummySource()
+        let events = Record(states: [], waits: [])
+        let observation = AXAppWindows.Observation(
+            source: source,
+            cleanup: { events.note("cleanup") },
+            release: { events.note("release") }
+        )
+        observation.stop()
+        #expect(events.seen == ["cleanup", "release"])
     }
 }
