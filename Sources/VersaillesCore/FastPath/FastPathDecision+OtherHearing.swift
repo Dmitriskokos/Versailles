@@ -33,6 +33,7 @@ extension FastPathDecision {
             case let .press(combo):
                 switch combo.key {
                 case "w" where combo.modifiers.contains(.command), "q" where combo.modifiers.contains(.command): all.insert(.closeOrQuit)
+                case _ where combo.windowsCommand == .closeWindow || combo.windowsCommand == .quitApp: all.insert(.closeOrQuit)
                 case _ where combo.mayDelete(on: system): all.insert(.deleteRecoverably)
                 case "return": all.insert(.sendOrPublish)
                 default: break
