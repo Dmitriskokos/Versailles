@@ -1,0 +1,73 @@
+name: Recover an unclaimed runner
+on:
+  workflow_run:
+    workflows: [CI Mac, CI Linux, CI Linux imports]
+    types: [requested]
+
+# This runs from main. Never check out a pull request with the token that can rerun jobs.
+permissions:
+  actions: write
+
+jobs:
+  recover:
+    if: >-
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'pull_request' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+      WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      EVENT: ${{ github.event.workflow_run.event }}
+    steps:
+      - name: Rerun only an unclaimed job on GitHub
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run="$api/runs/$RUN"
+          latest() {
+            # Pushes on main own their runs. A pull request only needs its newest commit.
+            if [[ $EVENT == push ]]; then
+              gh api "$run" --jq '[.id, .run_attempt] | join(":")'
+              return
+            fi
+            gh api -X GET "$api/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" -F per_page=1 \
+              --jq '.workflow_runs[0] | [.id, .run_attempt] | join(":")'
+          }
+          # A runner assignment or even one step is enough to make the result final.
+          job() {
+            gh api "$run/attempts/1/jobs" | jq -er '
+              if .total_count == 0 then "waiting"
+              elif .total_count != 1 then "stop"
+              else .jobs[0] |
+                if (.runner_id // 0) != 0 or (.runner_name // "") != "" or (.steps | length) > 0 then "stop"
+                elif (.labels | any(. == "offstage-macos-gui" or startswith("instabox-"))) then
+                  if .status == "completed" then .conclusion
+                  elif .status == "queued" and now - (.created_at | fromdateiso8601) >= 600 then "expired"
+                  elif .status == "queued" then "waiting" else "stop" end
+                else "stop" end
+              end'
+          }
+          while true; do
+            status=$(job)
+            case "$status" in
+              waiting) sleep 15 ;;
+              failure|timed_out) break ;;
+              expired)
+                [[ $(latest) == "$RUN:1" && $(job) == expired ]] || exit 0
+                gh api -X POST "$run/cancel"
+                break ;;
+              *) exit 0 ;;
+            esac
+          done
+          while [[ $(gh api "$run" --jq .status) != completed ]]; do sleep 3; done
+          # A runner could have arrived while the cancellation was in flight.
+          if [[ $status == expired ]]; then status=cancelled; fi
+          [[ $(job) == "$status" ]] || exit 0
+          # A newer push or a manual rerun takes precedence. Reuse the same check and commit.
+          [[ $(latest) == "$RUN:1" ]] || exit 0
+          gh api -X POST "$run/rerun"

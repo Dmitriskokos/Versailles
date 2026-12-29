@@ -6,7 +6,7 @@ on:
   pull_request:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -17,11 +17,13 @@ jobs:
     name: Linux portable imports
     # Always compiled from nothing, one target at a time: a target that imports another without declaring it only fails
     # while the other is not built yet. So this never starts from a kept build, and it runs beside the tests.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.run_attempt == '1' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 25
     container: swift:6.4
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check portable imports
         run: ./scripts/check-portable.sh
       - name: Build portable targets
