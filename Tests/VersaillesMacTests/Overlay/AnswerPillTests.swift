@@ -238,6 +238,22 @@ struct AnswerOverlayTests {
         return NotchOverlay(copy: copy, reduceMotion: { false })
     }
 
+    @Test(aScreen) func moreWordsDoNotRepositionThePanel() async {
+        _ = NSApplication.shared
+        var reads = 0
+        let overlay = NotchOverlay(reduceMotion: { false }, screenLayout: {
+            reads += 1
+            return DobraLayout.current
+        })
+        await overlay.showAnswer("A", isComplete: false)
+        let first = reads
+        await overlay.showAnswer("A capital", isComplete: false)
+        #expect(reads == first)
+        await overlay.showAnswer("A capital é Camberra.", isComplete: true)
+        #expect(reads == first + 1)
+        overlay.escapeAnswer()
+    }
+
     @Test(aScreen) func itOutlivesItsSessionAndLeavesWithEscape() async {
         let overlay = overlay()
         await overlay.show(state: .thinking, detail: nil)

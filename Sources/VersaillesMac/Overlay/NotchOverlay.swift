@@ -495,7 +495,8 @@ public final class NotchOverlay: Overlay {
         let reduced = reduceMotion()
         if reduced, !isComplete { return }
         let now = CACurrentMediaTime()
-        if answer == nil {
+        let opening = answer == nil
+        if opening {
             cancelActionHold()
             cancelErrorExpiry()
             clearMarks()
@@ -512,14 +513,16 @@ public final class NotchOverlay: Overlay {
             controls = .none
         }
         guard let answer else { return }
+        let wasStill = answer.settled
         answer.write(text, isComplete: isComplete, at: now)
         // The next state starts from the size this one has.
         motion = DobraMotion(start: now - 10, fromWidth: answer.targetSize.width, toWidth: answer.targetSize.width,
                              opening: false, closing: false, reduced: reduced)
-        placeAnswer()
-        stopTimelineWhenStill(answer)
+        // The panel has a fixed frame. Screen changes have their own observer.
+        if opening || isComplete { placeAnswer() }
+        // A running task already checks the latest deadline when it wakes.
+        if opening || (wasStill && !answer.settled) { stopTimelineWhenStill(answer) }
         guard isComplete else { return }
-        installAnswerPointer(answer)
         watchEscape()
         // Spoken by VoiceOver once and whole, never word by word.
         AccessibilityNotification.Announcement(text).post()
@@ -547,7 +550,7 @@ public final class NotchOverlay: Overlay {
         } else {
             pill.display(AnswerPill(answer: answer), in: raised)
         }
-        if answer.isComplete { installAnswerPointer(answer) }
+        if answer.isComplete { installAnswerPointer(answer, layout: layout) }
     }
 
     private func stopTimelineWhenStill(_ answer: AnswerPresentation) {
@@ -560,8 +563,7 @@ public final class NotchOverlay: Overlay {
         }
     }
 
-    private func installAnswerPointer(_ answer: AnswerPresentation) {
-        guard let layout = screenLayout() else { return }
+    private func installAnswerPointer(_ answer: AnswerPresentation, layout: DobraLayout) {
         let size = answer.targetSize
         let frame = CGRect(x: layout.anchor.x - size.width / 2, y: layout.anchor.y - 36 - size.height,
                            width: size.width, height: size.height)
