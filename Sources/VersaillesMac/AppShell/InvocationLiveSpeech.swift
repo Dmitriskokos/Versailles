@@ -281,15 +281,23 @@ final class InvocationLiveSpeech {
         for request in requests {
             if stopped {
                 // Called by name, a stop after anything set aside still passes: sound never filters it.
-                if case .stop = request.kind, host?.isCalledByVoice == true { local.append(request) }
+                if case .stop = request.kind, host?.isCalledByVoice == true {
+                    local.append(request)
+                } else if isFinal, host?.isCalledByVoice == true, transcript(of: request)?.measured == .loudspeaker {
+                    _ = speech?.revoke(request)
+                }
                 continue
             }
             if host?.isCalledByVoice == true {
                 if case .stop = request.kind { local.append(request); continue }
                 if isFinal {
-                    // The name gives the authority: only what the loudspeaker said bars the final.
-                    if transcript(of: request)?.measured == .loudspeaker { _ = speech?.revoke(request) } else { local.append(request) }
-                    stopped = true
+                    // The name gives the authority: only what the loudspeaker said bars the final, and only it stops the rest.
+                    if transcript(of: request)?.measured == .loudspeaker {
+                        _ = speech?.revoke(request)
+                        stopped = true
+                    } else {
+                        local.append(request)
+                    }
                     continue
                 }
             }
@@ -342,7 +350,8 @@ final class InvocationLiveSpeech {
     /// spoke: only the final can say that the person was near (`Transcript.measured`).
     private func isOverSoundUnmeasured(_ transcript: Transcript) -> Bool {
         transcript.conversation == .playing
-            || transcript.origin == .wakePhrase && transcript.soundWhileSaid == true && transcript.measured == nil
+            || (transcript.origin == .wakePhrase || transcript.origin == .openMicrophone)
+                && transcript.soundWhileSaid == true && transcript.measured == nil
     }
 
     /// What a final asks for besides what its partials already ran.

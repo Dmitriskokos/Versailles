@@ -114,10 +114,12 @@ struct CalledByVoiceLiveSpeechTests {
             let catalog = InstalledAppsCatalog(initialApps: [
                 InstalledApp(displayName: "Terminal", bundleID: "com.apple.Terminal",
                              path: "/System/Applications/Utilities/Terminal.app"),
+                InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes",
+                             path: "/System/Applications/Notes.app"),
             ])
             controller.configureLiveSpeech(
                 fastPath: RoutingServices(registry: ProviderRegistry(), applications: catalog).fastPath,
-                applicationNames: { ["Terminal"] })
+                applicationNames: { ["Terminal", "Notas"] })
         }
 
         func transcript(_ text: String, final: Bool, pause: Bool = false,
@@ -153,6 +155,48 @@ struct CalledByVoiceLiveSpeechTests {
         #expect(last?.contains("Terminal") == false, "the part that ran is not asked again")
         await waitFor { f.screen.dismissals == 1 }
         #expect(f.screen.dismissals == 1)
+        await f.controller.shutdown()
+    }
+
+    /// The window opened early and only the final brings its side; the order after it is still asked.
+    @Test func aWindowThatOnlyGetsItsSideInTheFinalKeepsTheRest() async {
+        let f = Fixture()
+        f.controller.open(mode: .voiceOnly)
+        await waitFor { await f.voice.starts == 1 }
+        f.voice.emit(.userSpeechStarted)
+        f.voice.emit(.transcript(f.transcript("Abre o Terminal na", final: false, pause: true)))
+        await waitFor { await f.coordinator.turns.count == 1 }
+        #expect(await f.coordinator.turns == ["Abre o Terminal"])
+
+        f.voice.emit(.transcript(f.transcript("Abre o Terminal na direita e abre o Notas", final: true)))
+        f.voice.emit(.endpointReached)
+        await waitFor { await f.coordinator.turns.count >= 3 }
+        let turns = await f.coordinator.turns
+        #expect(turns.count == 3, "turns=\(turns)")
+        #expect(turns.contains { $0.contains("Terminal") && $0.contains("direita") }, "turns=\(turns)")
+        #expect(turns.last?.contains("Notas") == true, "turns=\(turns)")
+        await waitFor { f.screen.dismissals == 1 }
+        await f.controller.shutdown()
+    }
+
+    /// The final turns the scroll the other way and asks for an app after it: both run, in order.
+    @Test func theScrollTheFinalTurnsAroundStillRunsWhatFollows() async {
+        let f = Fixture()
+        f.controller.open(mode: .voiceOnly)
+        await waitFor { await f.voice.starts == 1 }
+        f.voice.emit(.userSpeechStarted)
+        f.voice.emit(.transcript(f.transcript("rola pra baixo", final: false, pause: true)))
+        await waitFor { await f.coordinator.turns.count == 1 }
+        #expect(await f.coordinator.turns == ["rola pra baixo"])
+
+        f.voice.emit(.transcript(f.transcript("rola pra cima e abre o Notas", final: true)))
+        f.voice.emit(.endpointReached)
+        await waitFor { await f.coordinator.turns.count >= 4 }
+        let turns = await f.coordinator.turns
+        #expect(turns.count == 4, "turns=\(turns)")
+        #expect(turns.filter { $0.contains("rola pra cima") }.count == 2, "turns=\(turns)")
+        #expect(turns.last?.contains("Notas") == true, "turns=\(turns)")
+        await waitFor { f.screen.dismissals == 1 }
         await f.controller.shutdown()
     }
 
