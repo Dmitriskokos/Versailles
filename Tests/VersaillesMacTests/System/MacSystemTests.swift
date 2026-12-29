@@ -278,8 +278,18 @@ private final class RecordingLogSink: LogSink, @unchecked Sendable {
     // Whatever the session allows, a thrown keychain error must be `.system` metadata only:
     // operation, OSStatus — never the secret value, account or service contents.
     let secretValue = "test-only-not-a-real-secret"
-    let store = KeychainSecretStore(service: "dev.versailles.tests", backend: .legacyLogin)
     let ref = SecretRef(name: "versailles.test.error-shape-\(UUID().uuidString)")
+    let mapped = KeychainSecretStore.keychainError("write", status: errSecAuthFailed)
+    guard case let .system(operation, code) = mapped else {
+        Issue.record("keychain failure must surface as VersaillesError.system, got \(mapped)")
+        return
+    }
+    #expect(operation == "keychain.write" && code == errSecAuthFailed)
+    let mappedDescription = String(describing: mapped)
+    #expect(!mappedDescription.contains(secretValue))
+    #expect(!mappedDescription.contains(ref.name))
+
+    let store = KeychainSecretStore(service: "dev.versailles.tests", backend: .legacyLogin)
     do {
         try await store.setSecret(Secret(secretValue), for: ref)
         try? await store.removeSecret(for: ref)

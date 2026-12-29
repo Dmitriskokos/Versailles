@@ -33,10 +33,12 @@ struct PlayedSpeechTests {
         open.finish()
     }
 
-    #if canImport(CoreAudio)
-    @Test func theWindowIsComparedByAppleWhateverThePersonChose() async throws {
+    @Test func theWindowLimitIsSixHundredMilliseconds() {
         #expect(PlayedSpeech { _ in nil }.limit == .milliseconds(600))
-        guard #available(macOS 26, *) else { return }
+    }
+
+    #if canImport(CoreAudio)
+    @Test @available(macOS 26, *) func theWindowIsComparedByAppleWhateverThePersonChose() async throws {
         // From the first launch on, before any request.
         #expect(VoiceInTheRoom.player(for: .wake)?.wordsForProof == 2)
         VoiceInTheRoom.compareWords(with: AppleSpeechProvider())

@@ -3,8 +3,8 @@ import Testing
 @testable import VersaillesRuntime
 
 private struct TestFlags: OptionSet, ModifierFlagSet {
-    let rawValue: UInt8
-    init(rawValue: UInt8) { self.rawValue = rawValue }
+    let rawValue: UInt16
+    init(rawValue: UInt16) { self.rawValue = rawValue }
     init() { self.init(rawValue: 0) }
 
     static let function = Self(rawValue: 1 << 0)
@@ -15,6 +15,7 @@ private struct TestFlags: OptionSet, ModifierFlagSet {
     static let leftShift = Self(rawValue: 1 << 5)
     static let rightShift = Self(rawValue: 1 << 6)
     static let command = Self(rawValue: 1 << 7)
+    static let capsLock = Self(rawValue: 1 << 8)
 
     static let control: Self = [.leftControl, .rightControl]
     static let option: Self = [.leftOption, .rightOption]
@@ -42,10 +43,11 @@ struct ModifierChordStateTests {
 
     @Test func eitherOrderAndIrrelevantFlagsWork() {
         var chord = Chord(target: [.function, .leftControl], relevant: .relevant)
-        let caps = TestFlags(rawValue: 0x80)
-        #expect(run(&chord, [(.leftControl, .leftControl), ([.leftControl, .function], .function),
-                             (.function, .leftControl), ([], .function)]) == [.none, .pressed, .none, .fired])
+        let caps = TestFlags.capsLock
         #expect(caps.isEmpty == false)
+        #expect(chord.relevant.contains(caps) == false)
+        #expect(run(&chord, [(.leftControl, .leftControl), ([.leftControl, .function, caps], .function),
+                             ([.function, caps], .leftControl), ([caps], .function)]) == [.none, .pressed, .none, .fired])
     }
 
     @Test func typingDuringTheChordCancelsIt() {

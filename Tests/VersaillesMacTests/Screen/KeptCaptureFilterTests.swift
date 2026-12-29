@@ -189,9 +189,10 @@ struct KeptCaptureFilterTests {
         #expect(try await filters.capture(Self.request) { $0 } == 2)
     }
 
-    @Test func thisScreenCanBeDescribedWithoutAPermission() {
-        // Nil on a machine with no window server; otherwise at least one display.
-        if let now = CaptureSurroundings.now(Self.request) { #expect(!now.displays.isEmpty) }
+    @Test(.enabled(if: DesktopSession.isPresent, "With no desktop session there is no window server to describe."))
+    func thisScreenCanBeDescribedWithoutAPermission() throws {
+        let now = try #require(CaptureSurroundings.now(Self.request))
+        #expect(!now.displays.isEmpty)
     }
 }
 

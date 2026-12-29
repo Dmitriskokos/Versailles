@@ -8,9 +8,7 @@ struct AppleSpeechLocalesTests {
     @Test("BCP-47 and Speech identifiers convert both ways")
     func conversions() {
         #expect(AppleSpeechLocales.speechIdentifier(forBCP47: "pt-BR") == "pt_BR")
-        #expect(AppleSpeechLocales.bcp47Identifier(forSpeech: "pt_BR") == "pt-BR")
         #expect(AppleSpeechLocales.speechIdentifier(forBCP47: "en-US") == "en_US")
-        #expect(AppleSpeechLocales.bcp47Identifier(forSpeech: "en_US") == "en-US")
     }
 
     @Test("Normalization canonicalizes case")

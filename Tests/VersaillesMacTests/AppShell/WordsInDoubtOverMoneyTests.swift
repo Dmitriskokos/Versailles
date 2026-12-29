@@ -270,16 +270,8 @@ struct WordsInDoubtOverMoneyTests {
 
     // MARK: The same before and after
 
-    @Test("a bank, a payment and a keeper of passwords are shown to no model", arguments: protected)
+    @Test("a bank, a payment and a keeper of passwords are shown to no model", arguments: protected + longerNames)
     func aPageThatTakesMoney(_ screen: Screen) async {
-        for said in ["acabou o intervalo, então abre a calculadora", "que barulho foi esse"] {
-            let told = await hear(said, over: screen)
-            #expect(told.asked == 0 && told.done.isEmpty, "\(said)")
-        }
-    }
-
-    @Test("a long name makes no headline of a payment", arguments: longerNames)
-    func aLongerName(_ screen: Screen) async {
         for said in ["acabou o intervalo, então abre a calculadora", "que barulho foi esse"] {
             let told = await hear(said, over: screen)
             #expect(told.asked == 0 && told.done.isEmpty, "\(said)")

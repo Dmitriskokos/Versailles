@@ -163,25 +163,6 @@ struct CGEventInputDriverTests {
         ) != nil)
     }
 
-    @Test func isSyntheticFiltersTagNonHIDAndOwnPID() {
-        let classifier = CGUserInputClassifier(agentTag: 0x5645_5253_0000_0001)
-        let hid = Int64(CGEventSourceStateID.hidSystemState.rawValue)
-        let otherPID: Int64 = 999_999
-
-        // Real user input: HID source, foreign PID, no agent tag.
-        #expect(!classifier.isSynthetic(userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID))
-        // Agent's own tagged events are synthetic regardless of source.
-        #expect(classifier.isSynthetic(userData: classifier.agentTag, sourceStateID: hid, sourceUnixProcessID: otherPID))
-        // Synthetic injection from another process (non-HID source) is filtered.
-        #expect(classifier.isSynthetic(userData: 0, sourceStateID: 0, sourceUnixProcessID: otherPID))
-        // Events posted by this process itself are filtered.
-        #expect(classifier.isSynthetic(
-            userData: 0,
-            sourceStateID: hid,
-            sourceUnixProcessID: Int64(ProcessInfo.processInfo.processIdentifier)
-        ))
-    }
-
     @Test func classifyAppliesFullSyntheticFilterToKeyboardMovesAndClicks() {
         let classifier = CGUserInputClassifier(agentTag: 0x5645_5253_0000_0001)
         let hid = Int64(CGEventSourceStateID.hidSystemState.rawValue)
@@ -385,15 +366,20 @@ struct CGEventInputDriverTests {
     }
 
     /// Starts the real event tap when Input Monitoring allows it.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(
+        .enabled(if: CGPreflightListenEventAccess(), "Requires Input Monitoring TCC; run via VersaillesTestHost."),
+        .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly),
+        .tags(.requiresTCC)
+    )
     func concurrentStartAndStopMonitoringAreIdempotentAndSafe() async {
         let driver = CGEventInputDriver()
+        let anyStarted = Locked(false)
         await withTaskGroup(of: Void.self) { group in
             for index in 0..<12 {
                 group.addTask {
                     for _ in 0..<5 {
                         if index.isMultiple(of: 2) {
-                            _ = driver.startMonitoring()
+                            if driver.startMonitoring() { anyStarted.value = true }
                         } else {
                             driver.stopMonitoring()
                         }
@@ -403,6 +389,7 @@ struct CGEventInputDriverTests {
         }
         driver.stopMonitoring()
         driver.stopMonitoring()
+        #expect(anyStarted.value, "at least one concurrent start really started the monitor")
         #expect(!driver.isMonitoringActive)
     }
 

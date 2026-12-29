@@ -249,20 +249,40 @@ struct InvocationMentionTests {
         }
     }
 
-    @Test(arguments: [PillTheme.dark, .light])
-    func mentionPillImageRendersAcrossAllThemes(theme: PillTheme) {
+    @Test(arguments: PillTheme.allCases)
+    func mentionPillImageRendersAcrossAllThemes(theme: PillTheme) throws {
         let scheme: ColorScheme = theme == .light ? .light : .dark
-        let palette = DobraPalette(theme: theme, colorScheme: scheme, opaque: false, increasedContrast: false)
         let mention = MentionedApplication(bundleID: "com.apple.calculator", displayName: "Calculadora")
         let icon = NSWorkspace.shared.icon(forFile: "/System/Applications/Calculator.app")
-        let rendered = MentionPillImageRenderer.makeImage(
-            mention: mention,
-            icon: icon,
-            palette: palette,
-            colorScheme: scheme
-        )
-        #expect(rendered.size.width > 60)
-        #expect(rendered.size.height == 22)
+        func render(_ theme: PillTheme, _ scheme: ColorScheme) throws -> Data {
+            let palette = DobraPalette(theme: theme, colorScheme: scheme, opaque: false, increasedContrast: false)
+            let rendered = MentionPillImageRenderer.makeImage(
+                mention: mention,
+                icon: icon,
+                palette: palette,
+                colorScheme: scheme
+            )
+            #expect(rendered.size.width > 60)
+            #expect(rendered.size.height == 22)
+            let tiff = try #require(rendered.tiffRepresentation)
+            let bitmap = try #require(NSBitmapImageRep(data: tiff))
+            var drawn = 0
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
+                    drawn += 1
+                }
+            }
+            #expect(drawn > 500, "the pill is not an empty image")
+            return tiff
+        }
+        let current = try render(theme, scheme)
+        let alternate: (PillTheme, ColorScheme) = switch theme {
+        case .dark: (.light, .light)
+        case .light: (.dark, .dark)
+        case .liquidGlass: (.liquidGlass, .light)
+        }
+        let other = try render(alternate.0, alternate.1)
+        #expect(current != other, "theme and palette change what is drawn")
     }
 
     @Test func mentionStringsFollowPreferredLanguage() {

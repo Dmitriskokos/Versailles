@@ -199,9 +199,14 @@ private final class AsyncLatch: @unchecked Sendable {
 }
 
 @Test func changesWithoutAccessibilityPermissionLogsAndFinishesImmediately() async {
-    guard !AXIsProcessTrusted() else { return }
     let sink = FakeLogSink()
-    let reader = AXAccessibilityReader(logSink: sink)
+    let environment = AccessibilityProcessEnvironment(
+        isProcessTrusted: { false },
+        frontmostApplication: { nil },
+        isOwnProcessActive: { false },
+        windows: { [] }
+    )
+    let reader = AXAccessibilityReader(logSink: sink, nowNanoseconds: { 0 }, environment: environment)
 
     var iterator = reader.changes(for: nil).makeAsyncIterator()
     let first = await iterator.next()
