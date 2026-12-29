@@ -4903,7 +4903,7 @@ public actor SessionCoordinator {
         while index < steps.count {
             let step = steps[index]
             guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
-            if volumeDone.map({ index < $0 }) ?? wasDoneWhileSpeaking(step) {
+            if volumeDone.map({ completedOffset + index < $0 }) ?? wasDoneWhileSpeaking(step) {
                 index += 1
                 continue
             }
