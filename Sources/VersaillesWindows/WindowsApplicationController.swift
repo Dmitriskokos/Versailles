@@ -836,15 +836,6 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         defer { withExtendedLifetime(reader) {} }
         // Watch desktop-wide so a launcher, Store broker, or single-instance handoff wakes the wait even from another pid.
         let changes = reader.changes(for: nil)
-        @Sendable func found() -> (window: WindowInfo, at: ContinuousClock.Instant)? {
-            let window = Self.matchedWindow(
-                launched: launched,
-                in: applicationWindows(),
-                besides: before,
-                hasEnded: Self.launcherHasEnded(pid: launched, executablePath: processExecutablePath(pid:)),
-                openMatch: { openWindow(of: app) })
-            return window.map { ($0, .now) }
-        }
         func settle(_ window: FoundWindow) async -> Int32 {
             if foregroundWindow()?.pid != window.pid {
                 // It usually comes forward by itself, by the same event stream that told of the window.
@@ -860,7 +851,13 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
             timeout: .seconds(2),
             matches: { $0.kind == .windowCreated || $0.kind == .applicationActivated || $0.kind == .focusChanged },
             check: {
-                found().map { FoundWindow(handleBits: handleValue($0.window.handle), pid: $0.window.pid, appRef: $0.window.appRef) }
+                Self.matchedWindow(
+                    launched: launched,
+                    in: applicationWindows(),
+                    besides: before,
+                    hasEnded: Self.launcherHasEnded(pid: launched, executablePath: processExecutablePath(pid:)),
+                    openMatch: { openWindow(of: app) }
+                ).map { FoundWindow(handleBits: handleValue($0.handle), pid: $0.pid, appRef: $0.appRef) }
             })
         guard let first else { return nil }
         return await settle(first)
