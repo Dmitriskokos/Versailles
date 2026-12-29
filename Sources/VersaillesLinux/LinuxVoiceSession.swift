@@ -621,13 +621,13 @@ extension WindowsSessionAssembly {
 
     private func close(_ test: (any AudioInput)?) async {
         let stop = Date()
+        forgetSound()
         // The extension turned off gets here too, and is not called a lock.
         await currentSession()?.interrupt(for: nil, saidAt: stop)
         // Between two requests of the line the session is at rest, and its stop would not reach the next one.
         if await voiceOfTheSession?.live?.live.dropWhatWaits(saidUntil: stop) == true {
             await currentSession()?.interrupt(for: nil, saidAt: stop)
         }
-        forgetSound()
         await test?.stop()
         await cancelSpokenTestListening(forRequest: true)
         recentRequest.conversation.personLeft()
