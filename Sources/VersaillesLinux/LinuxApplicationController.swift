@@ -157,6 +157,59 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
         throw VersaillesError.system(operation: "activateApplication.denied", code: 0)
     }
 
+    public func perform(_ command: WindowsCommand, in application: AppRef) async throws {
+        try Task.checkCancellation()
+        switch command {
+        case .closeWindow:
+            let state = try await shell.state()
+            guard let window = Self.windowToClose(for: application, in: state) else {
+                throw VersaillesError.invalidInput("Application has no window: \(application.name)")
+            }
+            try await shell.call("Close", Number(id: window.id))
+        case .quitApp:
+            let state = try await shell.state()
+            try await Self.closeAllWindows(of: application, in: state, shell: shell)
+        default:
+            throw VersaillesError.providerUnavailable("No way to \(command.rawValue) here")
+        }
+    }
+
+    /// Main windows belonging to `application`, including sibling processes sharing the same desktop-file identity.
+    static func windows(of application: AppRef, in state: ShellState) -> [ShellWindow] {
+        let bundle = application.bundleID.map { DesktopEntry.identifier(of: $0.lowercased()) }
+        return state.windows.filter { window in
+            guard window.isMain else { return false }
+            if window.pid == application.pid { return true }
+            guard let bundle else { return false }
+            return [window.appRef.bundleID, window.app].compactMap { $0 }.contains {
+                DesktopEntry.identifier(of: $0.lowercased()) == bundle
+            }
+        }
+    }
+
+    /// The single window in use for `application` (preferring focused, then normal visible windows).
+    static func windowToClose(for application: AppRef, in state: ShellState) -> ShellWindow? {
+        let own = windows(of: application, in: state)
+        return own.first { $0.focused } ?? own.first { $0.shown && $0.kind == 0 } ?? own.first { $0.shown } ?? own.first
+    }
+
+    /// Windows to close when quitting `application`: Files only closes its window in use, and normal windows are preferred
+    /// so an open "Save?" modal dialog stays untouched for the person.
+    static func windowsToClose(forQuit application: AppRef, in state: ShellState) -> [ShellWindow] {
+        if KnownApplications.isFileManager(application.bundleID) {
+            return windowToClose(for: application, in: state).map { [$0] } ?? []
+        }
+        let own = windows(of: application, in: state)
+        let normal = own.filter { $0.kind == 0 }
+        return normal.isEmpty ? own : normal
+    }
+
+    static func closeAllWindows(of application: AppRef, in state: ShellState, shell: GnomeShell) async throws {
+        let own = windowsToClose(forQuit: application, in: state)
+        guard !own.isEmpty else { throw VersaillesError.invalidInput("Application has no window: \(application.name)") }
+        for window in own { try await shell.call("Close", Number(id: window.id)) }
+    }
+
     /// As the close button of each of its windows, so it may still ask about what was not saved.
     ///
     /// Only the program that was asked for, in a process that began with the request: most programs of GNOME have one process for

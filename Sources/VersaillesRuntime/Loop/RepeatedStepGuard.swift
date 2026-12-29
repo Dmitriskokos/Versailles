@@ -30,20 +30,52 @@ enum RepeatedStepGuard {
         case once
     }
 
+    enum Refusal: Equatable, Sendable {
+        case repeated
+        case differentValue
+    }
+
     /// `before`: the steps of this turn that worked before `last`, oldest first. When the words say how many, that many
     /// run and no more, even with other steps in between; when they ask for one, only the repetition right away is refused.
     static func refuses(
         _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
-        request: String, on system: HostSystem = .current
+        request: String,
+        fieldValue: @autoclosure () -> String? = nil,
+        fieldShowsError: @autoclosure () -> Bool = false,
+        isSearchOrAddressBar: @autoclosure () -> Bool = false,
+        on system: HostSystem = .current
     ) -> Bool {
+        refusal(
+            action, scene: scene, focusTakesText: focusTakesText, after: last, before: before, round: round,
+            request: request, fieldValue: fieldValue(), fieldShowsError: fieldShowsError(),
+            isSearchOrAddressBar: isSearchOrAddressBar(), on: system
+        ) != nil
+    }
+
+    /// Returns why a step is refused (`.repeated` or `.differentValue`), evaluating `fieldValue`, `isSearchOrAddressBar`
+    /// and `fieldShowsError` lazily at most once and only when a different value is tried in the same single-line field.
+    static func refusal(
+        _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
+        request: String,
+        fieldValue: @autoclosure () -> String? = nil,
+        fieldShowsError: @autoclosure () -> Bool = false,
+        isSearchOrAddressBar: @autoclosure () -> Bool = false,
+        on system: HostSystem = .current
+    ) -> Refusal? {
         guard let last, let kind = kind(of: action, scene: scene, focusTakesText: focusTakesText, on: system),
-              let asked = timesAsked(request) else { return false }
+              let asked = timesAsked(request) else { return nil }
         // "Marca o arroz e o feijão": the second box may come to stand where the first one was.
-        if isBox(scene), clauses(of: request).count > 1 { return false }
+        if isBox(scene), clauses(of: request).count > 1 { return nil }
+        if asked == 1, isDifferentValueInSameField(
+            action, scene: scene, after: last, before: before, round: round, request: request,
+            fieldValue: fieldValue(), fieldShowsError: fieldShowsError(), isSearchOrAddressBar: isSearchOrAddressBar()
+        ) { return .differentValue }
         let repeatsLast = isSame(action, scene, last)
         // "Apagar" in the dialog that "Apagar" opened answers it: it is still the first one.
-        if repeatsLast, scene.isInDialog, !last.scene.isInDialog { return false }
-        guard asked > 1 else { return repeatsLast && last.round < round && (kind == .once || last.changedScreen) }
+        if repeatsLast, scene.isInDialog, !last.scene.isInDialog { return nil }
+        guard asked > 1 else {
+            return repeatsLast && last.round < round && (kind == .once || last.changedScreen) ? .repeated : nil
+        }
         var done = 0
         var previous: Worked?
         for step in before + [last] {
@@ -52,8 +84,164 @@ enum RepeatedStepGuard {
             if step.scene.isInDialog, let previous, !previous.scene.isInDialog, isSame(action, scene, previous) { continue }
             done += 1
         }
-        return done >= asked
+        return done >= asked ? .repeated : nil
     }
+
+    /// True when the planner tries a different value in the same single-line non-search, non-address-bar field right
+    /// after a value that worked (with nothing else in between except bare Return), the field still shows what was
+    /// typed before (exact or reformatted), and the request asks for one value without a correction or visible error.
+    static func isDifferentValueInSameField(
+        _ action: Action, scene: StepScene, after last: Worked?, before: [Worked], round: Int,
+        request: String,
+        fieldValue: @autoclosure () -> String? = nil,
+        fieldShowsError: @autoclosure () -> Bool = false,
+        isSearchOrAddressBar: @autoclosure () -> Bool = false
+    ) -> Bool {
+        guard let last, case let .typeText(text, _) = action,
+              scene.targetRole != .textArea, scene.targetRole != .cell,
+              scene.targetRole != nil || scene.targetFrame != nil,
+              !hasCorrection(request),
+              !isListRequest(request),
+              let previous = (before + [last]).reversed().first(where: { !isBareReturn($0.action) }),
+              previous.round < round, previous.changedScreen,
+              case let .typeText(typed, _) = previous.action,
+              text != typed,
+              scene.targetRole == previous.scene.targetRole,
+              scene.targetName == previous.scene.targetName,
+              PlannerRoundPolicy.isSameCorner(scene.targetFrame, previous.scene.targetFrame)
+        else { return false }
+        return Self.fieldStillShows(typed, in: fieldValue())
+            && !isSearchOrAddressBar()
+            && !fieldShowsError()
+    }
+
+    /// Whether `currentValue` still holds `typed`, either verbatim or reformatted by the field (e.g. `"16:30"` ->
+    /// `"16:30:00"` / `"4:30 PM"`, `"12"` -> `"12,00"` / `"12%"`, `"11999998888"` -> `"(11) 99999-8888"`).
+    /// Empty, missing, or unrelated values (a chat/item box that cleared after Enter) return `false`.
+    static func fieldStillShows(_ typed: String, in currentValue: String?) -> Bool {
+        guard let currentValue else { return false }
+        let old = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = currentValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !old.isEmpty, !now.isEmpty else { return false }
+        let foldOld = old.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let foldNow = now.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        if foldOld == foldNow { return true }
+        guard old.contains(where: { $0.isASCII && $0.isNumber }) else { return false }
+        if let mOld = clockMinutes(of: foldOld), let mNow = clockMinutes(of: foldNow) { return mOld == mNow }
+        if let dOld = decimalValue(of: foldOld), let dNow = decimalValue(of: foldNow) { return dOld == dNow }
+        let allowedFormatting = CharacterSet.decimalDigits.union(CharacterSet(charactersIn: " ()-./"))
+        guard foldOld.unicodeScalars.allSatisfy(allowedFormatting.contains),
+              foldNow.unicodeScalars.allSatisfy(allowedFormatting.contains) else { return false }
+        let oldDigits = foldOld.filter { $0.isASCII && $0.isNumber }
+        let nowDigits = foldNow.filter { $0.isASCII && $0.isNumber }
+        return !oldDigits.isEmpty && oldDigits == nowDigits
+    }
+
+    private static func clockMinutes(of text: String) -> Int? {
+        guard let match = text.wholeMatch(of: /^(\d{1,2})[:h](\d{2})(?::\d{2})?\s*(am|pm)?$/),
+              var hour = Int(match.1), let minute = Int(match.2), minute < 60 else { return nil }
+        if let meridiem = match.3 {
+            guard (1...12).contains(hour) else { return nil }
+            hour = hour % 12 + (meridiem == "pm" ? 12 : 0)
+        } else if hour > 23 { return nil }
+        return hour * 60 + minute
+    }
+
+    private static func decimalValue(of text: String) -> Decimal? {
+        let stripped = text
+            .replacingOccurrences(of: #"^(?:r|us|u|a|c|nz|hk|mx)?[$€£]\s*"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*(?:%|px|pt|em|rem|cm|mm|in|°)$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        guard stripped.wholeMatch(of: /^[+-]?\d[\d.,]*$/) != nil else { return nil }
+        var body = stripped
+        if let lastComma = body.lastIndex(of: ","), let lastDot = body.lastIndex(of: ".") {
+            if lastComma > lastDot {
+                body = body.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
+            } else {
+                body = body.replacingOccurrences(of: ",", with: "")
+            }
+        } else if body.contains(",") {
+            let parts = body.split(separator: ",", omittingEmptySubsequences: false)
+            body = parts.count == 2 && parts[1].count <= 4
+                ? body.replacingOccurrences(of: ",", with: ".")
+                : body.replacingOccurrences(of: ",", with: "")
+        } else if body.contains(".") {
+            let parts = body.split(separator: ".", omittingEmptySubsequences: false)
+            if parts.count > 2 || (parts.count == 2 && parts[1].count == 3) {
+                body = body.replacingOccurrences(of: ".", with: "")
+            }
+        }
+        return Decimal(string: body, locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    /// Whether `target` is a search box (`FieldFinder.isSearch`) or a browser's address bar on macOS, Windows or Linux.
+    static func isSearchOrAddressBar(target: ScreenElement?, in snapshot: AccessibilitySnapshot?, on system: HostSystem = .current) -> Bool {
+        guard let target else { return false }
+        if FieldFinder.isSearch(target) { return true }
+        guard let snapshot, KnownApplications.isBrowser(snapshot.app.bundleID, on: system) else { return false }
+        return ComposerNeighborhood.isAddressBar(target, in: snapshot)
+    }
+
+    /// Whether the current screen visibly reports a validation error or alert after a rejected value.
+    static func screenShowsError(_ snapshot: AccessibilitySnapshot?) -> Bool {
+        guard let snapshot else { return false }
+        return snapshot.elements.contains { element in
+            let raw = element.rawRole.lowercased(), sub = (element.subrole ?? "").lowercased()
+            if raw.contains("alert") || sub.contains("error") || sub.contains("invalid") || sub.contains("alert") { return true }
+            guard element.role == .staticText else { return false }
+            let text = (element.value ?? element.label ?? element.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.count <= 120 else { return false }
+            let normalized = TextNormalizer.normalize(text)
+            return validationErrorPhrases.contains(where: normalized.contains)
+        }
+    }
+
+    private static func isBareReturn(_ action: Action) -> Bool {
+        if case let .press(combo) = action { return combo.key == "return" && combo.modifiers.isEmpty }
+        return false
+    }
+
+    private static func hasCorrection(_ request: String) -> Bool {
+        let normalized = " \(TextNormalizer.words(TextNormalizer.normalize(request)).joined(separator: " ")) "
+        if correctionPhrases.contains(where: { normalized.contains(" \($0) ") }) { return true }
+        if request.contains(","), normalized.contains(" nao ") { return true }
+        // English "no" only counts when isolated ("no, 14", "16:30, no, 17:30") or after a comma in an English
+        // request, never as Portuguese "no" ("muda a fonte no título, põe 14").
+        if request.range(of: #"(?:^|[,;.!?]\s*)no(?:\s*[,;.!?]|$)"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            return true
+        }
+        return request.range(of: #",\s*no\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            && looksEnglish(request, normalized: normalized)
+    }
+
+    private static func looksEnglish(_ request: String, normalized: String) -> Bool {
+        if request.lowercased().contains(where: { "ãõçáéíóúâêôà".contains($0) }) { return false }
+        if portugueseMarkers.contains(where: { normalized.contains(" \($0) ") }) { return false }
+        return englishMarkers.contains(where: { normalized.contains(" \($0) ") })
+    }
+
+    private static let portugueseMarkers: [String] = [
+        "para", "com", "por", "muda", "mude", "coloca", "coloque", "poe", "bota", "digita", "digite",
+        "escreve", "escreva", "na", "do", "da", "dos", "das", "uma", "um", "o", "a", "os", "as",
+    ]
+    private static let englishMarkers: [String] = [
+        "the", "to", "at", "for", "set", "put", "change", "type", "write", "make", "book", "schedule",
+        "update", "move", "enter",
+    ]
+
+    private static func isListRequest(_ request: String) -> Bool {
+        let parsed = clauses(of: request)
+        guard parsed.count > 1, let first = parsed.first?.words.first else { return false }
+        return listAddingVerbs.contains(first)
+    }
+
+    private static let listAddingVerbs: Set<String> = [
+        "adiciona", "adicione", "adicionar", "acrescenta", "acrescente", "insere", "insira",
+        "lista", "liste", "preenche", "preencha", "anota", "anote", "coloca", "coloque",
+        "poe", "ponha", "escreve", "escreva", "procura", "procure", "procurar",
+        "pesquisa", "pesquise", "pesquisar", "busca", "busque", "buscar",
+        "add", "append", "insert", "list", "fill", "write", "put", "note", "search", "find",
+    ]
 
     /// Whether `action` would send, pay for or delete, in a later answer, what an earlier one already did, whatever ran in between.
     static func repeatsForGood(
@@ -87,6 +275,7 @@ enum RepeatedStepGuard {
             let modifiers = Set(combo.modifiers)
             // What deletes an item off the Mac is Del, and Ctrl+D in the Explorer and in the mail.
             if system != .mac, !focusTakesText, combo.mayDelete(on: system) { return .once }
+            if combo.isCloseOrQuitCommand { return .onceIfItWorked }
             guard modifiers.contains(.command) else {
                 return combo.key == "delete" && modifiers.isEmpty && !focusTakesText ? .once : nil
             }
@@ -205,8 +394,8 @@ enum RepeatedStepGuard {
     private static func withoutWrittenMeasures(_ request: String) -> String {
         let number = #"\d+(?:[.,]\d+)*"#
         var text = request.replacingOccurrences(of: "e-mail", with: "email", options: .caseInsensitive)
-        for measure in [#"(?:\bR|\bUS)?[$€£]\s*"# + number, number + #"\s*%"#, #"\b\d+\s*h(?:\s*\d+)?(?:\s*min)?\b"#,
-                        #"\b"# + number + #"\s*(?:s|seg|min|ms)\b"#] {
+        for measure in [#"(?:\bR|\bUS)?[$€£]\s*"# + number, number + #"\s*%"#, #"\b\d{1,2}:\d{2}\b"#,
+                        #"\b\d+\s*h(?:\s*\d+)?(?:\s*min)?\b"#, #"\b"# + number + #"\s*(?:s|seg|min|ms)\b"#] {
             text = text.replacingOccurrences(of: measure, with: " ", options: [.regularExpression, .caseInsensitive])
         }
         // "1,5 hora": the comma parts no clause.
@@ -277,15 +466,29 @@ enum RepeatedStepGuard {
     }
 
     /// The round after a refused step is told what happened. The line carries sizes, never typed text.
-    static func note(for action: Action, request: String) -> String {
+    static func note(for action: Action, request: String, differentValue: Bool = false) -> String {
         let line = ActionJournal.sanitizedActionLine(for: action) ?? LoopDiagnostics.verb(of: action)
         let asked = timesAsked(request) ?? 1
-        let why = asked > 1
-            ? "it already ran \(asked) times in <history>, which is how many the request asks for."
-            : "it repeats the last step of <history>, which worked, and the request asks for it once."
+        let why = if differentValue {
+            "it writes a different value into the same field right after a value that worked, and the request asks for one."
+        } else if asked > 1 {
+            "it already ran \(asked) times in <history>, which is how many the request asks for."
+        } else {
+            "it repeats the last step of <history>, which worked, and the request asks for it once."
+        }
         return "Your step \(line) did not run: \(why) Write only what is left, from this screen; if nothing is left, "
             + "write only done."
     }
+
+    private static let correctionPhrases: [String] = [
+        "na verdade", "quer dizer", "ou melhor", "em vez de", "ao inves de", "desculpa", "desculpe",
+        "actually", "i mean", "instead", "sorry", "or rather",
+    ]
+    private static let validationErrorPhrases: [String] = [
+        "invalido", "invalida", "invalid", "erro", "error", "obrigatorio", "obrigatoria", "required",
+        "formato incorreto", "formato invalido", "invalid format", "must be", "deve ser", "nao pode",
+        "cannot be", "out of range", "fora do", "tente novamente", "try again", "valor incorreto", "wrong value",
+    ]
 
     private static func words(_ text: String) -> [String] { TextNormalizer.words(TextNormalizer.normalize(text)) }
 
