@@ -353,7 +353,7 @@ struct WindowsOpenWindowTests {
         let (stream, continuation) = AsyncStream.makeStream(of: Duration.self)
         let (armed, arm) = AsyncStream.makeStream(of: Void.self)
         defer { continuation.finish(); arm.finish() }
-        let awaited = await withTaskGroup(of: Int32?.self) { group in
+        let awaited = await withTaskGroup(of: Int32?.self) { group -> Int32? in
             group.addTask {
                 await WindowsApplicationController.awaitWindowEvent(
                     events: stream,
