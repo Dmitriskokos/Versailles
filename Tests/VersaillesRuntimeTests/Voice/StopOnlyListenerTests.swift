@@ -466,6 +466,68 @@ struct StopOnlyListenerTests {
         #expect(bench.heard.values == [.stop])
     }
 
+    @Test("a long voice with a 300 ms silence before a late partial 'para' does not stop, and 'para cima' still wins")
+    func latePartialParaAfterLongVoiceDoesNotStop() async throws {
+        let bench = try await AudioBench()
+        await bench.hear(AudioBench.sound(true, 700, from: 20))
+        await bench.hear(AudioBench.sound(false, 300, from: 720))
+        #expect(await bench.say("para", waiting: false))
+        #expect(await bench.listener.isWaitingForTesting, "a long voice with 300 ms of silence is not the word alone")
+        #expect(bench.heard.values.isEmpty)
+        bench.time.advance(by: .milliseconds(400))
+        #expect(await bench.say("para cima", waiting: false))
+        for _ in 0..<200 { await Task.yield() }
+        bench.time.advance(by: StopOnlyListener.unfinishedStopDelay)
+        for _ in 0..<200 { await Task.yield() }
+        #expect(bench.heard.values.isEmpty, "'para cima' cancels the stop as it did before")
+        await bench.close()
+    }
+
+    @Test("a long voice with a 300 ms silence before a late partial 'para' does not stop, and 'para o Safari' still wins")
+    func latePartialParaBeforeSafariDoesNotStop() async throws {
+        let bench = try await AudioBench()
+        await bench.hear(AudioBench.sound(true, 700, from: 20))
+        await bench.hear(AudioBench.sound(false, 300, from: 720))
+        #expect(await bench.say("para", waiting: false))
+        #expect(await bench.listener.isWaitingForTesting, "a long voice with 300 ms of silence is not the word alone")
+        #expect(bench.heard.values.isEmpty)
+        bench.time.advance(by: .milliseconds(400))
+        #expect(await bench.say("para o Safari", waiting: false))
+        for _ in 0..<200 { await Task.yield() }
+        bench.time.advance(by: StopOnlyListener.unfinishedStopDelay)
+        for _ in 0..<200 { await Task.yield() }
+        #expect(bench.heard.values.isEmpty, "'para o Safari' cancels the stop as it did before")
+        await bench.close()
+    }
+
+    @Test("a partial 'para' arriving after 300 ms of silence behind a short voice stops at once")
+    func latePartialParaAfterShortVoiceStopsAtOnce() async throws {
+        let bench = try await AudioBench()
+        await bench.hear(AudioBench.sound(true, 400, from: 20))
+        await bench.hear(AudioBench.sound(false, 300, from: 420))
+        #expect(await bench.say("para", waiting: false))
+        #expect(await SignalWait.poll(limit: .seconds(20), every: .milliseconds(1)) { bench.heard.values == [.stop] })
+        #expect(bench.time.elapsed == .zero, "no real time was waited")
+        #expect(bench.session.finalsAsked == 0, "the recognizer never closed the text")
+        await bench.close()
+    }
+
+    @Test("a long voice from before, like music, still waits the full 700 ms after 'para' and 300 ms of silence")
+    func unfinishedParaAfterLongVoiceWaits() async throws {
+        let bench = try await AudioBench()
+        await bench.hear(AudioBench.sound(true, 700, from: 20))
+        #expect(await bench.say("para"))
+        await bench.hear(AudioBench.sound(false, 300, from: 720))
+        #expect(bench.heard.values.isEmpty, "a long voice is not the word alone")
+        bench.time.advance(by: .milliseconds(699))
+        for _ in 0..<200 { await Task.yield() }
+        #expect(bench.heard.values.isEmpty)
+        bench.time.advance(by: .milliseconds(1))
+        #expect(await SignalWait.poll(limit: .seconds(20), every: .milliseconds(1)) { bench.heard.values == [.stop] })
+        await bench.close()
+        #expect(bench.heard.values == [.stop])
+    }
+
     @Test("'role para' and then 'cima' in time is only a direction")
     func unfinishedParaBecomesADirection() async throws {
         let time = ManualTimeSource()

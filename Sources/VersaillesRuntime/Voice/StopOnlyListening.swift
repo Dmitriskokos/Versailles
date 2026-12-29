@@ -406,6 +406,9 @@ public actor StopOnlyListener: StopOnlyListening {
     /// How long a silence after a "para" makes it a stop, when no word goes on after it; a voice that goes on waits the
     /// whole `unfinishedStopDelay`.
     static let unfinishedParaSilence: Duration = .milliseconds(300)
+    /// The longest voice before that silence that may still be the word "para" alone: the recognizer writes in bursts
+    /// almost a second apart, so a longer voice may be "para cima" or "para o Safari" still being written.
+    static let unfinishedParaVoiceLimit: Duration = .milliseconds(450)
     /// No new word for this long is a silence, not the recognizer catching up.
     static let speechPause: Duration = .seconds(1)
     /// The recognizer writes a word up to this long after it is said.
@@ -1069,7 +1072,7 @@ public actor StopOnlyListener: StopOnlyListening {
     /// A "para" waiting for its next word stops when the voice after it has been gone for `unfinishedParaSilence`.
     private func stopAfterShortSilence(in opening: UInt64) {
         guard unfinishedTask != nil, unfinishedAnswer == nil, unfinishedCommand == .stop,
-              everyVoice.hasBeenSilent(for: Self.unfinishedParaSilence) else { return }
+              everyVoice.hasBeenSilent(for: Self.unfinishedParaSilence, after: Self.unfinishedParaVoiceLimit) else { return }
         nothingFollowed(in: opening)
     }
 

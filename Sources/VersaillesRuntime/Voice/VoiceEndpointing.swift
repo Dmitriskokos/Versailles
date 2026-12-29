@@ -349,6 +349,7 @@ public enum VoiceActivityEvent: Hashable, Sendable {
 public struct VoiceEndpointingDetector: Sendable {
     public private(set) var configuration: VoiceEndpointingConfiguration
     private var hasSpeech = false
+    private var speechStartedAtNanos: UInt64?
     /// Speech being measured before it counts as a turn.
     private struct Candidate: Sendable {
         var speechNanos: UInt64 = 0
@@ -413,10 +414,12 @@ public struct VoiceEndpointingDetector: Sendable {
     /// speech-level audio) was observed since the last reset.
     public var sawSpeech: Bool { hasSpeech }
 
-    /// Whether the sound has been silent for at least `duration` after qualified speech was heard.
-    func hasBeenSilent(for duration: Duration) -> Bool {
-        guard hasSpeech, let started = silenceStartedAtNanos else { return false }
-        return elapsedNanos(since: started, at: lastChunkNanos) >= Self.nanos(of: duration)
+    /// Whether the sound has been silent for at least `duration` after qualified speech that began no more than
+    /// `voiceLimit` before the silence. A voice with no known beginning (music, noise, another app's voice) does not count.
+    func hasBeenSilent(for duration: Duration, after voiceLimit: Duration) -> Bool {
+        guard hasSpeech, let voice = speechStartedAtNanos, let silent = silenceStartedAtNanos, silent >= voice,
+              elapsedNanos(since: voice, at: silent) <= Self.nanos(of: voiceLimit) else { return false }
+        return elapsedNanos(since: silent, at: lastChunkNanos) >= Self.nanos(of: duration)
     }
 
     /// Speech-level audio now (somebody talks, or something plays), a silence after it, or nothing over the floor yet.
@@ -503,6 +506,7 @@ public struct VoiceEndpointingDetector: Sendable {
         quietest = (.infinity, .infinity)
         quietestHeard = 0
         silenceStartedAtNanos = nil
+        speechStartedAtNanos = nil
         loudest = Loudest()
         resumed = Candidate()
         (returned, isBack, wasSilent) = (Candidate(), false, false)
@@ -520,6 +524,7 @@ public struct VoiceEndpointingDetector: Sendable {
                                 tolerance: min(Self.lowPauseTolerance, tolerance), minimum: minimum, at: chunk)
             if let onset = loud ?? low {
                 hasSpeech = true
+                speechStartedAtNanos = onset
                 loudest = loud == nil ? lowCandidate.loudest : candidate.loudest
                 dropCandidateSpeech()
                 return .userSpeechStarted(hostTimeNanos: onset)
