@@ -669,6 +669,12 @@ public actor SessionCoordinator {
     private var currentSpeaker = RequestSpeaker.person
     /// The stop-only microphone open for a request made without holding the shortcut, and the turn it serves.
     private var requestStop: (generation: UInt64, transcript: Transcript, activity: StopListeningActivity, task: Task<Void, Never>)?
+    /// What is being heard was said long ago, and is asked about before it is done (``LateRequest``). Then, the turn that asks.
+    private var isHearingLate = false, lateTurn: UInt64?
+    /// An open question that what is being heard must not answer, because it was said before that question was asked.
+    private var skippedOpenQuestion: UUID?
+    /// Who waits in ``whenTheRequestEnds()``.
+    private(set) var nextInLine = 0
     /// What the assistant is saying aloud now, so a stop word of its own is not taken for the person's.
     private var speakingNow: String?
     /// A reply is being read aloud, and nothing is asked: whoever calls now wants to speak, as after it ended.
@@ -1074,13 +1080,19 @@ public actor SessionCoordinator {
         await dependencies.overlay.hide()
     }
 
-    /// Triggers listening mode and runs parallel warm-up (observer + router) without blocking listening.
-    public func beginListening(locale: String? = nil) async {
+    /// Triggers listening mode and runs parallel warm-up (observer + router) without blocking listening. False: a request said
+    /// meanwhile goes on, and the microphone did not open (``whenTheRequestEnds()``). Any other failure is told on the pill.
+    /// `cutsARequest`: also the one that runs already. Without it, only a reply being read aloud gives way.
+    /// `isLate`: what will be heard was said long ago (``LateRequest``).
+    /// `answersOpenQuestion`: false when what will be heard began before the open question was asked.
+    @discardableResult
+    public func beginListening(locale: String? = nil, cutsARequest: Bool = true, isLate: Bool = false, answersOpenQuestion: Bool = true) async -> Bool {
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("listening skipped: session is not present")
-            return
+            return true
         }
-        guard !hasStopped else { return }
+        guard !hasStopped else { return true }
+        guard cutsARequest || activeTurnTask == nil || isReadingAloud else { return false }
         // New turn opens: fence off any detached terminal cleanup still in flight from a
         // previous turn so its late steps never reach the shared ports (L-R5-3).
         invalidateTerminalCleanups()
@@ -1099,12 +1111,14 @@ public actor SessionCoordinator {
         if activeTurnTask != nil {
             await cancelActiveTurnAndWait()
             // Asked meanwhile, a request goes on: no listening opens over it. Nor over a session that closed.
-            guard activeTurnTask == nil, !hasStopped else { return }
+            guard activeTurnTask == nil, !hasStopped else { return hasStopped }
         }
         // A continuous loop's stop-only microphone is closed before the request microphone opens.
         if continuousRun != nil { await dependencies.stopListener?.close() }
 
         panelSpeechWasCancelled = false
+        isHearingLate = isLate
+        skippedOpenQuestion = answersOpenQuestion ? nil : openQuestion?.id
         let turnID = UUID()
         let startedAt = ContinuousClock().now
         activeTurnID = turnID
@@ -1139,9 +1153,12 @@ public actor SessionCoordinator {
         do {
             try await openMicrophone(locale: targetLocale)
         } catch is CancellationError {
+            // A listening that gave up late is no longer the one being heard: the marks of the newer one stay as they are.
+            if activeTurnGeneration == generation { (isHearingLate, skippedOpenQuestion) = (false, nil) }
             await transition(to: .idle, detail: nil, expectedGeneration: generation)
         } catch {
-            guard canContinueGeneration(generation) else { return }
+            if activeTurnGeneration == generation { (isHearingLate, skippedOpenQuestion) = (false, nil) }
+            guard canContinueGeneration(generation) else { return true }
             let specific = dependencies.voiceFailureMessage?(error)
             await publishFailure(
                 error,
@@ -1150,6 +1167,7 @@ public actor SessionCoordinator {
                 expectedGeneration: generation
             )
         }
+        return true
     }
 
     /// ``stop()`` closes only a microphone that is open: one on its way would open after it, with nobody left to close it.
@@ -1157,6 +1175,22 @@ public actor SessionCoordinator {
         guard !hasStopped else { throw CancellationError() }
         try await dependencies.voice.startListening(locale: locale, format: configuration.defaultAudioFormat)
         if hasStopped { await dependencies.voice.stopListening() }
+    }
+
+    /// A request runs, or still ends.
+    public var hasRequest: Bool { activeTurnTask != nil }
+
+    /// Returns when no request runs any more, for somebody whose next one is being said already: the reply of this one is only written.
+    /// Also when the caller is cancelled.
+    public func whenTheRequestEnds() async {
+        while let task = activeTurnTask, !Task.isCancelled {
+            let (running, end) = AsyncStream<Void>.makeStream()
+            Task { await task.value; end.finish() }
+            nextInLine += 1
+            for await _ in running {}
+            nextInLine -= 1
+            guard activeTurnTask != task else { return }
+        }
     }
 
     /// Goes on listening after a request ended, unless another one started meanwhile. False when it did not.
@@ -1169,6 +1203,8 @@ public actor SessionCoordinator {
     /// Nobody said anything else: the microphone closes, and nothing is told to be interrupted.
     public func endListening() async {
         guard state == .listening else { return }
+        // What was said while listening is over: a request that comes after is no late one.
+        (isHearingLate, skippedOpenQuestion) = (false, nil)
         let generation = activeTurnGeneration
         await dependencies.voice.stopListening()
         guard activeTurnGeneration == generation, state == .listening else { return }
@@ -1374,6 +1410,7 @@ public actor SessionCoordinator {
     private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String) async {
         endVerification()
         interruptions &+= 1
+        (isHearingLate, skippedOpenQuestion) = (false, nil)
         // Ahead of the guards: what placed the window is over by then.
         Task { [executor = dependencies.executor] in await executor.forgetWindows() }
         guard isInterruptibleState || activeTurnTask != nil else { return }
@@ -1828,7 +1865,7 @@ public actor SessionCoordinator {
         }
         if !transcript.isFinal {
             // The draft starts from the words the final will be read as.
-            let isAnswer = pendingConfirmation != nil || openQuestion != nil
+            let isAnswer = pendingConfirmation != nil || openQuestion.map { $0.id != skippedOpenQuestion } == true
             await handlePartialTranscript(isAnswer ? transcript : FastPathEngine(appResolver: applicationResolver).asAnOrder(FastPathEngine().restored(await commandWords(transcript))))
             return
         }
@@ -2062,15 +2099,16 @@ public actor SessionCoordinator {
 
         // A yes to the model's question goes through the same door. One that does not approve still answers, as words that may have come out
         // of this computer: whatever the request does then is asked about.
+        let answerableQuestion = openQuestion.flatMap { $0.id == skippedOpenQuestion ? nil : $0 }
         var isProven = true
-        if !isUnaddressed, way == nil, whichOne == nil, !pausesPlayer, let asked = openQuestion, ConfirmationMatcher.beginsAsAYes(transcript.text) {
+        if !isUnaddressed, way == nil, whichOne == nil, !pausesPlayer, let asked = answerableQuestion, ConfirmationMatcher.beginsAsAYes(transcript.text) {
             isProven = await isProvenAnswer(transcript, during: span, to: asked)
             guard openQuestion?.id == asked.id, !hasStopped else { return diagnose("answer ignored reason=theQuestionIsGone") }
         }
         // 3. Remaining stop phrases (e.g. "cancela", "pode parar") interrupt when no confirmation is pending.
         // Said to the model's question, "cancela" and "espera" drop the request: the turn says so and ends.
         // Words that may be for somebody else are no answer, and the question still waits for one.
-        let continuedQuestion = isUnaddressed || way != nil ? nil : openQuestion.flatMap { asked -> OpenQuestion? in
+        let continuedQuestion = isUnaddressed || way != nil ? nil : answerableQuestion.flatMap { asked -> OpenQuestion? in
             let engine = FastPathEngine(appResolver: applicationResolver)
             if let offer = asked.offer, RecentConversation.isAnotherOrder(transcript, than: offer, with: engine) { return nil }
             guard timeSource.now() < asked.expiresAt,
@@ -2082,7 +2120,7 @@ public actor SessionCoordinator {
         }
         let refusesQuestion = continuedQuestion != nil && RequestRefusal.dropsRequest(transcript.text)
         if !pausesPlayer, !refusesQuestion, whichOne == nil, stops {
-            openQuestion = nil
+            (openQuestion, skippedOpenQuestion) = (nil, nil)
             await dependencies.eventBus.publish(.transcript(transcript))
             if isInterruptibleState || activeTurnTask != nil {
                 await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true)
@@ -2093,7 +2131,7 @@ public actor SessionCoordinator {
         }
 
         // M17: a request right after the model's question is its answer; the turn goes on with what was asked.
-        if !isUnaddressed, way == nil { openQuestion = nil }
+        if !isUnaddressed, way == nil { (openQuestion, skippedOpenQuestion) = (nil, nil) }
 
         // "Resumo que está escrito aqui": from here on, the model and the safety gate read it as it was said. The answer to a
         // question stays as it was heard.
@@ -2138,6 +2176,10 @@ public actor SessionCoordinator {
 
         activeTurnGeneration &+= 1
         let generation = activeTurnGeneration
+        if isHearingLate {
+            isHearingLate = false
+            if transcript.origin == .shortcut { lateTurn = generation }
+        }
         let previousTurnTask = activeTurnTask
         // Reuse the speculative clock only when there is no prior root turn. During barge-in
         // the existing clock belongs to the turn being cancelled and must never be recycled.
@@ -3390,6 +3432,13 @@ public actor SessionCoordinator {
     ) async {
         defer { returnedTurnGeneration = generation }
         var transcript = transcript, preparedRoute = preparedRoute
+        if lateTurn == generation {
+            lateTurn = nil
+            guard await isStillWanted(transcript, turnID: turnID, generation: generation) else { return }
+            // Drafted for the screen there was before the question.
+            preparedRoute = nil
+            await dependencies.router.cancelSpeculation()
+        }
         let openedBefore = openingOfThisSentence(transcript)
         turnPlaces = openedBefore.flatMap { opening in
             WindowRequest.onlyPlaces(opening.app, transcript.text, applications: applicationResolver, on: system) ? opening : nil
@@ -10287,6 +10336,21 @@ public actor SessionCoordinator {
             hasTitle: ScreenTree(snapshot).page(of: target) == nil)
     }
 
+    /// Asks about a request that waited too long (``LateRequest``). False: it is not done, the person was told, and the turn is over.
+    private func isStillWanted(_ transcript: Transcript, turnID: UUID, generation: UInt64) async -> Bool {
+        let timeout = Double(configuration.confirmationTimeout / .seconds(1))
+        let outcome = await runConfirmation(request: LateRequest.question(transcript.text, expiresAt: Date().addingTimeInterval(timeout)),
+                                            evaluation: nil, expectedTerms: [], generation: generation)
+        guard canContinueGeneration(generation) else { return false }
+        if outcome == .approved { return true }
+        launchDetachedTeardownIfActive(generation: generation)
+        await presentNotice(outcome == .declined ? Self.declinedMessage : LateRequest.notDone(), generation: generation)
+        guard canContinueGeneration(generation) else { return false }
+        await emitTiming(stage: .turnFinished, turnID: turnID, detail: "declined")
+        await transition(to: .idle, detail: nil, expectedGeneration: generation)
+        return false
+    }
+
     private func watchFields(of sending: AskedAboutSending?) async -> (@Sendable () async -> Bool)? {
         guard let sending else { return nil }
         return await dependencies.observer.watchFields(sending.fields, title: sending.hasTitle)
@@ -12800,7 +12864,7 @@ public actor SessionCoordinator {
         workingGeneration = nil
         await dependencies.eventBus.publish(.assistantSpeech(trimmed))
         // Nor over the person, whose microphone would hear it.
-        guard configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
+        guard nextInLine == 0, configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return }
         speakingNow = trimmed
         await say(trimmed)

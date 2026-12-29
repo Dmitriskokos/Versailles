@@ -237,6 +237,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public func handlePersonLeft() async {
         recentRequest.conversation.personLeft()
         await stopMicrophoneTest()
+        listening.dropTheHold()
         await voice.microphone.stop()
         await listening.closeIfUnused()
         let absences = await MainActor.run { activePresence?.absences ?? [] }
