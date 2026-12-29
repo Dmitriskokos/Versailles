@@ -619,8 +619,6 @@ extension WindowsSessionAssembly {
         await voice?.stopListening()
         // The rest of a sentence that ran in part.
         await voice?.live?.giveUp()
-        // Between two requests of the line the session is at rest, and its stop would not reach the next one.
-        await voice?.live?.live.dropWhatWaits()
         await listening.closeIfUnused()
         // The extension turned off gets here too, and is not called a lock.
         await currentSession()?.interrupt(for: nil)
