@@ -1240,9 +1240,9 @@ void renderAnswer(UiEngine* e) {
     else KillTimer(e->pillHwnd, IDT_PILL_ANIM);
 }
 
-// Repainting the glass can take half a frame. Keep transitions fast, but let a lone mark back off.
-constexpr UINT markInterval(bool transitioning, double drawSeconds) {
-    return !transitioning && drawSeconds > 0.008 ? 33 : 15;
+// Only the slow rotation and sway can sleep longer between paints. Never vary the rate with draw time.
+constexpr UINT markInterval(bool transitioning, int state) {
+    return !transitioning && (state == 2 || state == 3 || state == 5) ? 33 : 15;
 }
 
 // Draws the pill as it is now, and again for as long as something in it moves.
@@ -1314,7 +1314,7 @@ void renderPill(UiEngine* e) {
     const bool transitioning = !frame.done || (state == 1 && e->liveWords.newest && e->liveWords.animating(now, reduced));
     watchGlass(e->pillHwnd, e->pillGlass, transitioning || markMoves);
     if (transitioning || markMoves) {
-        SetTimer(e->pillHwnd, IDT_PILL_ANIM, markInterval(transitioning, dobra::seconds() - now), nullptr);
+        SetTimer(e->pillHwnd, IDT_PILL_ANIM, markInterval(transitioning, state), nullptr);
     } else if (state == 4) {
         // Wake once to enable the buttons, then only when the question expires.
         const double next = now < e->confirmReady ? min(e->confirmReady, e->confirmDeadline) : e->confirmDeadline;
@@ -1645,7 +1645,7 @@ void renderMicrophone(UiEngine* e) {
     const bool moving = !reduced && (transitioning || e->audioLevel.load() > 0.02f);
     watchGlass(e->microphoneHwnd, e->microphoneGlass, moving);
     if (moving)
-        SetTimer(e->microphoneHwnd, IDT_MICROPHONE, markInterval(transitioning, dobra::seconds() - now), nullptr);
+        SetTimer(e->microphoneHwnd, IDT_MICROPHONE, 15, nullptr);
     else if (e->micTotal > 0) SetTimer(e->microphoneHwnd, IDT_MICROPHONE, 500, nullptr);
     else KillTimer(e->microphoneHwnd, IDT_MICROPHONE);
 }
