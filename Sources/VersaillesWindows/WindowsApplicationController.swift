@@ -193,7 +193,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         } catch let VersaillesError.system(operation, code) {
             throw failure("\(operation) \(code)")
         }
-        guard let pid = await Self.awaitWindow(of: settings, launched: 0, besides: []) else { throw failure("no window") }
+        guard let pid = await Self.awaitWindow(of: settings, launched: 0, besides: [], timeout: Self.windowWaitTimeout(wasRunning: false)) else { throw failure("no window") }
         return Self.reference(to: settings, pid: pid)
     }
 
