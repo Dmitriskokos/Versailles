@@ -655,7 +655,7 @@ struct SessionCoordinatorCorrectionTests {
         let overlay = LoopFakeOverlay(confirmationBehavior: .approve())
         let harness = makeCorrectionCoordinator(
             router: router,
-            gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+            gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
             executor: executor,
             observer: observer,
             overlay: overlay,
@@ -700,7 +700,7 @@ struct SessionCoordinatorCorrectionTests {
     @Test("Safety adapter records screen prompt provenance in TaintTracker before evaluation")
     func adapterRecordsScreenPromptTaint() async {
         let tracker = TaintTracker()
-        let adapter = SafetyStepGate(taintTracker: tracker, preferencesStore: InMemoryConfirmationPreferencesStore())
+        let adapter = SafetyStepGate.forTests(taintTracker: tracker, preferencesStore: InMemoryConfirmationPreferencesStore())
         let step = LoopTestFixtures.step(.wait(milliseconds: 1))
         let decision = await adapter.evaluate(
             step: step,

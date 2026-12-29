@@ -151,7 +151,7 @@ struct AnsweredForThePersonTests {
             continueHandler: { _, context in context.iteration < 3 ? makePlannedStream([.action(pressed), .control(.done)]) : nil })
         let coordinator = SessionCoordinator(
             dependencies: .init(
-                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor, observer: observer,
+                router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor, observer: observer,
                 voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(), gateContextEnrichmentProvider: Enrichment(),
                 mediaPlayback: SilentMac()),
             configuration: SessionCoordinatorConfiguration(), timeSource: time.source)

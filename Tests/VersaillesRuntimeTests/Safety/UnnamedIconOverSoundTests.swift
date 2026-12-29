@@ -31,7 +31,7 @@ struct UnnamedIconOverSoundTests {
     private static let press = Action.click(target: .element(ElementID(rawValue: "i")), button: .left, count: 1)
 
     private static func runs(_ icon: Icon, askedBy speaker: RequestSpeaker) async -> Bool {
-        await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+        await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
             step: LoopTestFixtures.step(press, origin: .planner),
             context: StepGateContext(snapshot: screen(icon), focusedApp: app, screenTextInPrompt: true, userRequestText: "manda oi pra Ana",
                                      turnID: UUID(), speaker: speaker, isWebPage: true)) == .allow
@@ -143,7 +143,7 @@ struct UnnamedIconOverSoundTests {
         let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang)
         let coordinator = SessionCoordinator(dependencies: .init(
             router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.action(steps[0]), .action(steps[1]), .control(.done)])) },
-            gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
+            gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
             observer: FakeObserver(snapshot: Self.screen(icon)), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
         var said = LoopTestFixtures.transcript("manda oi pra Ana")
         said.origin = .wakePhrase

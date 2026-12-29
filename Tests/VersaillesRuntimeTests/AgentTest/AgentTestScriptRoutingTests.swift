@@ -53,7 +53,7 @@ struct AgentTestScriptRoutingTests {
                                          .press(try KeyCombo(key: "w", modifiers: [.command]))])
         #expect(controls == [.done])
 
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         // The catalog resolves the planner's app to the installed Calculator, and the person's request
         // ("a Calculadora") names it, so the open needs no confirmation.
         let open = await gate.evaluate(step: steps[0], input: SafetyStepGateInput(

@@ -295,7 +295,7 @@ struct CloseSafetyTests {
             let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: resolver, system: system), generator: generator)
             let second = SessionCoordinator(
                 dependencies: .init(
-                    router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                    router: InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { _ in }),
                     gate: FakeStepGate(), executor: executor, observer: observer,
                     voice: FakeVoiceIO(), overlay: LoopFakeOverlay(),
                     journal: ActionJournal(), eventBus: EventBus(), recentRequest: recent
@@ -458,7 +458,7 @@ struct CloseSafetyTests {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: resolver, system: system), generator: generator)
         let second = SessionCoordinator(
             dependencies: .init(
-                router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                router: InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { _ in }),
                 gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: snapshot),
                 voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), recentRequest: recent
             ),
@@ -540,7 +540,7 @@ struct CloseSafetyTests {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: resolver, system: system), generator: generator)
         let second = SessionCoordinator(
             dependencies: .init(
-                router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                router: InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { _ in }),
                 gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: snapshot),
                 voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), recentRequest: recent
             ),

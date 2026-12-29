@@ -36,7 +36,7 @@ struct DialogTextTests {
 
     private func asks(_ snapshot: AccessibilitySnapshot, _ line: String, said: String, origin: ActionOrigin = .planner,
                       flows: Set<SensitiveFlow> = [], system: HostSystem = .current) async throws -> Bool {
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).evaluate(
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).evaluate(
             step: ActionStep(id: UUID(), action: try #require(Action(line: line)), origin: origin),
             context: StepGateContext(snapshot: snapshot, focusedApp: snapshot.app, screenTextInPrompt: origin == .planner, now: Date(), sensitiveFlows: flows,
                                      userRequestText: said, turnID: UUID(), isWebPage: snapshot.app == Self.browser))

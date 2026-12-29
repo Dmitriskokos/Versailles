@@ -120,8 +120,8 @@ struct CloseItTests {
             )
             let coordinator = SessionCoordinator(
                 dependencies: .init(
-                    router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { notes.add($0) }),
-                    gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: system),
+                    router: InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { notes.add($0) }),
+                    gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: system),
                     executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                     journal: journal, eventBus: EventBus(), diagnostics: { notes.add($0) }, mediaPlayback: SilentMedia(), recentRequest: recent
                 ),
@@ -148,7 +148,7 @@ struct CloseItTests {
 
     @Test("After a model step, typing, Enter or a click in one program, \"fecha ele\" quits it locally without asking")
     func afterOneProgramTurn() async {
-        let modelPlaced = await run([("Agora põe na esquerda.", Self.terminal, "press ctrl+fn+left\ndone\n"), ("fecha ele", Self.terminal, nil)])
+        let modelPlaced = await run([("Deixa essa janela mais estreita.", Self.terminal, "press ctrl+fn+left\ndone\n"), ("fecha ele", Self.terminal, nil)])
         #expect(modelPlaced.pressed == ["press ctrl+fn+left", "press cmd+q"] && modelPlaced.questions == 0 && modelPlaced.modelCalls == 1, "\(modelPlaced)")
 
         let typed = await run([("digita oi", Self.terminal, nil), ("fecha ele", Self.terminal, nil)])

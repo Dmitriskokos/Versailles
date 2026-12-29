@@ -52,7 +52,7 @@ struct WithoutTheShortcutTurnTests {
         await observer.setObservation(ObservationUpdate(snapshot: screen, generation: 1, metadata: ObservationMetadata(containsScreenReadText: true)))
         let store = InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: ConfirmationPreferences.default.asksBefore, asksWithoutShortcut: asks))
         let coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
-            router: router, gate: SafetyStepGate(preferencesStore: store), executor: executor,
+            router: router, gate: SafetyStepGate.forTests(preferencesStore: store), executor: executor,
             observer: observer, voice: FakeVoiceIO(), overlay: overlay,
             journal: ActionJournal(), eventBus: EventBus(), gateContextEnrichmentProvider: Page(address: address), mediaPlayback: Silent()),
             configuration: SessionCoordinatorConfiguration(reopenListeningOnAsk: false))

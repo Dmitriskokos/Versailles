@@ -133,7 +133,7 @@ struct ReplacingFieldTextTests {
         }, continueHandler: { _, _ in makePlannedStream([.control(.done)]) })
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
+                router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(snapshot: snapshot), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .approve()),
                 journal: ActionJournal(), eventBus: EventBus()),
             system: system)
@@ -142,5 +142,44 @@ struct ReplacingFieldTextTests {
         let sent = input.recordedPrimitives()
         #expect(sent.contains { if case .typeText = $0 { true } else { false } }, "\(system) \(label) \(existing) -> \(typed) (\(said)): \(sent)")
         #expect(sent.contains(Self.selectAll) == shouldReplace, "\(system) \(label) \(existing) -> \(typed) (\(said)): \(sent)")
+    }
+
+    /// `AXSelectAll` asked by the model selects all in the field on macOS, Windows, and Linux instead of calling a nonexistent action.
+    @Test(arguments: [HostSystem.mac, .windows, .linux], ["AXSelectAll", "axselectall"])
+    func axSelectAllRunsSelectAllOnAllSystems(system: HostSystem, actionName: String) async {
+        let field = ScreenElement(
+            id: ElementID(rawValue: "f1"), role: .textField, rawRole: "AXTextField", label: "Nota", value: "texto antigo",
+            frame: Rect(x: 40, y: 80, width: 240, height: 24), isFocused: true, app: Self.app)
+        let snapshot = AccessibilitySnapshot(app: Self.app, elements: [field], capturedAt: Date(), focusedElement: field.id)
+        let input = FakeInputDriver()
+        let reader = FakeAccessibilityReader(snapshots: [snapshot], frontmost: Self.app)
+        let executor = ActionExecutor(
+            input: input, applications: FakeApplicationController(runningApplications: [Self.app]), accessibility: reader,
+            style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) }, system: system)
+        let step = ActionStep(id: UUID(), action: .performElementAction(field.id, name: actionName), origin: .planner)
+        let result = await executor.executeStep(step, approvedTarget: field)
+        #expect(result.outcome == .success, "\(system) \(actionName): \(result.outcome)")
+        #expect(input.recordedPrimitives() == [Self.selectAll], "\(system) \(actionName)")
+        #expect(!reader.recordedActions().contains { $0.kind == .perform }, "\(system) \(actionName)")
+    }
+
+    @Test(arguments: [HostSystem.mac, .windows, .linux])
+    func axSelectAllRefusesUnseenText(system: HostSystem) async {
+        let seen = ScreenElement(
+            id: ElementID(rawValue: "f1"), role: .textField, rawRole: "AXTextField", label: "Nota", value: "",
+            frame: Rect(x: 40, y: 80, width: 240, height: 24), isFocused: true, app: Self.app)
+        let live = ScreenElement(
+            id: ElementID(rawValue: "f1"), role: .textField, rawRole: "AXTextField", label: "Nota", value: "segredo",
+            frame: Rect(x: 40, y: 80, width: 240, height: 24), isFocused: true, app: Self.app)
+        let snapshot = AccessibilitySnapshot(app: Self.app, elements: [live], capturedAt: Date(), focusedElement: live.id)
+        let input = FakeInputDriver()
+        let reader = FakeAccessibilityReader(snapshots: [snapshot], frontmost: Self.app)
+        let executor = ActionExecutor(
+            input: input, applications: FakeApplicationController(runningApplications: [Self.app]), accessibility: reader,
+            style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) }, system: system)
+        let step = ActionStep(id: UUID(), action: .performElementAction(seen.id, name: "AXSelectAll"), origin: .planner)
+        let result = await executor.executeStep(step, approvedTarget: seen)
+        #expect(result.outcome != .success, "\(system)")
+        #expect(input.recordedPrimitives().isEmpty, "\(system)")
     }
 }

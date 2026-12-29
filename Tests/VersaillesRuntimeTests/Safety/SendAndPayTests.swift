@@ -14,7 +14,7 @@ struct SendAndPayTests {
     private static func runs(
         _ said: String, _ action: Action = .on("go"), on screen: StepScreen, _ preferences: ConfirmationPreferences, origin: ActionOrigin = .planner, by speaker: RequestSpeaker = .person
     ) async -> Bool {
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(preferences), readAround: { _ in screen.snapshot.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(preferences), readAround: { _ in screen.snapshot.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
         let context = StepGateContext(
             snapshot: screen.snapshot, focusedApp: screen.app, screenTextInPrompt: origin == .planner, url: screen.isPage ? URL(string: "https://site.example/contato") : nil, sensitiveFlows: screen.flows,
             userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: screen.isPage)

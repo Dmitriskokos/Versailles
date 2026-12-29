@@ -45,7 +45,7 @@ struct DialogChangedUnderTheQuestionTests {
         let coordinator = SessionCoordinator(
             dependencies: .init(
                 router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.action(LoopTestFixtures.step(action)), .control(.done)])) },
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor, observer: observer,
+                gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor, observer: observer,
                 voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(), gateContextEnrichmentProvider: Enrichment(),
                 mediaPlayback: SilentMac()),
             configuration: SessionCoordinatorConfiguration(), timeSource: time.source)

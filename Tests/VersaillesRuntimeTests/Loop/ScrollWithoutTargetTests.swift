@@ -48,7 +48,7 @@ private struct ScrollHarness {
         coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: ContinuousScrollRequestTests.realRouter(),
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                 journal: ActionJournal(), eventBus: EventBus(), userActivity: activity, stopListener: listener
             ),

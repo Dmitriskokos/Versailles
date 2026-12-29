@@ -32,7 +32,7 @@ struct OrdinaryClickTests {
         let extra = await SessionGateEnrichment(
             readClipboard: { nil }, readPage: { _ in WebPageFacts(url: url.flatMap(URL.init(string:))) },
             readDeclaration: { _ in ApplicationDeclaration(category: category, editsDocuments: false) }).enrichment(for: step, snapshot: snapshot)
-        return await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: SafetyStepGateInput(
+        return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: SafetyStepGateInput(
             snapshot: snapshot, focusedApp: app, screenTextInPrompt: afterReading, url: extra.url,
             sensitiveFlows: extra.sensitiveFlows, userRequestText: request, isWebPage: extra.isWebPage))
     }
@@ -111,7 +111,7 @@ struct OrdinaryClickTests {
             var value: [String] { lock.withLock { all } }
         }
         let lines = Lines(), app = AppRef(bundleID: "com.example.player", name: "Segredo", pid: 7)
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), diagnostics: { lines.add($0) })
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), diagnostics: { lines.add($0) })
         let send = element(.button, "AXButton", "Enviar segredo", app: "com.example.player")
         let snapshot = AccessibilitySnapshot(app: app, windowTitle: "Segredo", elements: [send], capturedAt: Date(), focusedElement: nil)
         for line in ["click 100,600", "click @x", "wait 1"] {

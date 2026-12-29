@@ -170,7 +170,7 @@ struct OrdinalOnPageTests {
             Issue.record("expected a local click")
             return
         }
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(
             ConfirmationPreferences(asksBefore: Set(ConfirmationCategory.allCases))))
         let context = StepGateContext(snapshot: screen, focusedApp: F.app, screenTextInPrompt: false,
                                       sensitiveFlows: [], userRequestText: "clica no primeiro resultado")
