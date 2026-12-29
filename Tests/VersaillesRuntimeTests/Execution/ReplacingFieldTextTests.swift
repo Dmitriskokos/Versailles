@@ -71,6 +71,17 @@ struct ReplacingFieldTextTests {
         ("Pesquisar", .textField, "AXSearchField", "12", "14", "digita 14", false),
         ("Tamanho da fonte", .textField, "AXTextField", "12 ", "14", "digita 14", false),
         ("Tamanho da fonte", .textField, "AXTextField", "12.", "5", "digita 5", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "abre a planilha e depois muda a fonte para 14", true),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "open the sheet and after set font size to 14", true),
+        ("Quantidade", .textField, "AXTextField", "2", "5", "adiciona uma linha e muda a quantidade para 5", true),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "add a row and change font size to 14", true),
+        ("Quantidade", .textField, "AXTextField", "2", "5", "anexa o arquivo e coloca quantidade 5", true),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "coloca 14 depois do 12", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "put 14 after the 12", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "coloca 14 junto com o que já está", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "abre a nota e acrescenta 14", false),
+        ("Quantidade", .textField, "AXTextField", "2", "5", "coloca 5 e anexa o arquivo", true),
+        ("Quantidade", .textField, "AXTextField", "2", "5", "anexa o arquivo 5", true),
     ])
     func shortNumericFieldIsReplacedInTheLoop(
         system: HostSystem,

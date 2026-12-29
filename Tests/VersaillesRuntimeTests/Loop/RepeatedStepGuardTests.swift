@@ -379,6 +379,77 @@ struct RepeatedStepGuardTests {
             capturedAt: Date())
         #expect(RepeatedStepGuard.screenShowsError(errorScreen))
         #expect(!RepeatedStepGuard.screenShowsError(LoopTestFixtures.snapshot()))
+        // Search and multi-query requests in the same field must run.
+        let secondSearchMilk = RepeatedStepGuard.refuses(
+            type("café", "e2"), scene: textField, focusTakesText: true, after: enter, before: [first], round: 1,
+            request: "procura leite, depois café")
+        let secondSearchXY = RepeatedStepGuard.refuses(
+            type("Y", "e2"), scene: textField, focusTakesText: true, after: enter, before: [first], round: 1,
+            request: "pesquisa X e depois Y")
+        #expect(!secondSearchMilk)
+        #expect(!secondSearchXY)
+    }
+
+    /// Retrying a search or a browser address bar across macOS, Windows and Linux must still run.
+    @Test(arguments: [
+        (HostSystem.mac, "com.apple.Safari", ElementRole.textField, "AXSearchField", "Pesquisar", false),
+        (.windows, "chrome.exe", .comboBox, "AXComboBox", "Barra de endereços e de pesquisa", false),
+        (.linux, "google-chrome", .textField, "AXTextField", "Address and search bar", false),
+        (.linux, "firefox", .textField, "AXTextField", "Location", false),
+        (.mac, "com.apple.AddressBook", .textField, "AXSearchField", "Buscar", false),
+        (.windows, "outlook.exe", .textField, "AXTextField", "Pesquisar", false),
+    ])
+    func searchAndAddressBarsAllowDifferentValues(
+        system: HostSystem, bundleID: String, role: ElementRole, rawRole: String, label: String, insidePage: Bool
+    ) {
+        let app = AppRef(bundleID: bundleID, name: bundleID, pid: 50)
+        let web = ScreenElement(id: ElementID(rawValue: "web"), role: .group, rawRole: "AXWebArea", depth: 1, app: app)
+        let bar = ScreenElement(
+            id: ElementID(rawValue: "bar"), role: role, rawRole: rawRole, label: label,
+            frame: Rect(x: 40, y: 40, width: 400, height: 28), isEnabled: true, parent: insidePage ? web.id : nil, depth: 2, app: app)
+        let snapshot = AccessibilitySnapshot(app: app, elements: insidePage ? [web, bar] : [bar], capturedAt: Date(), focusedElement: bar.id)
+        let scene = box(label, y: 40, role)
+        let first = RepeatedStepGuard.Worked(action: type("João Silva", "bar"), scene: scene, changedScreen: true, round: 0)
+        let enter = RepeatedStepGuard.Worked(action: press("return", []), scene: scene, changedScreen: true, round: 0)
+        let allowed = RepeatedStepGuard.isSearchOrAddressBar(target: bar, in: snapshot, on: system)
+        #expect(allowed, "\(system) \(bundleID) \(label)")
+        let refused = RepeatedStepGuard.refuses(
+            type("João", "bar"), scene: scene, focusTakesText: true, after: enter, before: [first], round: 1,
+            request: "procura o João Silva nos contatos", isSearchOrAddressBar: allowed, on: system)
+        #expect(!refused, "\(system) \(bundleID) \(label)")
+    }
+
+    /// A shipping address field inside a web page or inside Contacts is not the browser's address bar.
+    @Test func regularAddressFieldsStayProtected() {
+        let browser = AppRef(bundleID: "com.google.Chrome", name: "Chrome", pid: 60)
+        let web = ScreenElement(id: ElementID(rawValue: "web"), role: .group, rawRole: "AXWebArea", depth: 1, app: browser)
+        let formField = ScreenElement(
+            id: ElementID(rawValue: "addr"), role: .textField, rawRole: "AXTextField", label: "Endereço",
+            frame: Rect(x: 40, y: 200, width: 300, height: 24), isEnabled: true, parent: web.id, depth: 2, app: browser)
+        let webSnapshot = AccessibilitySnapshot(app: browser, elements: [web, formField], capturedAt: Date(), focusedElement: formField.id)
+        #expect(!RepeatedStepGuard.isSearchOrAddressBar(target: formField, in: webSnapshot, on: .mac))
+
+        let contacts = AppRef(bundleID: "com.apple.AddressBook", name: "Contatos", pid: 61)
+        let contactAddr = ScreenElement(
+            id: ElementID(rawValue: "addr"), role: .textField, rawRole: "AXTextField", label: "Endereço",
+            frame: Rect(x: 40, y: 200, width: 300, height: 24), isEnabled: true, depth: 1, app: contacts)
+        let contactsSnapshot = AccessibilitySnapshot(app: contacts, elements: [contactAddr], capturedAt: Date(), focusedElement: contactAddr.id)
+        #expect(!RepeatedStepGuard.isSearchOrAddressBar(target: contactAddr, in: contactsSnapshot, on: .mac))
+    }
+
+    @Test func retryingASearchInTheLoopRunsBothQueries() async {
+        let screen: @Sendable (Int?) -> AccessibilitySnapshot = { index in
+            var snapshot = Self.anotherWindow(index)
+            snapshot.elements = snapshot.elements.filter { $0.id.rawValue != "e2" } + [ScreenElement(
+                id: ElementID(rawValue: "e2"), role: .textField, rawRole: "AXSearchField", label: "Pesquisar contatos", value: "",
+                frame: Rect(x: 40, y: 100, width: 200, height: 24), isFocused: true, app: snapshot.app)]
+            return snapshot
+        }
+        let model = TimedPlannerModel(
+            rounds: [["type \"João Silva\" @e2", "press return"], ["type \"João\" @e2", "press return"], ["done"]],
+            screen: screen)
+        let run = await model.run("procura o João Silva nos contatos")
+        #expect(run.typedTexts == ["João Silva", "João"])
     }
 
     @Test func differentValuesInTheSameFieldInTheLoop() async {

@@ -34,14 +34,15 @@ enum RepeatedStepGuard {
     /// run and no more, even with other steps in between; when they ask for one, only the repetition right away is refused.
     static func refuses(
         _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
-        request: String, fieldShowsError: Bool = false, on system: HostSystem = .current
+        request: String, fieldShowsError: Bool = false, isSearchOrAddressBar: Bool = false, on system: HostSystem = .current
     ) -> Bool {
         guard let last, let kind = kind(of: action, scene: scene, focusTakesText: focusTakesText, on: system),
               let asked = timesAsked(request) else { return false }
         // "Marca o arroz e o feijão": the second box may come to stand where the first one was.
         if isBox(scene), clauses(of: request).count > 1 { return false }
         if asked == 1, isDifferentValueInSameField(
-            action, scene: scene, after: last, before: before, round: round, request: request, fieldShowsError: fieldShowsError
+            action, scene: scene, after: last, before: before, round: round, request: request,
+            fieldShowsError: fieldShowsError, isSearchOrAddressBar: isSearchOrAddressBar
         ) { return true }
         let repeatsLast = isSame(action, scene, last)
         // "Apagar" in the dialog that "Apagar" opened answers it: it is still the first one.
@@ -58,14 +59,14 @@ enum RepeatedStepGuard {
         return done >= asked
     }
 
-    /// True when the planner tries a different value in the same single-line field right after a value that worked
-    /// (with nothing else in between except bare Return), and the request asks for one value without a correction
-    /// or a visible validation error on screen.
+    /// True when the planner tries a different value in the same single-line non-search, non-address-bar field right
+    /// after a value that worked (with nothing else in between except bare Return), and the request asks for one value
+    /// without a correction or a visible validation error on screen.
     static func isDifferentValueInSameField(
         _ action: Action, scene: StepScene, after last: Worked?, before: [Worked], round: Int,
-        request: String, fieldShowsError: Bool
+        request: String, fieldShowsError: Bool, isSearchOrAddressBar: Bool = false
     ) -> Bool {
-        guard let last, !fieldShowsError, case let .typeText(text, _) = action,
+        guard let last, !fieldShowsError, !isSearchOrAddressBar, case let .typeText(text, _) = action,
               scene.targetRole != .textArea, scene.targetRole != .cell,
               scene.targetRole != nil || scene.targetFrame != nil,
               !hasCorrection(request),
@@ -79,6 +80,14 @@ enum RepeatedStepGuard {
               PlannerRoundPolicy.isSameCorner(scene.targetFrame, previous.scene.targetFrame)
         else { return false }
         return true
+    }
+
+    /// Whether `target` is a search box (`FieldFinder.isSearch`) or a browser's address bar on macOS, Windows or Linux.
+    static func isSearchOrAddressBar(target: ScreenElement?, in snapshot: AccessibilitySnapshot?, on system: HostSystem = .current) -> Bool {
+        guard let target else { return false }
+        if FieldFinder.isSearch(target) { return true }
+        guard let snapshot, KnownApplications.isBrowser(snapshot.app.bundleID, on: system) else { return false }
+        return ComposerNeighborhood.isAddressBar(target, in: snapshot)
     }
 
     /// Whether the current screen visibly reports a validation error or alert after a rejected value.
@@ -115,7 +124,9 @@ enum RepeatedStepGuard {
     private static let listAddingVerbs: Set<String> = [
         "adiciona", "adicione", "adicionar", "acrescenta", "acrescente", "insere", "insira",
         "lista", "liste", "preenche", "preencha", "anota", "anote", "coloca", "coloque",
-        "poe", "ponha", "escreve", "escreva", "add", "append", "insert", "list", "fill", "write", "put", "note",
+        "poe", "ponha", "escreve", "escreva", "procura", "procure", "procurar",
+        "pesquisa", "pesquise", "pesquisar", "busca", "busque", "buscar",
+        "add", "append", "insert", "list", "fill", "write", "put", "note", "search", "find",
     ]
 
     /// Whether `action` would send, pay for or delete, in a later answer, what an earlier one already did, whatever ran in between.

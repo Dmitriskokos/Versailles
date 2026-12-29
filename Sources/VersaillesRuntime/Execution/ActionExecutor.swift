@@ -2664,15 +2664,37 @@ public struct ActionExecutor: Sendable {
         return true
     }
 
-    /// Whether the person's request explicitly asks to add/append to what the field already holds (`"acrescenta 14"`).
-    static func requestAsksToAppend(_ request: String?) -> Bool {
+    /// Whether the clause of `request` that carries `value` (or `existing`) asks to append to what the field holds.
+    /// Words from unrelated clauses (`"adiciona uma linha e muda a fonte para 14"`, `"anexa o arquivo e coloca
+    /// quantidade 5"`, `"abre a planilha e depois muda a fonte para 14"`) do not count.
+    static func requestAsksToAppend(_ request: String?, value: String, to existing: String? = nil) -> Bool {
         guard let request else { return false }
-        let normalized = TextNormalizer.normalize(request)
-        let words = TextNormalizer.words(normalized)
-        guard !words.isEmpty else { return false }
+        let clauses = appendClauses(of: request)
+        guard !clauses.isEmpty else { return false }
+        let valueTokens = TextNormalizer.words(TextNormalizer.normalize(value))
+        let existingTokens = existing.map { TextNormalizer.words(TextNormalizer.normalize($0)) } ?? []
+        let relevant = clauses.filter {
+            (!valueTokens.isEmpty && containsTokens(valueTokens, in: $0))
+                || (!existingTokens.isEmpty && containsTokens(existingTokens, in: $0))
+        }
+        let targetClauses = relevant.isEmpty ? (clauses.count == 1 ? clauses : []) : relevant
+        return targetClauses.contains { clauseAsksToAppend($0, existingTokens: existingTokens) }
+    }
+
+    private static func appendClauses(of request: String) -> [[String]] {
+        var text = request.replacingOccurrences(of: #"\s+(?:e\s+depois|e|então|entao|and\s+then|and|then)\s+"#, with: " , ", options: [.regularExpression, .caseInsensitive])
+        text = text.replacingOccurrences(of: #"\s+depois\s+(?!(?:do|da|dos|das|de)\b)"#, with: " , depois ", options: [.regularExpression, .caseInsensitive])
+        return text.split(whereSeparator: { ",;.!?:\n".contains($0) })
+            .map { TextNormalizer.words(TextNormalizer.normalize(String($0))) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func clauseAsksToAppend(_ words: [String], existingTokens: [String]) -> Bool {
         if words.contains(where: { word in appendStems.contains { word.hasPrefix($0) } }) { return true }
+        if words.contains(where: { $0.hasPrefix("anex") }), words.allSatisfy({ !attachmentNouns.contains($0) }) { return true }
         let joined = " \(words.joined(separator: " ")) "
         if appendPhrases.contains(where: { joined.contains(" \($0) ") }) { return true }
+        if hasRelativeAppendPhrase(words, existingTokens: existingTokens) { return true }
         if words.indices.contains(where: { index in
             ["completa", "completar", "complete"].contains(words[index])
                 && words[(index + 1)..<min(words.count, index + 3)].contains { ["com", "with"].contains($0) || $0.first?.isNumber == true }
@@ -2681,6 +2703,39 @@ public struct ActionExecutor: Sendable {
             return words.allSatisfy { !cartTargets.contains($0) }
         }
         return false
+    }
+
+    /// Matches `"depois do 12"`, `"after the 12"`, `"junto com o que já está"` without matching bare `"depois"`, `"after"` or `"junto"`.
+    private static func hasRelativeAppendPhrase(_ words: [String], existingTokens: [String]) -> Bool {
+        func pointsToExisting(at index: Int) -> Bool {
+            guard index < words.count else { return false }
+            if words[index].first?.isNumber == true { return true }
+            if !existingTokens.isEmpty, Array(words[index...]).starts(with: existingTokens) { return true }
+            return Array(words[index...]).starts(with: ["o", "que"]) || Array(words[index...]).starts(with: ["what"])
+        }
+        for index in words.indices {
+            if words[index] == "depois", index + 1 < words.count,
+               ["do", "da", "dos", "das", "de"].contains(words[index + 1]),
+               pointsToExisting(at: index + 2) { return true }
+            if words[index] == "after", index + 1 < words.count {
+                if pointsToExisting(at: index + 1) { return true }
+                if words[index + 1] == "the", pointsToExisting(at: index + 2) { return true }
+            }
+            if words[index] == "junto", index + 1 < words.count {
+                if words[index + 1] == "com", pointsToExisting(at: index + 2) { return true }
+                if ["ao", "a"].contains(words[index + 1]), pointsToExisting(at: index + 2) { return true }
+            }
+            if words[index] == "together", index + 2 < words.count, words[index + 1] == "with" {
+                if pointsToExisting(at: index + 2) { return true }
+                if words[index + 2] == "the", pointsToExisting(at: index + 3) { return true }
+            }
+        }
+        return false
+    }
+
+    private static func containsTokens(_ needle: [String], in haystack: [String]) -> Bool {
+        guard !needle.isEmpty, haystack.count >= needle.count else { return false }
+        return (0...(haystack.count - needle.count)).contains { Array(haystack[$0..<($0 + needle.count)]) == needle }
     }
 
     private static func isShortNumericValue(_ raw: String) -> Bool {
@@ -2694,9 +2749,11 @@ public struct ActionExecutor: Sendable {
         return TextNormalizer.words(TextNormalizer.normalize(names)).contains(where: codeOrPhoneWords.contains)
     }
 
-    private static let appendStems: [String] = ["acrescent", "append", "concat", "anex"]
-    private static let appendPhrases: [String] = [
-        "no final", "ao final", "no fim", "at the end", "to the end", "digita mais", "type more", "depois", "after", "junto",
+    private static let appendStems: [String] = ["acrescent", "append", "concat"]
+    private static let appendPhrases: [String] = ["no final", "ao final", "no fim", "at the end", "to the end", "digita mais", "type more"]
+    private static let attachmentNouns: Set<String> = [
+        "arquivo", "arquivos", "file", "files", "documento", "documentos", "doc", "pdf", "foto", "fotos",
+        "imagem", "imagens", "image", "planilha", "sheet", "video", "audio", "comprovante", "receipt", "attachment", "anexo",
     ]
     private static let cartTargets: Set<String> = ["carrinho", "sacola", "cart", "bag", "lista", "list"]
     private static let codeOrPhoneWords: Set<String> = [

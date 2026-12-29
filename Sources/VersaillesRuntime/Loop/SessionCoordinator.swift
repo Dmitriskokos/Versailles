@@ -6729,10 +6729,19 @@ public actor SessionCoordinator {
                         }
                         let currentScene = step.origin == .planner ? scene(of: step.action, on: currentObservation) : StepScene()
                         let fieldShowsError = step.origin == .planner && RepeatedStepGuard.screenShowsError(currentObservation?.snapshot)
+                        let targetForGuard: ScreenElement? = if step.origin == .planner {
+                            switch step.action {
+                            case let .typeText(_, .element(id)?): currentObservation?.snapshot.elements.first { $0.id == id }
+                            case .typeText: implicitFocusedElement(for: step.action, observation: currentObservation)
+                            default: nil
+                            }
+                        } else { nil }
+                        let isSearchOrAddressBar = step.origin == .planner && RepeatedStepGuard.isSearchOrAddressBar(
+                            target: targetForGuard, in: currentObservation?.snapshot, on: system)
                         if step.origin == .planner, !keptStepIDs.contains(step.id), RepeatedStepGuard.refuses(
                             step.action, scene: currentScene,
                             focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
-                            request: transcript.text, fieldShowsError: fieldShowsError
+                            request: transcript.text, fieldShowsError: fieldShowsError, isSearchOrAddressBar: isSearchOrAddressBar
                         ) || ends.repeats(step.action, scene: currentScene,
                                           element: Self.elementReferences(in: step.action).first,
                                           focusTakesText: focusTakesText, after: worked, round: iteration) {
@@ -6748,7 +6757,7 @@ public actor SessionCoordinator {
                             repeatRefused = true
                             let differentValue = RepeatedStepGuard.isDifferentValueInSameField(
                                 step.action, scene: currentScene, after: worked.last, before: worked.dropLast(), round: iteration,
-                                request: transcript.text, fieldShowsError: fieldShowsError)
+                                request: transcript.text, fieldShowsError: fieldShowsError, isSearchOrAddressBar: isSearchOrAddressBar)
                             diagnose("step refused action=\(verb) reason=\(differentValue ? "differentValue" : "repeated"); one new round")
                             pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
                                 pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text, differentValue: differentValue)
@@ -8333,7 +8342,7 @@ public actor SessionCoordinator {
         if !step.replacesFieldText, step.textPlacement == nil, case let .typeText(text, _) = step.action,
            let field = resolvedElement,
            ActionExecutor.replacesShortNumericValue(text: text, in: field),
-           !ActionExecutor.requestAsksToAppend(currentRequestText) {
+           !ActionExecutor.requestAsksToAppend(currentRequestText, value: text, to: field.value) {
             step.replacesFieldText = true
         }
 
