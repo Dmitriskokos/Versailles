@@ -62,6 +62,8 @@ typedef struct {
     int64_t last_event_ms;
     int has_emitted;
     int64_t last_emit_ms;
+    int has_emitted_scroll;
+    int64_t last_scroll_emit_ms;
     uintptr_t agent_tag;
 } versailles_win_mouse_filter;
 

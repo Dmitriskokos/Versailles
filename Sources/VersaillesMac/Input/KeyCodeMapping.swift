@@ -180,6 +180,8 @@ public struct CGUserInputClassifier: Sendable {
     }
 
     public static let escapeKeyCode: Int64 = Int64(CGInputMapping.keyCode(for: .escape))
+    /// Minimum interval between reported wheel scroll events so trackpad bursts stay bounded.
+    public static let scrollMinInterval: TimeInterval = 0.1
 
     public let agentTag: Int64
 
@@ -206,6 +208,12 @@ public struct CGUserInputClassifier: Sendable {
             || sourceUnixProcessID == Int64(ownProcessID)
     }
 
+    /// Returns `true` when a scroll event at monotonic `now` is at least `scrollMinInterval` after `last`.
+    public func allowsScroll(at now: TimeInterval, last: TimeInterval?) -> Bool {
+        guard let last else { return true }
+        return now - last >= Self.scrollMinInterval
+    }
+
     /// Maps an observed event to `UserInputEvent`, returning `nil` for synthetic or irrelevant
     /// events. When the source fields are provided, the full synthetic filter (agent tag,
     /// non-HID source, own PID) applies to every event type — mouse, keyboard and moves alike.
@@ -213,6 +221,7 @@ public struct CGUserInputClassifier: Sendable {
         type: CGEventType,
         keyCode: Int64 = 0,
         flags: CGEventFlags = [],
+        momentumPhase: Int64 = 0,
         isAutoRepeat: Bool = false,
         userData: Int64,
         sourceStateID: Int64? = nil,
@@ -236,7 +245,7 @@ public struct CGUserInputClassifier: Sendable {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             return .mouseClicked
         case .scrollWheel:
-            return .scrollWheel
+            return momentumPhase == 0 ? .scrollWheel : nil
         case .keyDown:
             if keyCode == Self.escapeKeyCode {
                 return isAutoRepeat ? nil : .escapePressed(timestamp)

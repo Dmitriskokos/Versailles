@@ -162,4 +162,16 @@ const wait = ms => GLib.usleep(ms * 1000);
     check(`${told}` === 'escape,key', `Key after focus left pill: ${told}`);
 }
 
-print('linux-mouse: all 9 cases passed');
+// 10. Scroll events within 100 ms are throttled to one; a scroll after 100 ms is told.
+{
+    const {shell, told, scroll} = watched();
+    shell._ui = {holds: () => false, holdsQuestionFocus: false, isOfTheShortcut: () => false, joinShortcut() {}, escaped() {}};
+    scroll(300, 300);
+    scroll(300, 300);
+    check(`${told}` === 'scroll', `Burst scroll throttled: ${told}`);
+    wait(110);
+    scroll(300, 300);
+    check(`${told}` === 'scroll,scroll', `Scroll after 100 ms: ${told}`);
+}
+
+print('linux-mouse: all 10 cases passed');

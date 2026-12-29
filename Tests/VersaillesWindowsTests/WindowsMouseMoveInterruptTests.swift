@@ -150,13 +150,15 @@ struct WindowsMouseMoveInterruptTests {
         #expect(kind == 1)
     }
 
-    @Test("real wheel scroll reports kind 5 and injected wheel scroll is ignored")
+    @Test("real wheel scroll reports kind 5, throttles within 100 ms, and ignores injected scroll")
     func wheelScrollClassificationAndHubDelivery() async {
         var filter = makeFilter(at: (200, 200))
         #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEWHEEL), 200, 200, 0, 0, 10, 96) == 5)
-        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEHWHEEL), 200, 200, 0, 0, 20, 96) == 5)
-        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEWHEEL), 200, 200, Self.injected, Self.tag, 30, 96) == -1)
-        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEHWHEEL), 200, 200, 0, Self.tag, 40, 96) == -1)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEWHEEL), 200, 200, 0, 0, 20, 96) == -1)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEHWHEEL), 200, 200, 0, 0, 109, 96) == -1)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEHWHEEL), 200, 200, 0, 0, 110, 96) == 5)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEWHEEL), 200, 200, Self.injected, Self.tag, 220, 96) == -1)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEHWHEEL), 200, 200, 0, Self.tag, 330, 96) == -1)
 
         let hub = WindowsUserActivityHub(agentTag: Self.tag)
         var events = hub.userActivityWithPoint.makeAsyncIterator()

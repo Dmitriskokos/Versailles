@@ -117,6 +117,14 @@ struct CGEventInputDriverTests {
             type: .scrollWheel, userData: 0, sourceStateID: hid,
             sourceUnixProcessID: Int64(ProcessInfo.processInfo.processIdentifier)
         ) == nil)
+        #expect(classifier.classify(
+            type: .scrollWheel, momentumPhase: 1, userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID
+        ) == nil)
+        #expect(classifier.allowsScroll(at: 10.0, last: nil))
+        #expect(!classifier.allowsScroll(at: 10.05, last: 10.0))
+        #expect(!classifier.allowsScroll(at: 10.099, last: 10.0))
+        #expect(classifier.allowsScroll(at: 10.1, last: 10.0))
+        #expect(classifier.allowsScroll(at: 10.15, last: 10.0))
         #expect(MacUserInputEvent.scrollWheel(point: Point(x: -120, y: 45)).portable == .scrollWheel)
         #expect(MacUserInputEvent.scrollWheel(point: Point(x: -120, y: 45)) != MacUserInputEvent.scrollWheel(point: Point(x: 10, y: 45)))
     }

@@ -124,6 +124,8 @@ public final class CGEventInputDriver: InputDriver, @unchecked Sendable {
     private let heldButtons = OSAllocatedUnfairLock<Set<MouseButton>>(initialState: [])
     /// Configured global shortcut ignored by the keyboard tap so pressing it to answer does not interrupt.
     private let ignoredShortcut = OSAllocatedUnfairLock<CGUserInputClassifier.Shortcut?>(initialState: nil)
+    /// Monotonic timestamp (`systemUptime`) of the last emitted real scroll event.
+    private let lastScrollTime = OSAllocatedUnfairLock<TimeInterval?>(initialState: nil)
 
     /// Sets (or clears with `nil`) the global shortcut key combination filtered out of real user key events.
     public func setIgnoredShortcut(_ shortcut: CGUserInputClassifier.Shortcut?) {
@@ -698,6 +700,7 @@ public final class CGEventInputDriver: InputDriver, @unchecked Sendable {
         let userData = event.getIntegerValueField(.eventSourceUserData)
         let keyCode = (type == .keyDown) ? event.getIntegerValueField(.keyboardEventKeycode) : 0
         let flags: CGEventFlags = (type == .keyDown) ? event.flags : []
+        let momentumPhase = (type == .scrollWheel) ? event.getIntegerValueField(.scrollWheelEventMomentumPhase) : 0
         let isAutoRepeat = (type == .keyDown) ? (event.getIntegerValueField(.keyboardEventAutorepeat) != 0) : false
         let now = Date()
         let sourceStateID = event.getIntegerValueField(.eventSourceStateID)
@@ -711,6 +714,7 @@ public final class CGEventInputDriver: InputDriver, @unchecked Sendable {
             type: type,
             keyCode: keyCode,
             flags: flags,
+            momentumPhase: momentumPhase,
             isAutoRepeat: isAutoRepeat,
             userData: userData,
             sourceStateID: sourceStateID,
@@ -718,6 +722,16 @@ public final class CGEventInputDriver: InputDriver, @unchecked Sendable {
             shortcut: shortcut,
             timestamp: now
         ) else { return }
+
+        if classified == .scrollWheel {
+            let uptime = ProcessInfo.processInfo.systemUptime
+            let allowed = lastScrollTime.withLock { last in
+                guard classifier.allowsScroll(at: uptime, last: last) else { return false }
+                last = uptime
+                return true
+            }
+            guard allowed else { return }
+        }
 
         activityHub.yield(classified)
         switch classified {

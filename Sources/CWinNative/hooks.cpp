@@ -24,6 +24,7 @@ namespace {
 constexpr double kMoveMinDistanceDip = 6.0;
 constexpr int64_t kMoveMinIntervalMs = 40;
 constexpr int64_t kMoveIdleResetMs = 500;
+constexpr int64_t kScrollMinIntervalMs = 100;
 constexpr WPARAM kSpiSetLogicalDpiOverride = 0x009F;
 
 int64_t steadyTimeMs() {
@@ -541,6 +542,11 @@ int versailles_win_hooks_classify_mouse(
         return 1;
     }
     if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) {
+        if (filter->has_emitted_scroll && now_ms - filter->last_scroll_emit_ms < kScrollMinIntervalMs) {
+            return -1;
+        }
+        filter->last_scroll_emit_ms = now_ms;
+        filter->has_emitted_scroll = 1;
         return 5;
     }
     return -1;
