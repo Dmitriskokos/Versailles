@@ -195,3 +195,45 @@ struct DictatedWordsTests {
         for told in ["digita aí que \(long)", "digita pra ela que \(long)", "digita embaixo: \(long)", "digita \(long), mas não manda"] { #expect(read(told) == nil, "\(told)") }
     }
 }
+
+/// The recognizer ends what was said with a stop. Typed into a terminal it is part of the command: "Claude." is not found.
+@Suite("A recognizer's stop is no part of a command")
+struct TerminalStopTests {
+    private func actions(_ said: String, in application: String) -> [Action] {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let app = AppRef(bundleID: application, name: "Front", pid: 3)
+        return FastPathEngine(system: .mac).evaluate(
+            transcript: Transcript(id: UUID(), text: said, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test"),
+            sessionOpen: true, snapshot: AccessibilitySnapshot(app: app, windowTitle: "w", elements: [], capturedAt: now),
+            lastActionLine: nil).actions
+    }
+
+    private static func typing(_ text: String) -> Action { .typeText(text: text, into: nil) }
+
+    @Test(arguments: [("Digita Claude.", "Claude"), ("digita ls.", "ls"), ("Digita ls -la.", "ls -la"), ("digita versão 2.", "versão 2")])
+    func inATerminalItGoes(said: String, typed: String) {
+        #expect(actions(said, in: "com.apple.Terminal") == [Self.typing(typed)])
+    }
+
+    @Test(arguments: [
+        ("digita ls ponto final", "ls."), ("Digita ls ponto final.", "ls."), ("digita git add .", "git add ."), ("digita cd ..", "cd .."),
+        ("digita ls ./", "ls ./"), ("digita espera...", "espera..."), ("digita \"oi.\"", "oi."),
+    ])
+    func whatIsAskedForStays(said: String, typed: String) {
+        #expect(actions(said, in: "com.apple.Terminal") == [Self.typing(typed)])
+    }
+
+    @Test(arguments: [("Digita Claude.", "Claude."), ("digita bom dia.", "bom dia.")])
+    func outsideATerminalItStays(said: String, typed: String) {
+        #expect(actions(said, in: "com.apple.TextEdit") == [Self.typing(typed)])
+    }
+
+    @Test(arguments: [
+        ("Digita ls. Aperta enter.", "ls"), ("Digita git add . Aperta enter.", "git add ."),
+        ("Digita git add . e dá Enter.", "git add ."), ("Digita cd .. e dá Enter.", "cd .."),
+        ("Digita .vimrc e dá Enter.", ".vimrc"), ("Digita a e. Aperta enter.", "a e"),
+    ])
+    func withItsKey(said: String, typed: String) throws {
+        #expect(actions(said, in: "com.apple.Terminal") == [Self.typing(typed), .press(try KeyCombo(key: "return", modifiers: []))])
+    }
+}
