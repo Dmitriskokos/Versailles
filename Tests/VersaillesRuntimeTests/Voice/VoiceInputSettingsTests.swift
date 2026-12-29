@@ -60,9 +60,16 @@ struct VoiceInputSettingsTests {
     }
 
     @Test func productionDefaultReadsTheStandardDomainWithoutChangingIt() {
-        let stored = UserDefaults.standard.object(forKey: VoiceInputSettings.reduceNoiseKey)
-        let expected = (stored as? Bool) ?? VoiceInputSettings.defaultReduceNoise
-        #expect(VoiceInputSettings.load().reduceNoise == expected)
+        let key = VoiceInputSettings.reduceNoiseKey
+        let before = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let before { UserDefaults.standard.set(before, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let chosen = !((before as? Bool) ?? VoiceInputSettings.defaultReduceNoise)
+        UserDefaults.standard.set(chosen, forKey: key)
+        #expect(VoiceInputSettings.load().reduceNoise == chosen)
+        #expect(UserDefaults.standard.object(forKey: key) as? Bool == chosen)
     }
 
     @Test func theChoiceBecomesTheMicrophoneProcessingFlag() {

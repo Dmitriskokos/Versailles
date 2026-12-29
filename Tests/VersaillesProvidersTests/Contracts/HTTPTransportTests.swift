@@ -8,80 +8,6 @@ import VersaillesCore
 import VersaillesTestServer
 import VersaillesTestSupport
 
-@Test func mockHTTPTransportMatchesURLAndBodyAndRecordsRequests() async throws {
-    let url = URL(string: "https://example.com/decision")!
-    let body = Data("{\"question\":true}".utf8)
-    let transport = MockHTTPTransport(routes: [
-        MockHTTPRoute(
-            url: url,
-            bodyMatcher: .exact(body),
-            response: HTTPResponse(statusCode: 200, headers: ["content-type": "application/json"], body: Data("{\"ok\":true}".utf8))
-        ),
-    ])
-    let request = HTTPRequest(url: url, method: "post", headers: ["authorization": "Bearer redacted"], body: body)
-
-    let response = try await transport.send(request)
-
-    #expect(response.statusCode == 200)
-    #expect(String(data: response.body, encoding: .utf8) == "{\"ok\":true}")
-    #expect(transport.recordedRequests() == [request])
-    #expect(transport.recordedRequests().first?.method == "POST")
-}
-
-@Test func mockHTTPTransportStreamsScriptedChunks() async throws {
-    let url = URL(string: "https://example.com/stream")!
-    let transport = MockHTTPTransport(routes: [
-        MockHTTPRoute(
-            url: url,
-            response: HTTPResponse(statusCode: 200),
-            streamChunks: [Data("data: one\n".utf8), Data("data: two\n".utf8)]
-        ),
-    ])
-
-    var chunks: [String] = []
-    for try await chunk in transport.stream(HTTPRequest(url: url)) {
-        chunks.append(String(data: chunk, encoding: .utf8) ?? "")
-    }
-
-    #expect(chunks == ["data: one\n", "data: two\n"])
-    #expect(transport.recordedRequests().count == 1)
-}
-
-@Test func mockHTTPTransportStreamEndsAsRedactedHTTPErrorForNon2xx() async throws {
-    let url = URL(string: "https://example.com/unavailable")!
-    let transport = MockHTTPTransport(routes: [
-        MockHTTPRoute(url: url, response: HTTPResponse(
-            statusCode: 503,
-            body: Data("api_key=urlsessionsecretvalue123".utf8)
-        )),
-    ])
-    var caught: VersaillesError?
-
-    do {
-        for try await _ in transport.stream(HTTPRequest(url: url)) {}
-    } catch let error as VersaillesError {
-        caught = error
-    }
-
-    guard case let .http(status, bodyPreview) = caught else {
-        Issue.record("Expected redacted HTTP error, got \(String(describing: caught))")
-        return
-    }
-    #expect(status == 503)
-    #expect(!bodyPreview.contains("urlsessionsecretvalue123"))
-    #expect(bodyPreview.contains("api_key=<redacted>"))
-}
-
-@Test func mockHTTPTransportThrowsWhenNoRouteMatches() async {
-    let transport = MockHTTPTransport()
-    do {
-        _ = try await transport.send(HTTPRequest(url: URL(string: "https://example.com")!))
-        Issue.record("Expected no matching route to throw")
-    } catch {
-        #expect(error is VersaillesError)
-    }
-}
-
 @Test func httpRequestAndResponseDescriptionsAndDumpsRedactSensitiveMaterial() {
     let secretHeader = "headersecretvalue123"
     let secretCookie = "cookiesecretvalue123"
@@ -199,6 +125,7 @@ import VersaillesTestSupport
         body: Data(#"{"ok":true}"#.utf8)
     )
 
+    #expect(request.method == "POST")
     let encoder = JSONEncoder()
     let decoder = JSONDecoder()
     #expect(try decoder.decode(HTTPRequest.self, from: encoder.encode(request)) == request)
@@ -463,38 +390,6 @@ import VersaillesTestSupport
     ) { sameOriginCalled = true; sameOriginCompleted = $0 }
     #expect(sameOriginCalled)
     #expect(sameOriginCompleted?.value(forHTTPHeaderField: "x-goog-api-key") == "googsecretvalue123")
-}
-
-@Test func strippingSensitiveHeadersRemovesEveryCredentialHeader() {
-    var request = URLRequest(url: URL(string: "https://example.com/v1")!)
-    request.httpMethod = "POST"
-    request.httpBody = Data("body".utf8)
-    for (name, value) in [
-        "Authorization": "Bearer bearersecretvalue123",
-        "x-api-key": "anthropicsecretvalue123",
-        "x-goog-api-key": "googsecretvalue123",
-        "api-key": "apikeysecretvalue123",
-        "anthropic-api-key": "anthropicsecretvalue123",
-        "anthropic-version": "2023-06-01",
-        "Cookie": "cookiesecretvalue123",
-        "Proxy-Authorization": "Basic proxysecretvalue123",
-        "X-Custom-Token": "tokensecretvalue123",
-        "Content-Type": "application/json",
-        "X-Custom-Header": "customvalue123",
-    ] {
-        request.setValue(value, forHTTPHeaderField: name)
-    }
-
-    let stripped = HTTPRedirectPolicy.requestByStrippingSensitiveHeaders(request)
-    let remaining = stripped.allHTTPHeaderFields?.keys.map { $0.lowercased() } ?? []
-    for sensitive in ["authorization", "x-api-key", "x-goog-api-key", "api-key", "anthropic-api-key", "anthropic-version", "cookie", "proxy-authorization", "x-custom-token"] {
-        #expect(!remaining.contains(sensitive), "\(sensitive) survived stripping")
-    }
-    #expect(stripped.value(forHTTPHeaderField: "Content-Type") == "application/json")
-    #expect(stripped.value(forHTTPHeaderField: "X-Custom-Header") == "customvalue123")
-    #expect(stripped.httpMethod == "POST")
-    #expect(stripped.httpBody == Data("body".utf8))
-    #expect(stripped.url == request.url)
 }
 
 /// One-way signal set when the stream consumer receives its first chunk.

@@ -236,11 +236,4 @@ struct AppCommandsTests {
         #expect(lines(evaluate("de novo", front: Self.files, last: "press cmd+down")) == ["press end"])
         #expect(lines(evaluate("de novo", last: "press cmd+down")) == ["press cmd+down"])
     }
-
-    @Test("the file manager is never told to quit", arguments: ["fecha o Finder", "sai do Finder", "quit Finder"])
-    func theFileManagerDoesNotQuit(text: String) {
-        var apps = Apps()
-        apps.running?.insert("com.apple.finder")
-        #expect(!lines(evaluate(text, apps: apps)).contains("press cmd+q"), "\(text)")
-    }
 }

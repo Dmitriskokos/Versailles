@@ -114,7 +114,12 @@ struct LiveSpeechPauseTests {
         clock.instant += .milliseconds(recognizer.rest - 1)
         #expect(ran(live.poll()).isEmpty)
         clock.instant += .milliseconds(1)
-        #expect(ran(live.poll()) == [text])
+        let requests = live.poll()
+        #expect(ran(requests) == [text])
+        guard case .immediate? = requests.first?.kind else { Issue.record("not immediate: \(requests)"); return }
+        let clause: LiveSpeechClauseKind = ["Rola para baixo", "Scroll down"].contains(text) ? .scroll
+            : text == "Pausa o vídeo" ? .screen : .navigation
+        #expect(requests.first?.clause == clause, "\(text)")
 
         var marked = coordinator()
         _ = marked.ingest(transcript(text + ".", pause: true))

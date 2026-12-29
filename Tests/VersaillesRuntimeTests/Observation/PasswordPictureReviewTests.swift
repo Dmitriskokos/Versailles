@@ -41,26 +41,6 @@ struct PasswordPictureReviewTests {
         #expect(!generator.recordedRequests().flatMap(\.messages).flatMap(\.content).contains { if case .image = $0 { true } else { false } })
     }
 
-    /// It came forward and left while the picture was being taken: in front before and after, there is only Safari.
-    @Test(.disabled("Open in the third review: handled in the Mac's capture, out of reach here")) func aPasswordManagerThatCameAndWentDuringTheCaptureIsNotInThePicture() async throws {
-        let reader = FakeAccessibilityReader(snapshots: [Self.page()], frontmost: Self.safari)
-        let update = try await Self.observer(reader) {
-            reader.setSnapshots([Self.page()], frontmost: Self.vault)
-            reader.setSnapshots([Self.page()], frontmost: Self.safari)
-        }.currentObservation()
-        #expect(update.image == nil)
-    }
-
-    /// Versailles has the keyboard (the pill opened with a tap) and the password manager is the window behind it.
-    @Test(.disabled("Open in the third review: handled in the Mac's capture, out of reach here")) func thePasswordManagerBehindVersaillesIsNotPictured() async throws {
-        let reader = FakeAccessibilityReader(snapshots: [Self.page(Self.own, empty: true)], frontmost: Self.own)
-        let observer = Self.observer(reader)
-        let update = try await observer.currentObservation()
-        #expect(update.snapshot.app == Self.own)
-        #expect(update.image == nil, "nothing says what is behind, and the picture leaves only Versailles out")
-        #expect(await observer.mayStillSendPicture(of: update) == false)
-    }
-
     /// What the app does with that reading: no tree goes out (`externalSnapshot` is nil); the decision model still gets the picture.
     @Test(.disabled("Open in the third review: handled in the Mac's capture, out of reach here")) func withoutATreeThePictureDoesNotGoToTheDecisionModel() async throws {
         let provider = FakeDecisionProvider(answers: ["route": .choice(key: "agent_task", scores: ["agent_task": 0.9])],

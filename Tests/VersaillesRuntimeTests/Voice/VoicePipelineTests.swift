@@ -1311,6 +1311,14 @@ struct VoicePipelineTests {
             silentChunk(at: 900_000_000),
         ])
         let pipeline = VoicePipeline(dependencies: .init(audioInput: input, speechToText: FailingSTT()))
+        let eventsStream = await pipeline.events
+        let eventsTask = Task {
+            await collectEvents(
+                from: eventsStream,
+                description: ".transcript check",
+                until: { $0 == .endpointReached }
+            )
+        }
         let errorsStream = await pipeline.errors
         let errorTask = Task {
             await withTaskGroup(of: (error: VersaillesError?, timedOut: Bool).self) { group in
@@ -1341,6 +1349,10 @@ struct VoicePipelineTests {
         #expect(emittedError == .network("dropped"))
         #expect(!(await pipeline.isListeningNow))
         await pipeline.stop()
+        await pipeline.emitForInvocationTest(.endpointReached)
+        let events = await eventsTask.value
+        #expect(!events.contains { if case .transcript = $0 { true } else { false } },
+                "a failed transcript stream emits no transcript, not even an empty one")
     }
 
     @Test(.timeLimit(.minutes(5)))

@@ -1,5 +1,9 @@
 import Foundation
 import Testing
+import VersaillesCore
+import VersaillesPlatform
+import VersaillesRuntime
+import VersaillesTestSupport
 @testable import VersaillesMac
 import VersaillesProviders
 
@@ -156,10 +160,53 @@ struct VoiceModelResidencyTests {
         #expect(await inference.unloadScheduled == false)
     }
 
-    @Test func appleSpeechIsPreparedWhenTheShortcutIsPressed() {
-        // The shortcut calls `ShellModel.prewarmVoice`, which prepares any `SpeechPrewarming` recognizer:
-        // Apple Speech is one, like Parakeet.
-        #expect((AppleSpeechProvider() as any SpeechToTextProvider) is any SpeechPrewarming)
-        #expect((ParakeetSpeechToTextProvider(keepLoaded: { false }) as any SpeechToTextProvider) is any SpeechPrewarming)
+    @MainActor @Test func appleSpeechIsPreparedWhenTheShortcutIsPressed() async throws {
+        // The shortcut calls `ShellModel.prewarmVoice`, which prepares any `SpeechPrewarming` recognizer,
+        // Apple Speech among them: a spy records the real call and its language.
+        final class PrewarmSpy: SpeechToTextProvider, SpeechPrewarming, @unchecked Sendable {
+            let id = ProviderID(rawValue: "apple-speech")
+            let kind = ProviderKind.speechToText
+            let displayName = "Apple Speech spy"
+            let capabilities: Set<Capability> = [.speechToText]
+            private let lock = NSLock()
+            private var calls: [String] = []
+            var preparedLocales: [String] { lock.withLock { calls } }
+            func prepareForListening(locale: String) async { lock.withLock { calls.append(locale) } }
+            func supportedLocales() async -> [String] { ["pt-BR"] }
+            func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
+                throw VersaillesError.unsupported("not used")
+            }
+        }
+        let spy = PrewarmSpy()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("prewarm-\(UUID().uuidString)")
+        let suite = "Versailles.PrewarmTests.\(UUID().uuidString)"
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(SpeechLanguage.portuguese.rawValue, forKey: SpeechLanguage.defaultsKey)
+        let permissions = FakePermissionsProvider(statuses: Dictionary(
+            uniqueKeysWithValues: OnboardingFlow.minimumRequiredPermissions.map { ($0, .granted) }))
+        let progress = OnboardingStateStore(fileURL: directory.appendingPathComponent("onboarding.json"))
+        let model = ShellModel(
+            permissions: permissions,
+            hardware: FakeHardwareProfile(hardwareInfo: HardwareInfo(
+                chip: "Test", architecture: "arm64", physicalMemoryBytes: 8 << 30, hasNeuralEngine: true,
+                osName: "macOS", osVersion: OSVersion(major: 27, minor: 3, patch: 0))),
+            secrets: InMemorySecretStore(), transport: MockHTTPTransport(),
+            factories: PlatformProviderFactories(makeAppleSpeech: { _ in spy }),
+            shortcut: GlobalShortcut(registersWithSystem: false) {},
+            store: ConfigurationStore(fileURL: directory.appendingPathComponent("providers.json")),
+            progress: progress, defaults: defaults,
+            appleSpeechAssets: AppleSpeechAssets(readiness: { _ in .ready }, install: { _ in .ready }),
+            reopen: { false }, runDemo: { _ in .succeeded }, onMute: { _ in })
+        await model.load()
+        try await model.next()
+        try await model.next()
+        try await model.choose(.appleSpeech)
+        try #require(model.state.selectedSpeechEngine == .appleSpeech)
+        await model.prewarmVoice()
+        #expect(spy.preparedLocales == ["pt-BR"])
     }
 }

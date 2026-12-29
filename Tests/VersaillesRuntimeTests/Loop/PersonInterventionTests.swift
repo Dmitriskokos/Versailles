@@ -1332,7 +1332,10 @@ struct PersonInterventionTests {
         #expect(await executor.maxConcurrentExecutions == 1)
         #expect(await executor.executedSteps.map(\.id) == [oldStep.id, newStep.id])
         #expect(await executor.executedSteps.last?.provenance?.snapshotGeneration == 2)
-        #expect(harness.time.elapsed == .milliseconds(700))
+        // The observer's farewell takes its own 100 ms after the turn is done; what matters is that the request
+        // waited the settle and not the old step's 1 s limit.
+        let elapsed = harness.time.elapsed
+        #expect(elapsed >= .milliseconds(700) && elapsed < .seconds(1), "elapsed \(elapsed)")
         let errors = await overlay.states.filter { $0.0 == .error }
         #expect(errors.isEmpty)
         #expect(details.value == ["done"])

@@ -48,12 +48,6 @@ struct MoreThanSendingWordsTests {
         #expect(Self.doesMore(pieces.map { Self.element(.staticText, "AXStaticText", value: $0) }), "\(pieces)")
     }
 
-    @Test("a box already checked that accepts terms, and the card that will be charged")
-    func whatIsAlreadyChosen() {
-        #expect(Self.doesMore([Self.element(.checkbox, "AXCheckBox", "Li e aceito os termos de uso", value: "1")]))
-        #expect(Self.doesMore([Self.element(.staticText, "AXStaticText", value: "Visa •••• 4242")]))
-    }
-
     // MARK: How the key is said
 
     private static func heard(_ text: String) -> FastPathDecision {

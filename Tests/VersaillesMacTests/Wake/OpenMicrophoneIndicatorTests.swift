@@ -55,8 +55,9 @@ struct OpenMicrophoneIndicatorTests {
     }
 
     /// The icon in its ring, in the three themes, light and dark, at the size of a normal and of a Retina screen.
-    @Test func theIconInItsRing() throws {
-        guard let folder = ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_SNAPSHOTS"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_SNAPSHOTS"] != nil))
+    func theIconInItsRing() throws {
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_SNAPSHOTS"]))
         for scheme in [ColorScheme.light, .dark] {
             for scale in [1, 2] {
                 let view = HStack(spacing: 8) {
@@ -66,9 +67,23 @@ struct OpenMicrophoneIndicatorTests {
                     }
                 }
                 .padding(12).background(Color(dobra: scheme == .dark ? 0x15181f : 0xe9edf4)).environment(\.colorScheme, scheme)
-                let png = try #require(try drawn(view, scale: scale).representation(using: .png, properties: [:]))
-                try png.write(to: URL(fileURLWithPath: folder)
-                    .appendingPathComponent("icone-\(scheme == .dark ? "escuro" : "claro")-\(scale)x.png"))
+                let bitmap = try drawn(view, scale: scale)
+                #expect(bitmap.pixelsWide == 778 * scale && bitmap.pixelsHigh == 72 * scale, "\(scheme) \(scale)x")
+                func rgb(_ x: Double, _ y: Double) -> (Double, Double, Double) {
+                    let color = bitmap.colorAt(x: Int(x * Double(scale)), y: Int(y * Double(scale)))?.usingColorSpace(.deviceRGB)
+                    return (Double(color?.redComponent ?? 0), Double(color?.greenComponent ?? 0), Double(color?.blueComponent ?? 0))
+                }
+                func difference(_ a: (Double, Double, Double), _ b: (Double, Double, Double)) -> Double {
+                    abs(a.0 - b.0) + abs(a.1 - b.1) + abs(a.2 - b.2)
+                }
+                for (index, theme) in [PillTheme.dark, .light, .liquidGlass].enumerated() {
+                    let left = 12.0 + Double(index) * 254
+                    // The microphone sits at the centre of its 32-point ring; 45 is the empty gap after the ring.
+                    let icon = rgb(left + 24, 36), surface = rgb(left + 45, 36)
+                    #expect(difference(icon, surface) > 0.15, "\(scheme) \(scale)x \(theme): empty icon")
+                }
+                let png = try #require(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: folder.appendingPathComponent("icone-\(scheme == .dark ? "escuro" : "claro")-\(scale)x.png"))
             }
         }
     }

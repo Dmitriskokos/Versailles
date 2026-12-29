@@ -271,9 +271,19 @@ struct UpdateInstallerTests {
         #expect(place.version == "0.2.1")
     }
 
-    @Test func aProgramThatHangsOrSaysAnotherVersionDoesNotStart() throws {
+    @Test(.timeLimit(.minutes(1))) func aProgramThatHangsOrSaysAnotherVersionDoesNotStart() async throws {
         let place = try Place()
         #expect(UpdateHandoff.starts(place.app, old) && !UpdateHandoff.starts(place.app, new))
+        let hanging = place.base.appending(path: "Hanging.app")
+        try TinyApp.make("0.2.2", at: hanging, script: "exec sleep 60", signed: false)
+        let started = ContinuousClock.now
+        #expect(!UpdateHandoff.starts(hanging, new))
+        let elapsed = started.duration(to: .now)
+        #expect(elapsed >= .seconds(9) && elapsed < .seconds(30), "the probe was given up at the timeout, took \(elapsed)")
+        for _ in 0..<200 where UpdateHandoff.isRunning(hanging) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!UpdateHandoff.isRunning(hanging))
         #expect(UpdateHandoff.runIfRequested(arguments: ["Versailles", UpdateHandoff.probe]) == 0)
         #expect(!UpdateHandoff.isRunning(place.app))
         // This very process, seen by its path.

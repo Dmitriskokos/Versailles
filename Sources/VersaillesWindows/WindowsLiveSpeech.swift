@@ -41,12 +41,16 @@ final class WindowsLiveSpeech {
     private var bringsTheRest = false
     /// A stop said here is on its way, or arrived: the session being stopped is no reason to drop what is said after it.
     private var stopsItself = false
+    /// How many times what was being said was given up: what waited for the session meanwhile is not ours to take.
+    private var abandoned = 0
     private var correction: String?
     private var keepsTheMicrophone = false
     /// How many conversations had ended as this sentence began. One more, and the person left.
     private var endings: Int?
     private(set) var resuming: Task<Void, Never>?
     private(set) var finalCharacters = 0
+    /// A whole sentence is on its way to the session, which knows of no request until it gets there.
+    private var handover: (id: UUID, arrival: Task<Void, Never>, arrived: AsyncStream<Void>.Continuation)?
 
     /// The pill goes on listening while a part of the sentence runs.
     private var pillStays = false
@@ -75,14 +79,16 @@ final class WindowsLiveSpeech {
 
     /// It is about to open. `runsEarly`: not to the answer of what the session asked, nor after the name.
     func opened(runsEarly: Bool, held: Bool) async {
-        if runsEarly || live.queueTask == nil { giveUp() }
+        // What was said before this and still waits its turn is done all the same.
+        let goesOn = live.hasOneWaiting
+        if goesOn { endSentence() } else if runsEarly || live.queueTask == nil { giveUp() }
         isOpen = runsEarly
         if preparesForSpeech { await session.cancelPanelSpeech() }
         preparesForSpeech = runsEarly
         guard runsEarly else { return }
         (isHeld, isReleased, endings) = (held, false, voice?.conversationsEnded)
         if let grammar = grammar() {
-            live.startOver()
+            if !goesOn { live.startOver() }
             live.configure(grammar)
         }
         await session.beginPanelSpeech(handsOverPartials: true)
@@ -108,7 +114,13 @@ final class WindowsLiveSpeech {
         isOpen = false
         switch await session.state {
         case .thinking, .acting, .awaitingConfirmation: endSentence()
-        case .idle, .listening, .interrupted, .error: giveUp()
+        // Between two requests of the queue the session is at rest too.
+        case .idle, .listening: if live.hasOneWaiting { endSentence() } else { giveUp() }
+        // A stop closes it too, and what was said after the stop may be here already.
+        case .interrupted:
+            await live.dropWhatWasStopped()
+            if live.hasOneWaiting { endSentence() } else { giveUp() }
+        case .error: giveUp()
         }
         guard preparesForSpeech else { return }
         preparesForSpeech = false
@@ -117,9 +129,11 @@ final class WindowsLiveSpeech {
 
     /// Nothing said so far runs any more. What already runs is the session's to stop.
     func giveUp() {
+        abandoned &+= 1
         // The session came to rest in the middle of it, and nobody was told.
         if owesTheEnd { Task { [session, tell] in if await session.state == .idle { await tell(.idle) } } }
         live.reset()
+        hasArrived()
         endSentence()
         owesTheEnd = false
         pillStays = false
@@ -129,11 +143,14 @@ final class WindowsLiveSpeech {
     }
 
     /// The person left in the middle of a request: the part that runs stops, what waits behind it never starts, and the microphone
-    /// closes. The conversation was ended before.
-    func leave() async {
+    /// closes. The conversation was ended before. `byItself`: nobody closed it, and a whole request that waits is done all the same.
+    func leave(byItself: Bool = false) async {
         // It listens again by now, or found that the person left.
         await resuming?.value
-        guard owesTheEnd else { return }
+        guard owesTheEnd else {
+            if !byItself { live.dropWhatWaits() }
+            return
+        }
         // With nothing running there is nothing to tell was interrupted.
         if await session.state == .listening { await session.endListening() } else { await session.interrupt(source: .ui) }
         // Between two parts the session is at rest, and closes nothing.
@@ -150,10 +167,11 @@ final class WindowsLiveSpeech {
     /// `question`: the one on the screen as a final came.
     func takes(_ transcript: Transcript, soundPlaying: Bool, saidTo question: UUID?) async -> Bool {
         guard isOpen else { return false }
+        let (saidIn, endings) = (abandoned, voice?.conversationsEnded)
         live.beginUtteranceIfNeeded()
-        if transcript.isFinal { return await end(transcript, saidTo: question) }
+        if transcript.isFinal { return await end(transcript, saidTo: question, saidIn: saidIn, endings: endings) }
         // Over a question, only finished words answer.
-        guard transcript.text.contains(where: \.isLetter), await session.pendingQuestion == nil, isOpen else { return false }
+        guard transcript.text.contains(where: \.isLetter), await session.pendingQuestion == nil, isOpen, abandoned == saidIn else { return false }
         isMidSentence = true
         var words = transcript
         // The hand on the shortcut says whose words they are, with something playing too.
@@ -166,20 +184,40 @@ final class WindowsLiveSpeech {
         return false
     }
 
-    private func end(_ final: Transcript, saidTo question: UUID?) async -> Bool {
+    /// The speech was given up while `final` still waited for the session. A final said before the stop, or before the
+    /// conversation ended, goes with it: taken here with nothing to run. Any other goes whole to the session.
+    private func takenAfterGivingUp(_ final: Transcript, endings: Int?) async -> Bool {
+        let conversationEnded = voice?.conversationsEnded != endings
+        let stoppedAt = await session.stoppedAt
+        let stopped = conversationEnded || stoppedAt.map { final.updatedAt <= $0 } == true
+        if stopped { ShortcutTrace.log("live: final stopped while waiting chars=\(final.text.count)") }
+        return stopped
+    }
+
+    private func end(_ final: Transcript, saidTo question: UUID?, saidIn: Int, endings: Int?) async -> Bool {
         // It ends the conversation, whatever its first words stopped already.
         if voice?.isConversing == true, StopPhrases.endsTheConversation(final.text) {
             giveUp()
             return false
         }
         let acted = hasActed
-        guard acted || live.hasRequestRunning else {
+        // Its own request asks, and only the session has the answer.
+        // With another one waiting already, a new request goes behind it, and the question still waits for its answer.
+        var isAnswer = question != nil && !acted
+        if isAnswer, let question, live.hasOneWaiting { isAnswer = await session.answers(final.text, to: question) }
+        if abandoned != saidIn { return await takenAfterGivingUp(final, endings: endings) }
+        let waits = !isAnswer && !acted ? await waitsForTheOneBefore(final) : false
+        if abandoned != saidIn { return await takenAfterGivingUp(final, endings: endings) }
+        let isAnswered = question != nil && !acted && !waits && !live.isTurnRunning
+        guard !isAnswered, acted || live.hasRequestRunning || waits else {
             // What ran of it was taken back: all of it is the session's, once it listens again.
             if owesTheEnd {
                 await resuming?.value
+                if abandoned != saidIn { return await takenAfterGivingUp(final, endings: endings) }
                 (owesTheEnd, pillStays, kept) = (false, false, (nil, nil))
             }
             endSentence()
+            isOnItsWay(for: final.id)
             return false
         }
         // Stopping waits for nothing, and nothing said before it starts any more. The session does the rest.
@@ -189,7 +227,7 @@ final class WindowsLiveSpeech {
         }
         // What asks runs in the queue: behind it, the answer would wait for its own question. The rest of the sentence that made
         // the question is no answer to it, and does wait.
-        if let question, !acted, live.isTurnRunning {
+        if let question, !acted, !waits, live.isTurnRunning {
             live.takeover = (final, Task { [session] in await session.handleAnswer(final, to: question) })
             endSentence()
             return true
@@ -212,14 +250,37 @@ final class WindowsLiveSpeech {
         bringsTheRest = true
         await endsUtterance()
         bringsTheRest = false
+        if abandoned != saidIn { return await takenAfterGivingUp(final, endings: endings) }
         live.enqueue(requests)
         // The part before it ended meanwhile, and nothing is left.
         if runs, live.queueTask == nil { await queueEnded() }
         return true
     }
 
+    /// Said whole, the request before is the session's alone, and the next one would take its place. As on the Mac, it waits instead. Not a
+    /// stop, which the session reads.
+    private func waitsForTheOneBefore(_ final: Transcript) async -> Bool {
+        let normalized = TextNormalizer.normalize(final.text)
+        guard live.speech != nil, !normalized.isEmpty, !StopPhrases.isStop(normalized: normalized, config: .default, isAtWork: true,
+                                                                       isQuestion: StopPhrases.endsAsAQuestion(final.text)) else { return false }
+        return live.queueTask != nil || handover != nil ? true : await session.hasRequest
+    }
+
+    private func isOnItsWay(for id: UUID) {
+        hasArrived()
+        let (arrives, arrived) = AsyncStream<Void>.makeStream()
+        handover = (id, Task { for await _ in arrives {} }, arrived)
+    }
+
+    func hasArrived(_ id: UUID? = nil) {
+        guard let current = handover, id == nil || current.id == id else { return }
+        current.arrived.finish()
+        handover = nil
+    }
+
     /// The session has a whole sentence. The person is done talking for it too: a question about it may open a microphone of its own.
-    func handedOver() async {
+    func handedOver(_ id: UUID? = nil) async {
+        hasArrived(id)
         if preparesForSpeech { await endsUtterance() }
     }
 
@@ -351,11 +412,19 @@ extension WindowsLiveSpeech: InvocationLiveSpeechHost {
     /// The bar already gave way to the first words (`CalledVoiceIO`), and the pill never takes the keyboard.
     func makeWay(early: Bool) async {
         await resuming?.value
+        // The session may have one that came whole, not from this queue, or be about to.
+        await handover?.arrival.value
+        await session.whenTheRequestEnds()
+        // Given up by a stop said here, which owes the end.
+        guard live.starting != nil else { return }
         // The hand stopped what ran: what waited behind it was stopped too.
-        if await session.wasStopped, !stopsItself { return giveUp() }
+        if !stopsItself, await session.wasStopped {
+            await live.dropWhatWasStopped()
+            guard live.starting != nil else { return live.hasOneWaiting ? () : giveUp() }
+        }
         await drawing?.value
-        // Given up meanwhile, as the screen locked: it will not run, and nobody would end it.
-        guard !Task.isCancelled else { return }
+        // Given up meanwhile, as the screen locked or a stop arrived: it will not run, and nobody would end it.
+        guard !Task.isCancelled, live.starting != nil else { return }
         (stopsItself, owesTheEnd, pillStays) = (false, early, early)
         kept = (nil, nil)
     }

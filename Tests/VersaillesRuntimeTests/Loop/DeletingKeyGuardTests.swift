@@ -292,4 +292,53 @@ struct DeletingKeyHolderTests {
         #expect(!(try! KeyCombo(key: "delete", modifiers: [.command])).targetsFrontApplication)
         #expect((try! KeyCombo(key: "w", modifiers: [.command])).targetsFrontApplication)
     }
+
+    /// The element the snapshot names is the one that takes the key, though another one also claims the focus.
+    @Test func theElementNamedFocusedDecides() throws {
+        let app = AppRef(bundleID: "com.example.loja", name: "Loja", pid: 1)
+        let row = ScreenElement(id: ElementID(rawValue: "row"), role: .row, rawRole: "AXRow", title: "Fatura", app: app)
+        let field = ScreenElement(id: ElementID(rawValue: "field"), role: .textField, rawRole: "AXTextField", title: "Busca", isFocused: true, app: app)
+        let screen = AccessibilitySnapshot(app: app, windowTitle: "Loja", elements: [field, row], capturedAt: Date(timeIntervalSince1970: 1_000), focusedElement: row.id)
+        for system in [HostSystem.windows, .linux] {
+            #expect(DeletingKeyGuard.deletes(try KeyCombo(key: "d", modifiers: [.control]), on: screen, of: system))
+        }
+        #expect(!DeletingKeyGuard.deletes(try KeyCombo(key: "d", modifiers: [.control]), on: screen, of: .mac))
+    }
+
+    /// Ctrl+- takes away lines in a spreadsheet, and only there.
+    @Test func controlMinusDeletesLinesOnlyInASpreadsheet() throws {
+        for (system, path) in [(HostSystem.windows, #"c:\program files\microsoft office\root\office16\excel.exe"#), (.linux, "libreoffice-calc")] {
+            let sheet = AppRef(bundleID: path, name: "Calc", pid: 1)
+            let row = ScreenElement(id: ElementID(rawValue: "row"), role: .row, rawRole: "AXRow", title: "Total", isFocused: true, app: sheet)
+            let screen = AccessibilitySnapshot(app: sheet, windowTitle: "Planilha1", elements: [row], capturedAt: Date(timeIntervalSince1970: 1_000), focusedElement: row.id)
+            for combo in [try KeyCombo(key: "minus", modifiers: [.control]), try KeyCombo(key: "minus", modifiers: [.command])] {
+                #expect(DeletingKeyGuard.deletes(combo, on: screen, of: system), "\(system) \(combo)")
+            }
+            #expect(!DeletingKeyGuard.deletes(try KeyCombo(key: "minus", modifiers: [.control]), on: screen, of: .mac))
+        }
+        let browser = AppRef(bundleID: #"c:\program files (x86)\microsoft\edge\application\msedge.exe"#, name: "msedge", pid: 2)
+        let page = ScreenElement(id: ElementID(rawValue: "page"), role: .group, rawRole: "AXWebArea", title: "Notícias", isFocused: true, app: browser)
+        let screen = AccessibilitySnapshot(app: browser, windowTitle: "Notícias", elements: [page], capturedAt: Date(timeIntervalSince1970: 1_000), focusedElement: page.id)
+        #expect(!DeletingKeyGuard.deletes(try KeyCombo(key: "minus", modifiers: [.control]), on: screen, of: .windows))
+    }
+
+    /// Ctrl+Shift with an arrow selects text on Windows and Linux too, where those keys keep Control.
+    @Test func ctrlShiftArrowsSelectText() throws {
+        let selecting = [
+            try KeyCombo(key: "up", modifiers: [.control, .shift]).fromWindows,
+            try KeyCombo(key: "down", modifiers: [.control, .shift]).fromWindows,
+            try KeyCombo(key: "up", modifiers: [.control, .shift]).fromLinux,
+            try KeyCombo(key: "down", modifiers: [.control, .shift]).fromLinux,
+        ]
+        for combo in selecting {
+            #expect(DeletingKeyGuard.selectsText(.press(combo)), "\(combo)")
+        }
+        for combo in [
+            try KeyCombo(key: "up", modifiers: [.control, .shift, .function]),
+            try KeyCombo(key: "d", modifiers: [.control, .shift]),
+        ] {
+            #expect(!DeletingKeyGuard.selectsText(.press(combo)), "\(combo)")
+        }
+        #expect(DeletingKeyGuard.selectsText(.press(try KeyCombo(key: "a", modifiers: [.command]))))
+    }
 }

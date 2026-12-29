@@ -160,9 +160,11 @@ struct SaidInOneSentenceTests {
     func stillText(_ text: String) {
         let actions = Self.read(text).actions
         #expect(actions.count == 1, "\(text): \(actions)")
-        if case let .typeText(written, _)? = actions.first {
-            #expect(TextNormalizer.normalize(written).contains("enter") || TextNormalizer.normalize(written).contains("todos") || TextNormalizer.normalize(written).contains("vindas"), "\(written)")
+        guard case let .typeText(written, _)? = actions.first else {
+            Issue.record("\(text): expected type-text, got \(actions)")
+            return
         }
+        #expect(TextNormalizer.normalize(written).contains("enter") || TextNormalizer.normalize(written).contains("todos") || TextNormalizer.normalize(written).contains("vindas"), "\(written)")
     }
 
     @Test("a text with no clear end is all written", arguments: [
@@ -172,11 +174,13 @@ struct SaidInOneSentenceTests {
     ])
     func allWritten(_ text: String) {
         let actions = Self.read(text).actions
-        #expect(actions.count <= 1, "\(text): \(actions)")
-        if case let .typeText(written, _)? = actions.first {
-            let kept = TextNormalizer.normalize(written)
-            #expect(["enter", "beijo", "salvar"].contains(where: kept.contains), "\(written)")
+        #expect(actions.count == 1, "\(text): \(actions)")
+        guard case let .typeText(written, _)? = actions.first else {
+            Issue.record("\(text): expected type-text, got \(actions)")
+            return
         }
+        let kept = TextNormalizer.normalize(written)
+        #expect(["enter", "beijo", "salvar"].contains(where: kept.contains), "\(written)")
     }
 
     @Test(arguments: [
@@ -200,13 +204,13 @@ struct SaidInOneSentenceTests {
             == ["open the Johns' folder", "scroll down"])
     }
 
-    @Test(arguments: ["volta o vídeo 10 segundos", "volta para o vídeo anterior"])
-    func movingAVideoWaitsForNothing(_ text: String) {
-        #expect(!Self.given(text, text, paused: true).early.isEmpty)
-    }
-
-    @Test(arguments: ["abre o vídeo cancela", "abre o vídeo, não, para"])
-    func aStopSaidAfterAVideoIsNotHeld(_ text: String) {
-        #expect(!Self.given(text, text, paused: true).early.isEmpty)
+    @Test(arguments: [
+        ("volta o vídeo 10 segundos", ["volta o vídeo 10 segundos"]),
+        ("volta para o vídeo anterior", ["volta para o vídeo anterior"]),
+        ("abre o vídeo cancela", ["abre o vídeo"]),
+        ("abre o vídeo, não, para", ["abre o vídeo, não"]),
+    ] as [(String, [String])])
+    func aVideoRequestAndWhatFollowsItAreNotHeld(_ text: String, early: [String]) {
+        #expect(Self.given(text, text, paused: true).early == early)
     }
 }

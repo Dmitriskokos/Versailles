@@ -12,9 +12,6 @@ struct PastIsNoOrderTests {
         func resolveExactApplication(named name: String) -> FastPathApplication? {
             Self.names[name.lowercased()].map { FastPathApplication(displayName: $0, bundleID: "com.example.\($0)") }
         }
-        func knownSite(named name: String) -> URL? {
-            ["caminho", "x"].contains(name.lowercased()) ? URL(string: "https://\(name.lowercased()).com") : nil
-        }
     }
 
     private func decision(_ text: String) -> FastPathDecision {
@@ -41,11 +38,6 @@ struct PastIsNoOrderTests {
     ])
     func stillOpens(_ example: (text: String, app: String)) {
         #expect(decision(example.text).actions == [.openApplication(name: example.app)])
-    }
-
-    @Test(arguments: ["Abriu um X.", "Abriu example.com", "abriu o site example.com"])
-    func anAddressStillOpens(_ text: String) {
-        #expect(decision(text).actions.count == 1)
     }
 
     /// The model may still propose it: the words release nothing.

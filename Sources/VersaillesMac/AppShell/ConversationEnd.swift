@@ -10,30 +10,38 @@ public final class ConversationEnd {
     private let defaults: UserDefaults
     private let app: NotificationCenter
     private let forgetSound: @MainActor (_ sparingARequest: Bool) -> Void
+    private let personLeft: @MainActor () -> Void
     private var wasOn = false
     private var settings: (any NSObjectProtocol)?
     private var quitting: (any NSObjectProtocol)?
 
-    public convenience init(of conversation: RecentConversation) {
-        self.init(of: conversation, presence: SessionPresence(), defaults: .standard)
+    /// `personLeft`: what was asked for goes too.
+    public convenience init(of conversation: RecentConversation, personLeft: @escaping @MainActor () -> Void = {}) {
+        self.init(of: conversation, presence: SessionPresence(), defaults: .standard, personLeft: personLeft)
     }
 
     init(of conversation: RecentConversation, presence: SessionPresence, defaults: UserDefaults, app: NotificationCenter = .default,
-         forgetSound: @escaping @MainActor (_ sparingARequest: Bool) -> Void = { VoiceInTheRoom.forgetSound(sparingARequest: $0) }) {
+         forgetSound: @escaping @MainActor (_ sparingARequest: Bool) -> Void = { VoiceInTheRoom.forgetSound(sparingARequest: $0) },
+         personLeft: @escaping @MainActor () -> Void = {}) {
         self.conversation = conversation
         self.presence = presence
         self.defaults = defaults
         self.app = app
         self.forgetSound = forgetSound
+        self.personLeft = personLeft
     }
+
+    public var personIsAway: Bool { presence.hasLeft }
 
     public func start() {
         guard settings == nil else { return }
-        presence.start { [conversation, forgetSound] present in
+        presence.start(changed: { [forgetSound] present in
             guard !present else { return }
-            conversation.personLeft()
             forgetSound(false)
-        }
+        }, personLeft: { [conversation, personLeft] in
+            conversation.personLeft()
+            personLeft()
+        })
         quitting = app.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [forgetSound] _ in
             MainActor.assumeIsolated { forgetSound(false) }
         }

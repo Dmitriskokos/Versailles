@@ -143,6 +143,23 @@ struct WindowsKeysTests {
         }
     }
 
+    @Test("What may delete is known before the screen is read")
+    func mayDelete() throws {
+        for system in HostSystem.allCases {
+            #expect(try Desk.key("delete").mayDelete(on: system))
+            #expect(try Desk.key("forward-delete").mayDelete(on: system))
+            #expect(try Desk.key("cmd+delete").mayDelete(on: system))
+            let offTheMac = system != .mac
+            for line in ["ctrl+d", "cmd+d"] {
+                #expect(try Desk.key(line).mayDelete(on: system) == offTheMac, "\(line) \(system)")
+            }
+            for line in ["ctrl+minus", "cmd+minus"] {
+                #expect(try !Desk.key(line).mayDelete(on: system), "\(line) \(system)")
+            }
+            #expect(try !Desk.key("cmd+w").mayDelete(on: system))
+        }
+    }
+
     @Test("Ctrl+- takes away the lines chosen in a spreadsheet, and only makes the rest smaller")
     func controlMinus() throws {
         for (app, role, does, verdict) in [
@@ -516,6 +533,7 @@ struct WindowsKeysTests {
         #expect(evaluation.verdict == .confirm && evaluation.reasons.contains(keeps ? .possibleDataLoss : .permanentDelete), "\(evaluation.reasons)")
         // The same name anywhere but at the end of a path is no program of Windows.
         #expect(!AskedDeletion.isKept(by: Desk.app("com.example.outlook", "Outlook")))
+        #expect(!AskedDeletion.isKept(by: Desk.shop))
     }
 
     @Test("the Recycle Bin in the languages of Windows", arguments: [
@@ -524,24 +542,8 @@ struct WindowsKeysTests {
     ])
     func theBin(_ title: String) { #expect(AskedDeletion.isWhereDeletedThingsStay(title)) }
 
-    @Test("a folder that only speaks of it is another place", arguments: ["Reciclagem de papel", "Recycle", "Lixeira da cozinha", "Contratos excluídos do projeto"])
+    @Test("a folder that only speaks of it is another place", arguments: ["Reciclagem de papel", "Recycle", "Lixeira da cozinha", "Contratos excluídos do projeto", "Documentos - Explorador de Arquivos", "Lixeira de papel", "Bin de vinhos", "Mais 1 guia"])
     func notTheBin(_ title: String) { #expect(!AskedDeletion.isWhereDeletedThingsStay(title)) }
-}
-
-@Suite("The place where Windows keeps what is deleted")
-struct RecycleBinTests {
-    @Test(arguments: ["Lixeira", "Recycle Bin", "Lixeira - Explorador de Arquivos", "Recycle Bin - File Explorer", "Lixeira e mais 1 guia - Explorador de Arquivos",
-                      "Recycle Bin and 2 more tabs - File Explorer"])
-    func itsWindow(title: String) { #expect(AskedDeletion.isWhereDeletedThingsStay(title)) }
-
-    @Test(arguments: ["Documentos - Explorador de Arquivos", "Lixeira de papel", "Recycle", "Bin de vinhos", "Mais 1 guia"])
-    func others(title: String) { #expect(!AskedDeletion.isWhereDeletedThingsStay(title)) }
-
-    @Test("the Explorer keeps it, like the Finder")
-    func keeps() {
-        #expect(AskedDeletion.isKept(by: Desk.files))
-        #expect(!AskedDeletion.isKept(by: Desk.shop))
-    }
 }
 
 @Suite("A program of Windows is known by its path on any machine")

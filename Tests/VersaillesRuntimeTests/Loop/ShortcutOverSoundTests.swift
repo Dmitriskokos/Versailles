@@ -70,6 +70,21 @@ struct ShortcutOverSoundTests {
         await bench.coordinator.stop()
     }
 
+    @Test("a stop said by the voice, with an old time, still cancels the shortcut whose sound is being read")
+    func aVoiceStopForAnOldTimeStillCancelsMeasuring() async {
+        let measure = Measure(.room, isShut: true)
+        let bench = Bench(measure)
+        await bench.coordinator.beginListening()
+        let turn = Task { await bench.coordinator.runTurn(transcript: Self.said()) }
+        #expect(await waitUntil { await !measure.asked.isEmpty })
+        await bench.coordinator.interrupt(source: .voice, saidAt: .distantPast)
+        await measure.open()
+        await turn.value
+        #expect(await bench.router.routedTranscripts.isEmpty)
+        #expect(await !bench.ran)
+        await bench.coordinator.stop()
+    }
+
     @Test("words measured as this computer's reach no router and run nothing, and the pill says why")
     func theComputers() async {
         let bench = Bench(Measure(.loudspeaker))

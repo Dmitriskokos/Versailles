@@ -119,14 +119,14 @@ extension WindowsSessionAssembly {
     func soundMayComeBack() { listeningVolume.listeningEnded() }
 
     /// The bar closed, by hand or by itself: what runs of a sentence still being said stops too, as on the Mac.
-    func closeTheRequest() async {
+    func closeTheRequest(byItself: Bool = false) async {
         await endListening()
-        await voiceOfTheSession?.live?.leave()
+        await voiceOfTheSession?.live?.leave(byItself: byItself)
     }
 
     /// The microphone closes by itself, and the pill says why when there is something to say. Not over what came meanwhile.
     func closeUnused(_ why: String?) async {
-        await closeTheRequest()
+        await closeTheRequest(byItself: true)
         guard let why, await currentSession()?.state == .idle else { return }
         await overlay.show(state: .interrupted, detail: why)
     }

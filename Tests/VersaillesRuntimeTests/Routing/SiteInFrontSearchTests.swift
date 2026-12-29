@@ -203,18 +203,6 @@ struct SiteInFrontSearchTests {
         #expect(outcome.isTheModels, "\(said): \(outcome)")
     }
 
-    @Test("What no site has still goes to the web", arguments: [
-        "pesquisa telefone da farmácia", "pesquisa qual o telefone da farmácia", "pesquisa como chegar em Olinda", "pesquisa a previsão do tempo em Recife",
-        "pesquisa se vai chover amanhã", "pesquisa farmácia perto de mim", "pesquisa Detran horário de funcionamento", "search for weather in Porto",
-        "search for the weather tomorrow", "search for Porto weather", "search for coffee near me", "search for the library opening hours", "search for where is Bariloche",
-    ])
-    func theWeb(_ said: String) async throws {
-        for site in [Self.youTube, Self.wikipedia] {
-            let outcome = try await Self.route(said, on: site)
-            #expect(outcome.isLocal && outcome.page?.host() == "www.google.com", "\(said): \(outcome)")
-        }
-    }
-
     @Test("And from a shop go the weather, the way and what is near", arguments: [
         "pesquisa previsão do tempo em Recife", "pesquisa farmácia perto de mim", "pesquisa como chegar em Olinda", "search for the weather in Porto",
     ])

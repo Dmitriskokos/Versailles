@@ -28,13 +28,8 @@ struct AskedToWatchTests {
     ]
     private static let pages: [(AccessibilitySnapshot, String)] = [(VideoGrid.page(), "t")] + OneLinkGrid.Place.allCases.map { (OneLinkGrid.page($0), "l") }
 
-    @Test("by its place, it is the one 'toca …' presses", arguments: byPlace)
+    @Test("by its place, it is the one 'toca …' presses", arguments: byPlace + byName)
     func places(_ text: String, _ card: Int) async throws {
-        for (page, id) in Self.pages { #expect(try await routed(text, on: page) == "press \(id)\(card)", "\(text)") }
-    }
-
-    @Test("by its name, it is the one 'toca …' presses", arguments: byName)
-    func names(_ text: String, _ card: Int) async throws {
         for (page, id) in Self.pages { #expect(try await routed(text, on: page) == "press \(id)\(card)", "\(text)") }
     }
 

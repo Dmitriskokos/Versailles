@@ -47,10 +47,14 @@ struct DefaultBrowserFastPathTests {
         #expect(decision.actions == [.openApplication(name: "Ardia")])
     }
 
-    @Test func theSearchAfterItGoesToTheModelWithTheDefaultBrowserOpen() {
+    @Test func theSearchAfterItOpensInTheDefaultBrowserWithNoModel() {
         let decision = evaluate("abre o navegador e pesquisa receita de pão no Google", defaultBrowser: ardia)
-        #expect(decision.actions.first == .openApplication(name: "Ardia"))
-        #expect(!decision.actions.contains(.openApplication(name: "Safari")))
+        #expect(decision.route == .local)
+        #expect(decision.remainder == nil)
+        #expect(decision.actions == [
+            .openApplication(name: "Ardia"),
+            .openURL(URL(string: "https://www.google.com/search?q=receita%20de%20p%C3%A3o")!),
+        ])
     }
 
     /// The default browser is named the way the catalog names it, so the step opens the same app.

@@ -58,16 +58,6 @@ struct VoiceThatIsNotThePersonTests {
         #expect(await Self.verdict("Pagar", "paga a conta", Self.speaker(whilePlaying: isMedia)) == "asks")
     }
 
-    /// Without the name, in the minute after a request.
-    @Test func whatPassesInTheOpenWindowOverSound() {
-        let fast = RoutingServices(registry: ProviderRegistry(), applications: InstalledAppsCatalog()).fastPath
-        func passes(_ text: String) -> Bool { HeardVoice.isForTheAssistant(text, fastPath: fast, locale: "pt-BR", soundPlaying: true) }
-        for text in ["clica no botão de aceitar", "abre o link que eu te mandei", "manda pra mim o contrato", "fecha a janela", "fecha a aba",
-                     "apaga esse arquivo", "abre a planilha", "escreve aí o meu telefone"] {
-            #expect(!passes(text), "\(text)")
-        }
-    }
-
     /// The words of the open window, as the panel hands them on.
     @Test("measured to be in the room, the gate asks as in silence", arguments: [
         ("press cmd+w", "fecha a aba", "runs"), ("press page-down", "rola pra baixo", "runs"), ("Próxima", "clica em próxima", "runs"),

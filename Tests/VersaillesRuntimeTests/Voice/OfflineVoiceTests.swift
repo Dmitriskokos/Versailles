@@ -378,21 +378,6 @@ import VersaillesTestSupport
         #expect(said.startedAt >= before && said.startedAt <= appended)
     }
 
-    @Test func withNobodyHereTheCloudKeepsAllTheTimeItHad() async throws {
-        // Superseded by ``withNobodyHereACloudThatSaysItIsThereIsStillWaitedFor``: a cloud that
-        // says it is there keeps all the time it had; one that shows no sign of life for
-        // `patience` ends saying nobody hears (``withNobodyHereACloudWithNoSignOfLifeEndsSayingSo``).
-        let voice = Voice(here: nil, patienceRunsOut: true)
-        voice.cloud.way = .holds
-        voice.cloud.saysItIsThere = true
-        var listening = try await Listening(voice.provider)
-        let reading = try await Self.saying(listening.session, to: voice.cloud)
-        for _ in 0..<1_000 { await Task.yield() }
-        voice.cloud.release()
-        try await reading.value
-        #expect(try await listening.words.next()?.text == "from the cloud")
-    }
-
     @Test func nothingIsWrittenOfASentenceOnceTheSessionClosed() async throws {
         let voice = Voice()
         voice.cloud.way = .holds
@@ -507,25 +492,6 @@ import VersaillesTestSupport
         for _ in 0..<1_000 { await Task.yield() }
         voice.cloud.release()
         #expect(try await reading.value == [Data([1, 0])])
-        #expect(system.recordedRequests().isEmpty)
-    }
-
-    @Test func aReplyThatBeganInTheCloudDoesNotChangeVoice() async throws {
-        // Superseded by ``aReplyThatBeginsAndThenGoesQuietEndsThereAndIsNotReadAgain``: once the
-        // reply began, silence for `patience` ends the speech there; it is never read again from
-        // the start in another voice, and the pill is not left on "speaking".
-        let voice = Voice(patienceRunsOut: true)
-        voice.cloud.way = .holds
-        voice.cloud.opensReplies = true
-        let system = FakeTextToSpeech(chunks: [Self.chunk(9)])
-        var heard: [Data] = []
-        for try await chunk in voice.speaker(here: system).synthesize("Pronto.", voice: nil, locale: "pt-BR") {
-            heard.append(chunk.data)
-            guard heard.count == 1 else { continue }
-            voice.cloud.due.yield()
-            for _ in 0..<1_000 { await Task.yield() }
-        }
-        #expect(heard == [Data([1, 0])])
         #expect(system.recordedRequests().isEmpty)
     }
 

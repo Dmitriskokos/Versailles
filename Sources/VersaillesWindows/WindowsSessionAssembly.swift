@@ -64,6 +64,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Guards what is below.
     let stateLock = NSLock()
     var voiceState: VoiceState
+    /// Times the person opened listening by hand (shortcut or button): a stop late in closing does not close what came after it.
+    var handOpens = 0
     /// The grammar of the session there is.
     var fastPath: FastPathEngine?
     var test = TestHooks()
@@ -73,6 +75,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     var storedWake: WindowsWakeState?
     private let makePresence: @MainActor @Sendable () -> SessionPresence
     @MainActor private var activePresence: SessionPresence?
+    /// The absences the presence last saw when the person left, for a direct `handlePersonLeft()`.
+    private let leftAbsences = OSAllocatedUnfairLock<Set<SessionPresence.Absence>>(initialState: [])
     /// Its own, as on the Mac: each one tells a single listener, and turning the name off would blind the session to the lock.
     @MainActor private(set) lazy var presenceForWake = makePresence()
 
@@ -194,19 +198,16 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     @MainActor
     private func ensurePresenceStarted() -> SessionPresence {
-        if let existing = activePresence {
-            if !existing.isObserving {
-                existing.start { [weak self] present in
-                    if !present { self?.personBecameAbsent() }
-                }
-            }
-            return existing
-        }
-        let presence = makePresence()
+        let presence = activePresence ?? makePresence()
         activePresence = presence
-        presence.start { [weak self] present in
-            if !present { self?.personBecameAbsent() }
-        }
+        presence.start(changed: { _ in }, personLeft: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let absences = self.activePresence?.absences ?? []
+                self.leftAbsences.withLock { $0 = absences }
+                self.personBecameAbsent(absences: absences)
+            }
+        })
         return presence
     }
 
@@ -215,33 +216,43 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         activePresence?.stop()
     }
 
-    /// Re-checks with Windows right before acting: a lock whose message has not arrived yet still blocks actions.
+    /// Re-checks with Windows right before acting: a lock whose message has not arrived yet still blocks actions. A display that only
+    /// went off does not.
     public func confirmSessionPresent() async -> Bool {
         await MainActor.run {
-            ensurePresenceStarted().confirmPresent()
+            let presence = ensurePresenceStarted()
+            _ = presence.confirmPresent()
+            return !presence.hasLeft
         }
     }
 
     /// Nobody is at the computer any more: forget the conversation, close the microphone, and stop any active action.
-    private func personBecameAbsent() {
+    private func personBecameAbsent(absences: Set<SessionPresence.Absence>) {
         recentRequest.conversation.personLeft()
         forgetSound()
         Task { [weak self] in
             guard let self else { return }
-            await self.handlePersonLeft()
+            await self.handlePersonLeft(absences: absences)
         }
     }
 
     /// Closes listening and interrupts any running action when the session locks, sleeps, or switches user.
     /// Screen readings still ask `ScreenOutOfReach` whether the screen can be seen.
-    public func handlePersonLeft() async {
+    public func handlePersonLeft(absences: Set<SessionPresence.Absence>? = nil) async {
+        let stop = Date()
+        let known = absences ?? leftAbsences.withLock { $0 }
+        let reason = Self.reasonForLeaving(absences: known, screen: ScreenOutOfReach.now())
         recentRequest.conversation.personLeft()
+        // Before the microphone and the screen: the request stops even with them busy.
+        await currentSession()?.interrupt(for: reason, saidAt: stop)
+        // Between two requests of the line the session is at rest, and its stop would not reach the next one.
+        if await stateLock.withLock { voiceState.called }?.live?.live.dropWhatWaits(saidUntil: stop) == true {
+            await currentSession()?.interrupt(for: reason, saidAt: stop)
+        }
         await stopMicrophoneTest()
         listening.dropTheHold()
         await voice.microphone.stop()
         await listening.closeIfUnused()
-        let absences = await MainActor.run { activePresence?.absences ?? [] }
-        await currentSession()?.interrupt(for: Self.reasonForLeaving(absences: absences, screen: ScreenOutOfReach.now()))
     }
 
     /// Locked only when Windows announced the lock or the screen reads as locked. A display that went off, a sleep or a
@@ -428,10 +439,21 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     }
 
     /// Immediately interrupts the active turn or listening state.
-    public func interrupt() async {
+    public func interrupt(source: InterruptSource = .ui) async {
         stateLock.withLock { voiceState.wasTooLow = false }
-        await currentSession()?.interrupt(source: .ui)
-        await closeEarlyCall()
-        await endTheWindow()
+        let stop = Date()
+        let handOpensAtStop = stateLock.withLock { handOpens }
+        await currentSession()?.interrupt(source: source, saidAt: stop)
+        // Between two requests of the line the session is at rest, and its stop would not reach the next one.
+        if await stateLock.withLock { voiceState.called }?.live?.live.dropWhatWaits(saidUntil: stop) == true {
+            await currentSession()?.interrupt(source: source, saidAt: stop)
+        }
+        // The closing is for what was there at the stop: a press or button that began another listening goes on.
+        if stateLock.withLock({ handOpens == handOpensAtStop }) {
+            await closeEarlyCall()
+            await endTheWindow()
+        }
     }
+
+    func noteHandOpened() { stateLock.withLock { handOpens += 1 } }
 }

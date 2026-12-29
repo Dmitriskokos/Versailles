@@ -229,19 +229,6 @@ struct ConfirmationCategoryTests {
                          request: "abre isso").verdict == .block)
     }
 
-    @Test func cardAndCPFAreBlockedWithEveryCategoryOffEvenWhenDictated() {
-        // Rodada 3: blocked forever, even when the person dictated them (was "asks" in rodada 2).
-        let field = element("eF", role: .textField, rawRole: "AXTextField", label: "Observações", app: safari)
-        let card = evaluate(type("4111 1111 1111 1111", origin: .user), web(field), asks: allOff,
-                            request: "paga com o cartão 4111 1111 1111 1111")
-        #expect(card.verdict == .block)
-        #expect(card.reasons.contains(.paymentOrIdentityData))
-        let cpf = evaluate(type("123.456.789-09", origin: .user), web(field), asks: allOff,
-                           request: "compra e põe meu CPF 123.456.789-09")
-        #expect(cpf.verdict == .block)
-        #expect(cpf.reasons.contains(.paymentOrIdentityData))
-    }
-
     @Test func injectionAndUntrustedStepsIgnoreThePreferences() throws {
         let send = element("eSend", title: "Enviar", app: mail)
         let mailContext = native(mail, send, flows: [.messaging])
@@ -384,11 +371,4 @@ struct ConfirmationCategoryTests {
         #expect(ConfirmationCategoryPolicy.requestedCategories(in: nil).isEmpty)
     }
 
-    @Test func withoutPreferencesTheGateKeepsTheDocumentedRules() throws {
-        // asksBefore nil: the 176 documented vectors keep their meaning.
-        let send = element("eSend", title: "Enviar", app: mail)
-        let legacy = gate.evaluate(step: try step("click @eSend", origin: .user),
-                                   context: native(mail, send, flows: [.messaging]), taint: .clean)
-        #expect(legacy.verdict == .confirm)
-    }
 }

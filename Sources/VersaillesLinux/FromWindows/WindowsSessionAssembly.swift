@@ -708,8 +708,15 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     /// Immediately interrupts the active turn or listening state.
     public func interrupt(source: InterruptSource = .ui) async {
-        await currentSession()?.interrupt(source: source)
-        await closeWhatListens()
+        let stop = Date()
+        let handOpensAtStop = voiceSession.handOpens
+        await currentSession()?.interrupt(source: source, saidAt: stop)
+        // Between two requests of the line the session is at rest, and its stop would not reach the next one.
+        if await voiceOfTheSession?.live?.live.dropWhatWaits(saidUntil: stop) == true {
+            await currentSession()?.interrupt(source: source, saidAt: stop)
+        }
+        // The closing is for what was there at the stop: a press or button that began another listening goes on.
+        if voiceSession.handOpens == handOpensAtStop { await closeWhatListens() }
     }
 
     /// For the session there is and the ones built after it.
