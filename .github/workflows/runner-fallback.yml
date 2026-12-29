@@ -16,7 +16,7 @@ jobs:
       (github.event.workflow_run.event == 'pull_request' ||
        (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       RUN: ${{ github.event.workflow_run.id }}
@@ -38,6 +38,25 @@ jobs:
             gh api -X GET "$api/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" -F per_page=1 \
               --jq '.workflow_runs[0] | [.id, .run_attempt] | join(":")'
           }
+          # Other workflows in this repository share the graphical Mac. A queued or
+          # cancelled request that never got a machine is not evidence of activity.
+          last_mac_use() {
+            # Include a run that queued for up to a day before its 40-minute job.
+            local ids id seen last=0
+            ids=$(gh api --paginate -X GET "$api/runs" -F per_page=100 -f created=">=$(date -u -d '25 hours ago' +%FT%TZ)" |
+              jq -r --arg run "$RUN" '.workflow_runs[] | select((.id | tostring) != $run)
+                | select(.status == "in_progress" or (.updated_at | fromdateiso8601) > now - 600) | .id') || return 1
+            for id in $ids; do
+              seen=$(gh api --paginate "$api/runs/$id/jobs?per_page=100&filter=all" |
+                jq -sr '[.[].jobs[] | select((.labels // []) | index("offstage-macos-gui"))
+                  | select((.runner_id // 0) > 0 or (.runner_name // "") != "" or (.steps | length) > 0)
+                  | if .status == "in_progress" then (now | floor)
+                    elif .completed_at then (.completed_at | fromdateiso8601) else empty end] | max // 0') || return 1
+              if (( seen > last )); then last=$seen; fi
+              if (( last >= $(date +%s) )); then break; fi
+            done
+            echo "$last"
+          }
           # A runner assignment or even one step is enough to make the result final.
           job() {
             gh api "$run/attempts/1/jobs" | jq -er '
@@ -47,26 +66,45 @@ jobs:
                 if (.runner_id // 0) != 0 or (.runner_name // "") != "" or (.steps | length) > 0 then "stop"
                 elif (.labels | any(. == "offstage-macos-gui" or startswith("instabox-"))) then
                   if .status == "completed" then .conclusion
-                  elif .status == "queued" and now - (.created_at | fromdateiso8601) >= 600 then "expired"
-                  elif .status == "queued" then "waiting" else "stop" end
+                  elif .status != "queued" then "stop"
+                  else (.created_at | fromdateiso8601) as $created |
+                    if now < $created + 600 then "waiting"
+                    elif (.labels | index("offstage-macos-gui")) and now < $created + 2400
+                      then "mac:" + (($created + 2400) | tostring)
+                    else "expired" end
+                  end
                 else "stop" end
               end'
           }
           while true; do
             status=$(job)
             case "$status" in
-              waiting) sleep 15 ;;
+              waiting) sleep 30 ;;
               failure|timed_out) break ;;
-              expired)
-                [[ $(latest) == "$RUN:1" && $(job) == expired ]] || exit 0
+              mac:*|expired)
+                if [[ $status == mac:* ]]; then
+                  deadline=${status#mac:}
+                  if last=$(last_mac_use); then
+                    next=$((last + 600))
+                  else
+                    echo "::warning::Cannot read Mac activity. Checking again in a minute."
+                    next=$(($(date +%s) + 60))
+                  fi
+                  if (( next > deadline )); then next=$deadline; fi
+                  delay=$((next - $(date +%s)))
+                  if (( delay > 0 )); then sleep "$delay"; continue; fi
+                fi
+                [[ $(latest) == "$RUN:1" ]] || exit 0
+                current=$(job)
+                [[ $current == "$status" || $current == expired ]] || exit 0
                 gh api -X POST "$run/cancel"
+                status=cancelled
                 break ;;
               *) exit 0 ;;
             esac
           done
           while [[ $(gh api "$run" --jq .status) != completed ]]; do sleep 3; done
           # A runner could have arrived while the cancellation was in flight.
-          if [[ $status == expired ]]; then status=cancelled; fi
           [[ $(job) == "$status" ]] || exit 0
           # A newer push or a manual rerun takes precedence. Reuse the same check and commit.
           [[ $(latest) == "$RUN:1" ]] || exit 0
