@@ -9113,10 +9113,28 @@ public actor SessionCoordinator {
     /// Where a deleting key may land when this turn acted on no item. The selection is asked about once more: it may be gone since
     /// the screen was read. An application that does not say leaves the turn's own keys as the proof.
     private func landingAsked(of combo: KeyCombo, isFirst: Bool) async -> DeletingKeyGuard.Landing? {
-        guard let landing = currentObservation.flatMap({
+        if let landing = currentObservation.flatMap({
             DeletingKeyGuard.landing(of: combo, asked: currentRequestText, selectedIn: turnSelectedField, isFirst: isFirst, on: $0, of: system)
-        }), await dependencies.executor.isSelected(landing.item) != false else { return nil }
-        return landing
+        }) {
+            return await dependencies.executor.isSelected(landing.item) != false ? landing : nil
+        }
+        return await landingOfTheStopTypedBefore(combo)
+    }
+
+    /// "Apaga o ponto.", right after a dictation that ended in one: the key lands on the field with the focus, when what is right before
+    /// the cursor is still the full stop the request before typed there. Anything else before the cursor is no stop, and nothing goes.
+    private func landingOfTheStopTypedBefore(_ combo: KeyCombo) async -> DeletingKeyGuard.Landing? {
+        guard let observation = currentObservation, let field = DeletingKeyGuard.textField(on: observation),
+              let typed = typedBeforeEndingInTheStop(in: field.app ?? observation.snapshot.app),
+              let there = await dependencies.executor.text(in: field) else { return nil }
+        return DeletingKeyGuard.landing(forTheStop: combo, asked: currentRequestText, typed: typed, in: field, holding: there, on: observation)
+    }
+
+    /// What the last request typed, when it was the person's dictation in `app` and it ended in a full stop.
+    private func typedBeforeEndingInTheStop(in app: AppRef) -> String? {
+        guard let text = turnEarlier.last(where: { $0.text != nil })?.text, text.isDictated, text.whole.hasSuffix(".") else { return nil }
+        guard let typedIn = text.app else { return text.whole }
+        return Self.sameApplication(typedIn, app) ? text.whole : nil
     }
 
     /// A target that other windows hide whole and that takes only a real click: the page is scrolled until it comes out
