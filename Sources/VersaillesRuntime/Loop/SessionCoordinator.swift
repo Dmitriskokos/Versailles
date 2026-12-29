@@ -4445,8 +4445,7 @@ public actor SessionCoordinator {
         guard let request = turnRequest, request.generation == generation else { return }
         let conversation = dependencies.recentRequest.conversation, now = timeSource.now()
         guard turnStateGeneration == generation else {
-            // Nothing was read by it yet: keep nothing.
-            conversation.forgetWhatWasSaid()
+            // Nothing was read by this request yet: keep nothing from it and erase no earlier exchange.
             return
         }
         guard !turnIsSmallTalk else { return }
@@ -4476,8 +4475,7 @@ public actor SessionCoordinator {
             return
         }
         guard let screen else {
-            // Nothing was read that could tell whether it was about money: keep nothing.
-            conversation.forgetWhatWasSaid()
+            // No screen was read to tell whether it was about money: keep nothing from it and erase no earlier exchange.
             return
         }
         let provider = dependencies.gateContextEnrichmentProvider

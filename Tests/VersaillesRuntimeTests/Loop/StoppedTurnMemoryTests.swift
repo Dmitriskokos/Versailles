@@ -601,6 +601,94 @@ struct StoppedTurnMemoryTests {
         #expect(secondExchange?.told.contains { $0.contains("Contas") } != true)
     }
 
+
+    @Test func stoppedBeforeTurnStateIsReadyKeepsEarlierExchange() async throws {
+        let opened = AppRef(bundleID: "com.example.Contas", name: "Contas", pid: 7)
+        let maps = AppRef(bundleID: "com.example.Mapas", name: "Mapas", pid: 8)
+        let applications = HeldQuitApplications(opened: opened, maps: maps)
+        let time = ManualTimeSource()
+        let recent = RecentRequest()
+        let snapshot = makeSnapshot()
+        let openStep = LoopTestFixtures.step(.openApplication(name: "Contas"), origin: .fastPath)
+        let router = FakeTurnRouter(routeHandler: { transcript, _ in
+            transcript.text.contains("Mapas") ? .local(steps: [], spokenReply: nil) : .local(steps: [openStep], spokenReply: nil)
+        })
+        let executor = FakeStepExecutor { executed in
+            var result = ActionExecutionResult(step: executed, outcome: .success, duration: .zero, effectApplied: true)
+            (result.openedApplication, result.openedApplicationWasRunning) = (opened, false)
+            return result
+        }
+        let coordinator = SessionCoordinator(
+            dependencies: SessionCoordinator.Dependencies(
+                router: router,
+                gate: FakeStepGate(),
+                executor: executor,
+                observer: FakeObserver(snapshot: snapshot),
+                voice: FakeVoiceIO(),
+                overlay: LoopFakeOverlay(),
+                journal: ActionJournal(),
+                eventBus: EventBus(),
+                recentRequest: recent,
+                applications: applications
+            ),
+            applicationResolver: InstalledApplications(),
+            system: .mac,
+            timeSource: time.source
+        )
+        await coordinator.start()
+        await coordinator.runTurn(transcript: LoopTestFixtures.asked("abre o Contas"))
+        #expect(recent.conversation.exchanges(now: time.source.now()).count == 1)
+        let second = Task { await coordinator.runTurn(transcript: LoopTestFixtures.asked("não, o Mapas")) }
+        #expect(await applications.quitEntered.waitUntilEntered())
+        let stopping = Task { await coordinator.interrupt(source: .shortcut) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await coordinator.state == .interrupted })
+        await applications.quitEntered.open()
+        await stopping.value
+        await second.value
+        await coordinator.stop()
+        let exchanges = recent.conversation.exchanges(now: time.source.now())
+        #expect(exchanges.count == 1)
+        #expect(exchanges.first?.said == "abre o Contas")
+        #expect(exchanges.allSatisfy { !$0.wasStopped })
+    }
+
+    @Test func stoppedBeforeAnyScreenIsReadKeepsEarlierExchange() async {
+        let time = ManualTimeSource()
+        let recent = RecentRequest()
+        let snapshot = makeSnapshot()
+        recent.conversation.note(
+            .init(said: "quanto é 12 vezes 8", outcome: .answered("96")),
+            at: time.source.now()
+        )
+        let observer = FakeObserver(snapshot: snapshot)
+        let overlay = LoopFakeOverlay()
+        let router = FakeTurnRouter(routeHandler: { _, _ in .local(steps: [], spokenReply: nil) })
+        let harness = LoopTestHarness(
+            time: time,
+            observer: observer,
+            router: router,
+            overlay: overlay,
+            recentRequest: recent
+        )
+        let showing = LoopLatch()
+        await overlay.onShow { state in
+            if state == .thinking { await showing.enterAndWait() }
+        }
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("abre o calendário")) }
+        #expect(await showing.waitUntilEntered())
+        let stopping = Task { await harness.coordinator.interrupt(source: .shortcut) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await harness.coordinator.state == .interrupted })
+        await showing.open()
+        await stopping.value
+        await turn.value
+        await harness.coordinator.stop()
+        let exchanges = recent.conversation.exchanges(now: time.source.now())
+        #expect(exchanges.count == 1)
+        #expect(exchanges.first?.said == "quanto é 12 vezes 8")
+        #expect(exchanges.allSatisfy { !$0.wasStopped })
+    }
+
     @Test func newRequestDuringStoppedMemoryWaitKeepsItsState() async throws {
         let time = ManualTimeSource()
         let recent = RecentRequest()
