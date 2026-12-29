@@ -97,7 +97,8 @@ jobs:
         if: matrix.part == 'desktop'
         shell: pwsh
         run: scripts/tests/package-windows.ps1
-      - name: Install Swift 6.4.4
+      - &install-swift
+        name: Install Swift 6.4.4
         if: runner.os == 'Windows'
         run: |
           $installer = "$env:RUNNER_TEMP\swift.exe"
@@ -166,12 +167,10 @@ jobs:
           scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-pill.jsonl --filter WindowsPillTests
           --skip reopeningBringsSettingsInFrontOfAnotherApp
           --skip aFolderThatWindowsKnowsOpensInFront
-          --skip deletingAFileByNameSelectsIt
           --skip endOfPageWithFocusOnTheBrowserButton
           --skip firstResultLinkAlmostOffScreen
           --skip goingToADuplicatedTabName
           --skip theGateIsToldWhereALinkThatSendsGoes
-          --skip theTabsOfABrowserAreReadAndSearched
           --skip oneClickOnAFileChoosesItWithoutOpeningIt
       # The output of `swift test` only shows here when the run ends, so a step that runs out of time names no test.
       - name: Say which tests did not finish
@@ -181,3 +180,21 @@ jobs:
         run: |
           powershell -NoProfile -Command "Get-Process | Where-Object Path -like '$GITHUB_WORKSPACE*' | Stop-Process -Force -PassThru | Wait-Process" || true
           sh .github/hung-tests.sh events-*.jsonl
+
+  # Compile all products with production optimization, even if the desktop handled the debug build.
+  # No test flags or signing credentials. Running beside the tests keeps this off their critical path.
+  windows-release:
+    name: Windows release build
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - name: Keep the line endings of the repository
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - *install-swift
+      - name: Build all release products
+        run: scripts\build-windows.cmd build --build-system native -c release -j 2
