@@ -190,5 +190,12 @@ import Testing
                 continue
             }
         }
+        var byName = LiveSpeechCoordinator()
+        var partial = Transcript(id: UUID(), text: "vai para a aba do You", isFinal: false, locale: "pt-BR",
+                                 startedAt: now, updatedAt: now, providerID: "apple", origin: .shortcut)
+        partial.endsSegment = true
+        _ = byName.ingest(partial)
+        let switchRequests = byName.poll()
+        #expect(switchRequests.allSatisfy { if case .deferred = $0.kind { true } else { false } }, "a switch by name ran before the final: \(switchRequests)")
     }
 }

@@ -51,9 +51,16 @@ struct OpenKnownSiteTests {
         #expect(evaluate("abre o YouTube", apps: apps).actions == [.openApplication(name: "YouTube")])
     }
 
-    @Test(arguments: ["abre o site do banco", "abre o bloco de notas", "abre o primeiro e-mail", "abre a conversa com a Maria"])
-    func otherObjectsGoOnAsBefore(text: String) {
+    @Test(arguments: [
+        ("abre o site do banco", FastPathRoute.planner, nil as FastPathClarification?),
+        ("abre o bloco de notas", .local, .applicationNotFound(name: "bloco de notas")),
+        ("abre o primeiro e-mail", .planner, nil),
+        ("abre a conversa com a Maria", .decision, nil),
+    ] as [(String, FastPathRoute, FastPathClarification?)])
+    func otherObjectsGoOnAsBefore(text: String, route: FastPathRoute, clarification: FastPathClarification?) {
         let decision = evaluate(text)
-        #expect(!decision.actions.contains { if case .openURL = $0 { true } else { false } }, "\(text)")
+        #expect(decision.route == route, "\(text): \(decision.route)")
+        #expect(decision.actions.isEmpty, "\(text): \(decision.actions)")
+        #expect(decision.clarification == clarification, "\(text): \(String(describing: decision.clarification))")
     }
 }
