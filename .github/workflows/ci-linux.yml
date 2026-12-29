@@ -14,13 +14,13 @@ permissions:
 
 jobs:
   linux-portable:
-    name: Linux portable build and tests (${{ matrix.part }})
-    # Keep the same check names on retry, even when GitHub takes over a single job.
+    # The desktop keeps the original check name when a hosted retry adds the three Runtime groups.
+    name: Linux portable build and tests${{ startsWith(matrix.part, 'runtime-') && format(' ({0})', matrix.part) || '' }}
     # With four groups, only the desktop saves the build.
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON((github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER && '["all"]' || '["desktop","runtime-a","runtime-b","runtime-c"]') }}
+        part: ${{ fromJSON(github.run_attempt == '1' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER && '["all"]' || '["desktop","runtime-a","runtime-b","runtime-c"]') }}
     runs-on: ${{ github.run_attempt == '1' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     container: swift:6.4

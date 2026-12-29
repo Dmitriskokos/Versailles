@@ -56,8 +56,8 @@ for name, event, head, variable, expected in CASES:
         }
         want_mac = expected if attempt in ("1", "3") else "xcode-27"
         want_linux = "instabox-large" if first and internal and variable else "ubuntu-latest"
-        # The backup runs the same groups as the first attempt, on a hosted machine.
-        parts = ["all"] if internal and variable else ["desktop", "runtime-a", "runtime-b", "runtime-c"]
+        # Only the configured machine takes the whole suite. A hosted retry gets all four groups.
+        parts = ["all"] if first and internal and variable else ["desktop", "runtime-a", "runtime-b", "runtime-c"]
         for path, key, want in [
             (mac, "runs-on", want_mac),
             (mac, "OFFSTAGE", want_mac == "offstage-macos-gui"),
