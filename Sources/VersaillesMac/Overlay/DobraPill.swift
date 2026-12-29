@@ -2,38 +2,13 @@ import SwiftUI
 import VersaillesCore
 import VersaillesRuntime
 
-// Keep the full cadence when the input itself already changes nearly every display frame.
-// A lone burst must not keep the compositor active at that rate through a sustained sound.
-struct MeterCadence {
-    private var start = 0.0
-    private var samples = 0
-    private var fastUntil = 0.0
-    private var baseRate: Float = 30
-
-    mutating func record(at time: Double) {
-        if samples == 0 { start = time }
-        samples += 1
-        if samples == 6 {
-            // Five sample intervals distinguish 15 Hz input from 20 Hz without tracking a history.
-            let span = time - start
-            baseRate = span > 0.30 ? 20 : 30
-            if span < 0.11 { fastUntil = time + 0.16 }
-            samples = 0
-        }
-    }
-
-    func fps(at time: Double) -> Float { time < fastUntil ? 60 : baseRate }
-}
-
 @Observable @MainActor
 final class PillSignals {
-    @ObservationIgnored private(set) var cadence = MeterCadence()
     // The capsule only switches between the still and moving mark at the edge of silence.
     private(set) var audible = false
     var level = 0.0 {
         didSet {
             if (level > 0) != audible { audible = level > 0 }
-            if level > 0 { cadence.record(at: CACurrentMediaTime()) } else { cadence = MeterCadence() }
         }
     }
     var pointing = false
@@ -184,6 +159,56 @@ struct PillReach: View {
     }
 }
 
+/// The compositor can cache a shadow with a known outline independently of the glass and face.
+struct PillShadow<S: Shape>: NSViewRepresentable {
+    let shape: S
+    let palette: DobraPalette
+    var radius: CGFloat = 16
+    var offset: CGFloat = 12
+    var nearOffset: CGFloat = 4
+
+    func makeNSView(context: Context) -> ShadowView {
+        let view = ShadowView()
+        view.wantsLayer = true
+        view.clipsToBounds = false
+        view.layer?.addSublayer(view.far)
+        view.layer?.addSublayer(view.near)
+        return view
+    }
+
+    func updateNSView(_ view: ShadowView, context: Context) {
+        view.shape = shape
+        view.setShadow(view.far, color: palette.primaryShadowColor, radius: radius, offset: offset)
+        view.setShadow(view.near, color: palette.secondaryShadowColor, radius: 4, offset: nearOffset)
+    }
+
+    final class ShadowView: NSView {
+        let far = CALayer()
+        let near = CALayer()
+        var shape: S?
+
+        func setShadow(_ layer: CALayer, color: Color, radius: CGFloat, offset: CGFloat) {
+            layer.shadowColor = NSColor(color).cgColor
+            layer.shadowOpacity = 1
+            layer.shadowRadius = radius
+            layer.shadowOffset = CGSize(width: 0, height: -offset)
+        }
+
+        override func layout() {
+            super.layout()
+            guard far.frame != bounds else { return }
+            let path = shape?.path(in: bounds).cgPath
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for layer in [far, near] {
+                layer.frame = bounds
+                layer.shadowPath = path
+            }
+            CATransaction.commit()
+        }
+    }
+}
+
 struct DobraPill: View {
     let state: AgentState
     let detail: String?
@@ -245,8 +270,7 @@ struct DobraPill: View {
             .frame(width: frame.width, height: motion.height(at: now))
             .clipShape(shape)
             .overlay(shape.strokeBorder(palette.borderGradient, lineWidth: palette.borderWidth))
-            .shadow(color: palette.primaryShadowColor, radius: 16, y: 12)
-            .shadow(color: palette.secondaryShadowColor, radius: 4, y: 4)
+            .background { PillShadow(shape: shape, palette: palette).allowsHitTesting(false) }
             .opacity(frame.opacity)
             .offset(y: frame.verticalOffset)
             .padding(.top, 36 + signals.topExtension)
@@ -258,8 +282,6 @@ struct DobraPill: View {
         HStack(spacing: 0) {
             mark(time: time, palette: palette)
                 .frame(width: state == .listening ? 77 : 32, height: 32)
-                .clipped()
-                .shadow(color: palette.markShadowColor, radius: palette.markShadowRadius)
                 .accessibilityHidden(true)
                 .padding(.trailing, state == .awaitingConfirmation ? 8 : 12)
             if case .confirmation(let summary) = controls {
@@ -309,30 +331,32 @@ struct DobraPill: View {
 
     @ViewBuilder private func mark(time: Double, palette: DobraPalette) -> some View {
         switch state {
-        case .idle:
+        case .listening where signals.settled && needsTimeline:
+            ListeningMark(signals: signals, start: motion.start, palette: palette)
+                .id(palette.usesDarkInks)
+        case .thinking where !motion.reduced:
+            MovingMark(content: DobraThinkingRing(), spinning: true, glow: palette)
+                .id(palette.usesDarkInks)
+        case .acting where !motion.reduced:
+            MovingMark(content: DobraRibbon(showTip: !signals.pointing), spinning: false, glow: palette)
+                .id([signals.pointing, palette.usesDarkInks])
+        default:
+            // Clip the artwork before casting its shadow. The animated images already include the glow.
+            artwork(time: time, palette: palette)
+                .frame(width: state == .listening ? 77 : 32, height: 32)
+                .clipped()
+                .shadow(color: palette.markShadowColor, radius: palette.markShadowRadius)
+        }
+    }
+
+    @ViewBuilder private func artwork(time: Double, palette: DobraPalette) -> some View {
+        switch state {
+        case .idle, .acting:
             DobraRibbon()
         case .listening:
-            // The ribbon and bars move between samples. Once the capsule settles, only the mark needs frames.
-            if signals.settled && needsTimeline {
-                ListeningMark(signals: signals, start: motion.start, palette: palette)
-                    .id(palette.usesDarkInks)
-            } else {
-                listening(time: time, palette: palette)
-            }
+            listening(time: time, palette: palette)
         case .thinking:
-            let ring = DobraThinkingRing()
-            if motion.reduced {
-                ring
-            } else {
-                MovingMark(content: ring, spinning: true)
-            }
-        case .acting:
-            if motion.reduced {
-                DobraRibbon()
-            } else {
-                MovingMark(content: DobraRibbon(showTip: !signals.pointing), spinning: false)
-                    .id(signals.pointing)
-            }
+            DobraThinkingRing()
         case .awaitingConfirmation:
             symbol("checkmark.shield", color: palette.confirmationIcon)
         case .interrupted:
@@ -409,6 +433,17 @@ class MarkView: NSView {
     }
 }
 
+// Leave room for twice the largest glow radius around the original artwork.
+private let glowInset: CGFloat = 12
+
+private extension View {
+    func glowing(_ palette: DobraPalette?) -> some View {
+        compositingGroup()
+            .shadow(color: palette?.markShadowColor ?? .clear, radius: palette?.markShadowRadius ?? 0)
+            .padding(palette == nil ? 0 : glowInset)
+    }
+}
+
 /// One clock samples all seven bars and the ribbon. A volume change need not rebuild animations.
 struct ListeningMark: NSViewRepresentable {
     let signals: PillSignals
@@ -420,7 +455,7 @@ struct ListeningMark: NSViewRepresentable {
         let bars = (0..<7).map { _ in CAGradientLayer() }
         var signals: PillSignals?
         var start: TimeInterval = 0
-        private var link: CADisplayLink?
+        private(set) var link: CADisplayLink?
 
         func run(_ active: Bool) {
             guard active != (link != nil) else { return }
@@ -430,20 +465,14 @@ struct ListeningMark: NSViewRepresentable {
                 return
             }
             let clock = displayLink(target: self, selector: #selector(tick))
-            // At 60 Hz the compositor redrew the pill's two shadows at twice the cost of listening.
-            clock.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30)
+            clock.preferredFrameRateRange = DobraMotion.frameRate
             clock.add(to: .main, forMode: .common)
             link = clock
         }
 
         @objc private func tick() {
-            guard let signals, let link else { return }
-            let now = CACurrentMediaTime()
-            let rate = signals.cadence.fps(at: now)
-            if link.preferredFrameRateRange.maximum != rate {
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
-            }
-            draw(level: signals.level, at: now - start)
+            guard let signals else { return }
+            draw(level: signals.level, at: CACurrentMediaTime() - start)
         }
 
         func draw(level: Double, at time: Double) {
@@ -464,13 +493,25 @@ struct ListeningMark: NSViewRepresentable {
     func makeMeter() -> Meter {
         let meter = Meter(frame: CGRect(x: 0, y: 0, width: 77, height: 32))
         meter.wantsLayer = true
-        let renderer = ImageRenderer(content: DobraRibbon())
+        meter.clipsToBounds = false
+        let renderer = ImageRenderer(content: DobraRibbon().glowing(palette))
         renderer.scale = 2
-        meter.ribbon.anchorPoint = CGPoint(x: 0.5, y: 0)
-        meter.ribbon.frame = CGRect(x: 0, y: 0, width: 32, height: 32)
+        let ribbon = CGRect(x: 0, y: 0, width: 32, height: 32).insetBy(dx: -glowInset, dy: -glowInset)
+        meter.ribbon.anchorPoint = CGPoint(x: 0.5, y: glowInset / ribbon.height)
+        meter.ribbon.frame = ribbon
         meter.ribbon.contentsScale = renderer.scale
         meter.ribbon.contents = renderer.cgImage
         meter.layer?.addSublayer(meter.ribbon)
+        // One soft strip behind the moving bars, independent of their changing heights.
+        let light = ImageRenderer(content: HStack(spacing: 3) {
+            ForEach(0..<7, id: \.self) { _ in Capsule().frame(width: 3, height: 12) }
+        }.foregroundStyle(palette.markShadowColor).blur(radius: palette.markShadowRadius).padding(glowInset))
+        light.scale = renderer.scale
+        let halo = CALayer()
+        halo.frame = CGRect(x: 38, y: 10, width: 39, height: 12).insetBy(dx: -glowInset, dy: -glowInset)
+        halo.contentsScale = light.scale
+        halo.contents = light.cgImage
+        meter.layer?.addSublayer(halo)
         let colors = palette.meterColors.map { NSColor($0).cgColor }
         for (index, bar) in meter.bars.enumerated() {
             bar.colors = colors
@@ -501,6 +542,7 @@ struct MovingMark<Content: View>: NSViewRepresentable {
     let spinning: Bool
     var side: CGFloat = 32
     var period: TimeInterval = 1.45
+    var glow: DobraPalette?
 
     func makeNSView(context: Context) -> MarkView { makeMark() }
 
@@ -508,8 +550,10 @@ struct MovingMark<Content: View>: NSViewRepresentable {
         let view = MarkView(frame: CGRect(x: 0, y: 0, width: side, height: side))
         view.wantsLayer = true
         let mark = CALayer()
-        mark.frame = view.bounds
-        let renderer = ImageRenderer(content: content)
+        view.clipsToBounds = false
+        let inset: CGFloat = glow == nil ? 0 : -glowInset
+        mark.frame = view.bounds.insetBy(dx: inset, dy: inset)
+        let renderer = ImageRenderer(content: content.glowing(glow))
         renderer.scale = 2
         mark.contentsScale = renderer.scale
         mark.contents = renderer.cgImage

@@ -101,6 +101,11 @@ public final class NotchOverlay: Overlay {
             let view = DobraPill(state: .listening, detail: nil, controls: .stop, motion: motion, signals: still)
             pill.prepare(view, in: layout.panelFrame(width: width + 96, height: 92 + motion.fromHeight))
             pill.contentView?.layoutSubtreeIfNeeded()
+            // Warm the first button layout off screen too. The action is installed only after the spring.
+            let stop = DobraButtons(controls: .stop, initiallyVisible: true) { _ in }
+            let frame = layout.controlsFrame(pillWidth: width, controlsWidth: PillControls.stop.width, centerY: 64)
+            buttons.prepare(stop, in: frame)
+            buttons.contentView?.layoutSubtreeIfNeeded()
         }
         if let audioLevels {
             audio = Task { [weak self] in

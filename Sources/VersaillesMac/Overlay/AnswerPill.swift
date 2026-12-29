@@ -216,8 +216,7 @@ struct AnswerPill: View {
             .frame(width: frame.width, height: frame.height, alignment: .topLeading)
             .clipShape(shape)
             .overlay(shape.strokeBorder(palette.borderGradient, lineWidth: palette.borderWidth))
-            .shadow(color: palette.primaryShadowColor, radius: 16, y: 12)
-            .shadow(color: palette.secondaryShadowColor, radius: 4, y: 4)
+            .background { PillShadow(shape: shape, palette: palette).allowsHitTesting(false) }
             .opacity(frame.opacity)
             .offset(y: frame.verticalOffset)
             .padding(.top, 36 + answer.topExtension)
@@ -279,6 +278,9 @@ struct AnswerPill: View {
         }
         .frame(width: 32, height: 32)
         .shadow(color: palette.markShadowColor, radius: palette.markShadowRadius)
+        .padding(12)
+        .drawingGroup()
+        .padding(-12)
     }
 
     @ViewBuilder private func mark(_ mark: AnswerPresentation.Mark, palette: DobraPalette, at now: TimeInterval) -> some View {

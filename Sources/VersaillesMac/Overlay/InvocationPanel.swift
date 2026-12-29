@@ -193,8 +193,7 @@ private struct InvocationEditor: View {
                         .clipShape(shape)
                         .background(DobraSurface(shape: shape, theme: theme))
                         .overlay(shape.strokeBorder(palette.borderGradient, lineWidth: palette.borderWidth))
-                        .shadow(color: palette.primaryShadowColor, radius: 16, y: 12)
-                        .shadow(color: palette.secondaryShadowColor, radius: 4, y: 4)
+                        .background { PillShadow(shape: shape, palette: palette).allowsHitTesting(false) }
                         .scaleEffect(x: frame.width / motion.toWidth, y: reduced ? 1 : 0.6 + 0.4 * frame.contentOpacity)
                         .opacity(frame.opacity)
 

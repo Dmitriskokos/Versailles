@@ -27,6 +27,7 @@ struct ShellView: View {
     let close: () -> Void
     @State private var finishing = false
     @State private var displayedTab: SettingsTab?
+    @State private var previewsReady = false
     @AccessibilityFocusState private var headingFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -140,10 +141,19 @@ struct ShellView: View {
             // Mount and position the new page before starting either part of the turn.
             .task(id: pageIndex) {
                 guard keepsScroll else { displayedTab = nil; return }
-                guard displayedTab != nil && active else { displayedTab = tab; return }
+                previewsReady = false
+                guard displayedTab != nil && active else {
+                    displayedTab = tab
+                    previewsReady = tab == .appearance
+                    return
+                }
                 await Task.yield()
                 guard !Task.isCancelled else { return }
-                withAnimation(spring) { displayedTab = tab }
+                await withCheckedContinuation { done in
+                    withAnimation(spring) { displayedTab = tab } completion: { done.resume() }
+                }
+                guard !Task.isCancelled, tab == .appearance else { return }
+                previewsReady = true
             }
             .id(keepsScroll ? 0 : pageIndex)
             .transition(reduced ? .opacity : turn)
@@ -302,7 +312,7 @@ struct ShellView: View {
             } else if !onboarding && tab == .general {
                 if let updates = model.updates { GeneralSettingsView(updates: updates) }
             } else if !onboarding && tab == .appearance {
-                PillThemePicker()
+                PillThemePicker(ready: $previewsReady, reduced: reduced)
             } else {
                 switch step {
                 case .welcome:

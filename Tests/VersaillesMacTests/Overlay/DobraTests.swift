@@ -112,6 +112,30 @@ struct DobraTests {
         #expect(listening.needsTimeline)
     }
 
+    @MainActor @Test func addingThePreviewsDoesNotResizeTheThemePicker() {
+        func size(reduced: Bool) -> CGSize {
+            let picker = PillThemePicker(ready: .constant(false), reduced: reduced).frame(width: 720)
+            return NSHostingView(rootView: picker).fittingSize
+        }
+        // Reduced motion draws every preview immediately, the turn starts with empty slots.
+        #expect(size(reduced: false) == size(reduced: true))
+    }
+
+    @MainActor @Test func theTwoShadowsFollowOnlyThePillOutline() throws {
+        let view = PillShadow<RoundedRectangle>.ShadowView()
+        view.shape = RoundedRectangle(cornerRadius: 28, style: .circular)
+        for width: CGFloat in [230, 350] {
+            view.setFrameSize(CGSize(width: width, height: 56))
+            view.layout()
+            for layer in [view.far, view.near] {
+                let path = try #require(layer.shadowPath)
+                #expect(path.boundingBoxOfPath == view.bounds)
+                #expect(!path.contains(CGPoint(x: 2, y: 2)))
+                #expect(path.contains(CGPoint(x: width - 2, y: 28)))
+            }
+        }
+    }
+
     @MainActor @Test func aDetachedMarkDoesNotRunAnAnimation() {
         let view = MovingMark(content: DobraThinkingRing(), spinning: true).makeMark()
         let ring = view.layer?.sublayers?.first
@@ -130,6 +154,10 @@ struct DobraTests {
         let mark = ListeningMark(signals: signals, start: 0, palette: palette)
         let meter = mark.makeMeter()
         mark.update(meter)
+        // The light travels with the ribbon. It needs space outside the original 32-point artwork.
+        #expect(meter.ribbon.bounds.width > 32)
+        #expect(meter.ribbon.position.x == 16)
+        #expect(abs(meter.ribbon.position.y) < 0.001, "Ribbon anchor: \(meter.ribbon.position)")
         let frame = meter.frame
         meter.draw(level: signals.level, at: 0)
         let heights = meter.bars.map { $0.bounds.height }
@@ -153,13 +181,24 @@ struct DobraTests {
         #expect(!MareWave(level: 0.4, live: false).live)
     }
 
-    @Test func aFastAudioSourceKeepsItsDetailButDoesNotKeepTheFastClockAlive() {
-        for (rate, expected) in [(15, 20), (20, 30), (60, 60), (120, 60)] {
-            var cadence = MeterCadence()
-            for i in 0..<rate { cadence.record(at: Double(i) / Double(rate)) }
-            #expect(cadence.fps(at: 1) == Float(expected))
-            #expect(cadence.fps(at: 1.5) <= 30)
-        }
+    @MainActor @Test func oneListeningClockRunsAtSixtyFromTheFirstSampleUntilHidden() throws {
+        let signals = PillSignals()
+        signals.level = 0.6
+        let palette = DobraPalette(theme: .dark, colorScheme: .dark, opaque: false, increasedContrast: false)
+        let mark = ListeningMark(signals: signals, start: 0, palette: palette)
+        let meter = mark.makeMeter()
+        mark.update(meter)
+        #expect(meter.link == nil)
+        meter.animate?(true)
+        defer { meter.stop() }
+        let clock = try #require(meter.link)
+        #expect(clock.preferredFrameRateRange.minimum == 60)
+        #expect(clock.preferredFrameRateRange.maximum == 60)
+        signals.level = 0.1
+        meter.animate?(true)
+        #expect(meter.link === clock)
+        meter.animate?(false)
+        #expect(meter.link == nil)
     }
 
     @Test func continuousMarksStayWithinSixtyFramesPerSecond() {
