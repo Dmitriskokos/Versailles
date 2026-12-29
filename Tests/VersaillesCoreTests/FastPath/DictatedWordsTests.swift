@@ -380,7 +380,7 @@ struct TerminalDictationTests {
         "type code review for the dot operator",
         "type check the dot between those two words",
         "type touch on the dot to select it",
-        "type more about the dot syntax",
+        "type more details on the dot syntax",
         "type head over to the meeting dot",
         "type node connects each dot to the next",
     ])
