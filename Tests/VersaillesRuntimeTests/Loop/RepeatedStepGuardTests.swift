@@ -328,7 +328,7 @@ struct RepeatedStepGuardTests {
             : first
         #expect(RepeatedStepGuard.refuses(
             type("17:30", "e2"), scene: field, focusTakesText: true, after: last, before: before, round: 1,
-            request: "marca a reunião às 17:30", on: system), "\(system) withReturn=\(withReturn)")
+            request: "marca a reunião às 17:30", fieldValue: "16:30", on: system), "\(system) withReturn=\(withReturn)")
     }
 
     /// A list/table filled line by line, another action in between, or a correction said by the person still runs.
@@ -342,36 +342,36 @@ struct RepeatedStepGuardTests {
         // List requested with several items.
         #expect(!RepeatedStepGuard.refuses(
             type("pão", "e2"), scene: textField, focusTakesText: true, after: enter, before: [first], round: 1,
-            request: "adiciona leite e pão"))
+            request: "adiciona leite e pão", fieldValue: "16:30"))
         // Multi-line area and table cell.
         let areaFirst = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: textArea, changedScreen: true, round: 0)
         let cellFirst = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: cell, changedScreen: true, round: 0)
         let areaRefused = RepeatedStepGuard.refuses(
-            type("17:30", "e2"), scene: textArea, focusTakesText: true, after: areaFirst, before: [], round: 1, request: "escreve 17:30")
+            type("17:30", "e2"), scene: textArea, focusTakesText: true, after: areaFirst, before: [], round: 1, request: "escreve 17:30", fieldValue: "16:30")
         let cellRefused = RepeatedStepGuard.refuses(
-            type("17:30", "e2"), scene: cell, focusTakesText: true, after: cellFirst, before: [], round: 1, request: "coloca 17:30")
+            type("17:30", "e2"), scene: cell, focusTakesText: true, after: cellFirst, before: [], round: 1, request: "coloca 17:30", fieldValue: "16:30")
         #expect(!areaRefused)
         #expect(!cellRefused)
         // Another step between them (Tab moves to another field).
         let tabRefused = RepeatedStepGuard.refuses(
             type("17:30", "e2"), scene: textField, focusTakesText: true, after: tab, before: [first], round: 1,
-            request: "marca a reunião às 17:30")
+            request: "marca a reunião às 17:30", fieldValue: "16:30")
         #expect(!tabRefused)
         // A correction said by the person.
         let correctionRefused = RepeatedStepGuard.refuses(
             type("17:30", "e2"), scene: textField, focusTakesText: true, after: enter, before: [first], round: 1,
-            request: "coloca 16:30, não, 17:30")
+            request: "coloca 16:30, não, 17:30", fieldValue: "16:30")
         #expect(!correctionRefused)
         // A field that refused the first value and shows an error.
         let errorRefused = RepeatedStepGuard.refuses(
             type("17:30", "e2"), scene: textField, focusTakesText: true, after: enter, before: [first], round: 1,
-            request: "marca a reunião às 17:30", fieldShowsError: true)
+            request: "marca a reunião às 17:30", fieldValue: "16:30", fieldShowsError: true)
         #expect(!errorRefused)
         // A first typing that never changed the screen.
         let unchanged = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: textField, changedScreen: false, round: 0)
         let retryRefused = RepeatedStepGuard.refuses(
             type("17:30", "e2"), scene: textField, focusTakesText: true, after: unchanged, before: [], round: 1,
-            request: "marca a reunião às 17:30")
+            request: "marca a reunião às 17:30", fieldValue: "16:30")
         #expect(!retryRefused)
         let errorScreen = AccessibilitySnapshot(
             app: LoopTestFixtures.sampleApp,
@@ -382,10 +382,10 @@ struct RepeatedStepGuardTests {
         // Search and multi-query requests in the same field must run.
         let secondSearchMilk = RepeatedStepGuard.refuses(
             type("café", "e2"), scene: textField, focusTakesText: true, after: enter, before: [first], round: 1,
-            request: "procura leite, depois café")
+            request: "procura leite, depois café", fieldValue: "16:30")
         let secondSearchXY = RepeatedStepGuard.refuses(
             type("Y", "e2"), scene: textField, focusTakesText: true, after: enter, before: [first], round: 1,
-            request: "pesquisa X e depois Y")
+            request: "pesquisa X e depois Y", fieldValue: "16:30")
         #expect(!secondSearchMilk)
         #expect(!secondSearchXY)
     }
@@ -415,7 +415,7 @@ struct RepeatedStepGuardTests {
         #expect(allowed, "\(system) \(bundleID) \(label)")
         let refused = RepeatedStepGuard.refuses(
             type("João", "bar"), scene: scene, focusTakesText: true, after: enter, before: [first], round: 1,
-            request: "procura o João Silva nos contatos", isSearchOrAddressBar: allowed, on: system)
+            request: "procura o João Silva nos contatos", fieldValue: "João Silva", isSearchOrAddressBar: allowed, on: system)
         #expect(!refused, "\(system) \(bundleID) \(label)")
     }
 
@@ -437,7 +437,7 @@ struct RepeatedStepGuardTests {
         #expect(!RepeatedStepGuard.isSearchOrAddressBar(target: contactAddr, in: contactsSnapshot, on: .mac))
     }
 
-    /// Scanning the screen for errors and inspecting search/address bars only run when the guard sees a second, different value in the same single-line field.
+    /// Scanning the screen for errors, reading field value and inspecting search/address bars only run when the guard sees a second, different value in the same single-line field.
     @Test func screenErrorAndSearchChecksAreDeferredUntilNeeded() {
         let field = box("Hora", y: 100, .textField)
         let otherField = box("Nome", y: 160, .textField)
@@ -448,63 +448,145 @@ struct RepeatedStepGuardTests {
 
         func countReads(
             _ action: Action, scene: StepScene, after last: RepeatedStepGuard.Worked?, before: [RepeatedStepGuard.Worked] = [],
-            round: Int = 1, request: String = "marca a reunião às 17:30", isSearch: Bool = false, showsError: Bool = false
-        ) -> (refusal: RepeatedStepGuard.Refusal?, searchReads: Int, errorReads: Int) {
+            round: Int = 1, request: String = "marca a reunião às 17:30",
+            fieldValue: String? = "16:30", isSearch: Bool = false, showsError: Bool = false
+        ) -> (refusal: RepeatedStepGuard.Refusal?, valueReads: Int, searchReads: Int, errorReads: Int) {
+            var valueReads = 0
             var searchReads = 0
             var errorReads = 0
+            func readValue() -> String? { valueReads += 1; return fieldValue }
             func readSearch() -> Bool { searchReads += 1; return isSearch }
             func readError() -> Bool { errorReads += 1; return showsError }
             let result = RepeatedStepGuard.refusal(
                 action, scene: scene, focusTakesText: true, after: last, before: before, round: round,
-                request: request, fieldShowsError: readError(), isSearchOrAddressBar: readSearch())
-            return (result, searchReads, errorReads)
+                request: request, fieldValue: readValue(), fieldShowsError: readError(), isSearchOrAddressBar: readSearch())
+            return (result, valueReads, searchReads, errorReads)
         }
 
         // Click and scroll: zero reads.
         let clicked = countReads(click("e9"), scene: buttonScene, after: opened)
         #expect(clicked.refusal == .repeated)
-        #expect(clicked.searchReads == 0 && clicked.errorReads == 0)
+        #expect(clicked.valueReads == 0 && clicked.searchReads == 0 && clicked.errorReads == 0)
 
         let scrolled = countReads(.scroll(target: .element(ElementID(rawValue: "e1")), dx: 0, dy: -200), scene: StepScene(), after: first)
         #expect(scrolled.refusal == nil)
-        #expect(scrolled.searchReads == 0 && scrolled.errorReads == 0)
+        #expect(scrolled.valueReads == 0 && scrolled.searchReads == 0 && scrolled.errorReads == 0)
 
         // First typing (empty history or after a click), same value, different field, or same round: zero reads.
         let firstWithNoHistory = countReads(type("16:30", "e2"), scene: field, after: nil)
-        #expect(firstWithNoHistory.searchReads == 0 && firstWithNoHistory.errorReads == 0)
+        #expect(firstWithNoHistory.valueReads == 0 && firstWithNoHistory.searchReads == 0 && firstWithNoHistory.errorReads == 0)
 
         let firstAfterClick = countReads(type("16:30", "e2"), scene: field, after: opened)
-        #expect(firstAfterClick.searchReads == 0 && firstAfterClick.errorReads == 0)
+        #expect(firstAfterClick.valueReads == 0 && firstAfterClick.searchReads == 0 && firstAfterClick.errorReads == 0)
 
         let sameValue = countReads(type("16:30", "e2"), scene: field, after: first)
         #expect(sameValue.refusal == .repeated)
-        #expect(sameValue.searchReads == 0 && sameValue.errorReads == 0)
+        #expect(sameValue.valueReads == 0 && sameValue.searchReads == 0 && sameValue.errorReads == 0)
 
         let otherTarget = countReads(type("Ana", "e3"), scene: otherField, after: first)
-        #expect(otherTarget.searchReads == 0 && otherTarget.errorReads == 0)
+        #expect(otherTarget.valueReads == 0 && otherTarget.searchReads == 0 && otherTarget.errorReads == 0)
 
         let sameRound = countReads(type("17:30", "e2"), scene: field, after: first, round: 0)
-        #expect(sameRound.searchReads == 0 && sameRound.errorReads == 0)
+        #expect(sameRound.valueReads == 0 && sameRound.searchReads == 0 && sameRound.errorReads == 0)
 
         // Multi-line area and table cell: zero reads.
         let area = box("Nota", y: 100, .textArea)
         let areaFirst = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: area, changedScreen: true, round: 0)
         let areaCheck = countReads(type("17:30", "e2"), scene: area, after: areaFirst)
-        #expect(areaCheck.searchReads == 0 && areaCheck.errorReads == 0)
+        #expect(areaCheck.valueReads == 0 && areaCheck.searchReads == 0 && areaCheck.errorReads == 0)
+
+        // Cleared field: stops right after checking field value (no search or error scan).
+        let cleared = countReads(type("17:30", "e2"), scene: field, after: enter, before: [first], fieldValue: "")
+        #expect(cleared.refusal == nil)
+        #expect(cleared.valueReads == 1 && cleared.searchReads == 0 && cleared.errorReads == 0)
 
         // Different value in the same single-line field: search bar checked once and skips the screen error scan.
         let searchRetry = countReads(type("17:30", "e2"), scene: field, after: enter, before: [first], isSearch: true)
         #expect(searchRetry.refusal == nil)
-        #expect(searchRetry.searchReads == 1 && searchRetry.errorReads == 0)
+        #expect(searchRetry.valueReads == 1 && searchRetry.searchReads == 1 && searchRetry.errorReads == 0)
 
         // Regular field: each check runs exactly once and reports .differentValue or nil.
         let refused = countReads(type("17:30", "e2"), scene: field, after: enter, before: [first])
         #expect(refused.refusal == .differentValue)
-        #expect(refused.searchReads == 1 && refused.errorReads == 1)
+        #expect(refused.valueReads == 1 && refused.searchReads == 1 && refused.errorReads == 1)
 
         let errorAllowed = countReads(type("17:30", "e2"), scene: field, after: enter, before: [first], showsError: true)
         #expect(errorAllowed.refusal == nil)
-        #expect(errorAllowed.searchReads == 1 && errorAllowed.errorReads == 1)
+        #expect(errorAllowed.valueReads == 1 && errorAllowed.searchReads == 1 && errorAllowed.errorReads == 1)
+    }
+
+    @Test func fieldStillShowsRecognizesReformattedValuesOnly() {
+        #expect(RepeatedStepGuard.fieldStillShows("oi", in: "oi"))
+        #expect(RepeatedStepGuard.fieldStillShows("16:30", in: "16:30:00"))
+        #expect(RepeatedStepGuard.fieldStillShows("9:05", in: "09:05"))
+        #expect(RepeatedStepGuard.fieldStillShows("16:30", in: "4:30 PM"))
+        #expect(RepeatedStepGuard.fieldStillShows("12", in: "12,00"))
+        #expect(RepeatedStepGuard.fieldStillShows("12", in: "12%"))
+        #expect(RepeatedStepGuard.fieldStillShows("12", in: "12 px"))
+        #expect(RepeatedStepGuard.fieldStillShows("1250", in: "1.250,00"))
+        #expect(RepeatedStepGuard.fieldStillShows("1250", in: "1,250.00"))
+        #expect(RepeatedStepGuard.fieldStillShows("11999998888", in: "(11) 99999-8888"))
+        #expect(!RepeatedStepGuard.fieldStillShows("oi", in: ""))
+        #expect(!RepeatedStepGuard.fieldStillShows("oi", in: nil))
+        #expect(!RepeatedStepGuard.fieldStillShows("oi", in: "tchau"))
+        #expect(!RepeatedStepGuard.fieldStillShows("12", in: "1214"))
+        #expect(!RepeatedStepGuard.fieldStillShows("1", in: "2"))
+        #expect(!RepeatedStepGuard.fieldStillShows("12,5", in: "125"))
+        #expect(!RepeatedStepGuard.fieldStillShows("16:30", in: "17:30"))
+    }
+
+    /// A single-line chat or item field that clears after Enter (or holds something else) must accept the next value.
+    @Test(arguments: [
+        ("Mensagem", "manda oi e depois manda tchau", "oi", "tchau", ""),
+        ("Item", "coloca 1 e 2", "1", "2", ""),
+        ("Mensagem", "manda oi e depois manda tchau", "oi", "tchau", "outra coisa"),
+    ])
+    func chatAndItemFieldsThatClearRunTheSecondValue(
+        label: String, request: String, firstText: String, secondText: String, valueAfterEnter: String
+    ) async {
+        let screen: @Sendable (Int?) -> AccessibilitySnapshot = { index in
+            var snapshot = Self.anotherWindow(index)
+            snapshot.elements = snapshot.elements.filter { $0.id.rawValue != "e2" } + [ScreenElement(
+                id: ElementID(rawValue: "e2"), role: .textField, rawRole: "AXTextField", label: label, value: valueAfterEnter,
+                frame: Rect(x: 40, y: 100, width: 200, height: 24), isFocused: true, app: snapshot.app)]
+            return snapshot
+        }
+        let model = TimedPlannerModel(
+            rounds: [["type \"\(firstText)\" @e2", "press return"], ["type \"\(secondText)\" @e2", "press return"], ["done"]],
+            screen: screen)
+        let run = await model.run(request)
+        #expect(run.typedTexts == [firstText, secondText], "\(label) (\(request))")
+    }
+
+    /// Portuguese "no" ("em o") after a comma is not the English correction word "no".
+    @Test func portugueseNoIsNotACorrection() {
+        let field = box("Tamanho", y: 100, .textField)
+        let first = RepeatedStepGuard.Worked(action: type("12", "e2"), scene: field, changedScreen: true, round: 0)
+        let enter = RepeatedStepGuard.Worked(action: press("return", []), scene: field, changedScreen: true, round: 0)
+        let ptDirect = RepeatedStepGuard.isDifferentValueInSameField(
+            type("14", "e2"), scene: field, after: enter, before: [first], round: 1,
+            request: "muda a fonte no título, põe 14", fieldValue: "12")
+        let ptNoBeforeValue = RepeatedStepGuard.isDifferentValueInSameField(
+            type("20", "e2"), scene: field, after: enter, before: [first], round: 1,
+            request: "muda o valor, no 14 coloca 20", fieldValue: "12")
+        let ptRefused = RepeatedStepGuard.refuses(
+            type("grande", "e2"), scene: field, focusTakesText: true, after: enter, before: [first], round: 1,
+            request: "muda a fonte no título, deixa grande", fieldValue: "12")
+        let isolatedNo = RepeatedStepGuard.isDifferentValueInSameField(
+            type("14", "e2"), scene: field, after: enter, before: [first], round: 1,
+            request: "no, 14", fieldValue: "12")
+        let englishNo = RepeatedStepGuard.isDifferentValueInSameField(
+            type("14", "e2"), scene: field, after: enter, before: [first], round: 1,
+            request: "set font size to 12, no, 14", fieldValue: "12")
+        let englishCommaNo = RepeatedStepGuard.isDifferentValueInSameField(
+            type("14", "e2"), scene: field, after: enter, before: [first], round: 1,
+            request: "put 12, no 14", fieldValue: "12")
+        #expect(ptDirect)
+        #expect(ptNoBeforeValue)
+        #expect(ptRefused)
+        #expect(!isolatedNo)
+        #expect(!englishNo)
+        #expect(!englishCommaNo)
     }
 
     @Test func retryingASearchInTheLoopRunsBothQueries() async {

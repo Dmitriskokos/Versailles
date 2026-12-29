@@ -2684,6 +2684,8 @@ public struct ActionExecutor: Sendable {
     private static func appendClauses(of request: String) -> [[String]] {
         var text = request.replacingOccurrences(of: #"\s+(?:e\s+depois|e|então|entao|and\s+then|and|then)\s+"#, with: " , ", options: [.regularExpression, .caseInsensitive])
         text = text.replacingOccurrences(of: #"\s+depois\s+(?!(?:do|da|dos|das|de)\b)"#, with: " , depois ", options: [.regularExpression, .caseInsensitive])
+        // Keep "digita o resto: 14" in one clause while still splitting colon-separated sentences.
+        text = text.replacingOccurrences(of: #":(?=\s*\d)"#, with: " ", options: .regularExpression)
         return text.split(whereSeparator: { ",;.!?:\n".contains($0) })
             .map { TextNormalizer.words(TextNormalizer.normalize(String($0))) }
             .filter { !$0.isEmpty }
@@ -2695,9 +2697,11 @@ public struct ActionExecutor: Sendable {
         let joined = " \(words.joined(separator: " ")) "
         if appendPhrases.contains(where: { joined.contains(" \($0) ") }) { return true }
         if hasRelativeAppendPhrase(words, existingTokens: existingTokens) { return true }
+        if hasMoreDigitPhrase(words) { return true }
+        if hasMissingOrRestPhrase(words, existingTokens: existingTokens) { return true }
         if words.indices.contains(where: { index in
-            ["completa", "completar", "complete"].contains(words[index])
-                && words[(index + 1)..<min(words.count, index + 3)].contains { ["com", "with"].contains($0) || $0.first?.isNumber == true }
+            ["completa", "completar", "complete", "continua", "continuar", "continue"].contains(words[index])
+                && words[(index + 1)..<min(words.count, index + 5)].contains { ["com", "with"].contains($0) || $0.first?.isNumber == true }
         }) { return true }
         if words.contains(where: { ["adiciona", "adicione", "add"].contains($0) }) {
             return words.allSatisfy { !cartTargets.contains($0) }
@@ -2705,33 +2709,77 @@ public struct ActionExecutor: Sendable {
         return false
     }
 
-    /// Matches `"depois do 12"`, `"after the 12"`, `"junto com o que já está"` without matching bare `"depois"`, `"after"` or `"junto"`.
+    /// Matches `"escreve/põe/bota/coloca/digita mais um 4"` and `"write/put/type/enter one more 4"`,
+    /// never `"mais 2 pontos, deixa 14"`.
+    private static func hasMoreDigitPhrase(_ words: [String]) -> Bool {
+        for index in words.indices {
+            if moreDigitVerbsPT.contains(words[index]), index + 3 < words.count,
+               words[index + 1] == "mais", ["um", "uma", "1"].contains(words[index + 2]),
+               words[index + 3].first?.isNumber == true { return true }
+            if moreDigitVerbsEN.contains(words[index]), index + 3 < words.count,
+               ["one", "1"].contains(words[index + 1]), words[index + 2] == "more",
+               words[index + 3].first?.isNumber == true { return true }
+        }
+        return false
+    }
+
+    /// Matches `"digita o resto: 14"`, `"falta o 4"` and `"só falta o 4"`.
+    private static func hasMissingOrRestPhrase(_ words: [String], existingTokens: [String]) -> Bool {
+        let joined = " \(words.joined(separator: " ")) "
+        if (joined.contains(" o resto ") || joined.contains(" the rest ")),
+           words.allSatisfy({ !replaceVerbs.contains($0) }),
+           words.contains(where: { moreDigitVerbsPT.contains($0) || moreDigitVerbsEN.contains($0) || $0.first?.isNumber == true }) {
+            return true
+        }
+        for index in words.indices where ["falta", "faltam", "faltou", "missing"].contains(words[index]) {
+            var cursor = index + 1
+            if cursor < words.count, ["o", "a", "os", "as", "the"].contains(words[cursor]) { cursor += 1 }
+            guard cursor < words.count else { continue }
+            if words[cursor].first?.isNumber == true { return true }
+            if !existingTokens.isEmpty, Array(words[cursor...]).starts(with: existingTokens) { return true }
+        }
+        return false
+    }
+
+    /// Matches `"depois do 12"`, `"after the 12"`, `"junto com o 12"` and `"junto com o que já está"` without matching
+    /// bare `"depois"`, `"after"` or `"junto"`.
     private static func hasRelativeAppendPhrase(_ words: [String], existingTokens: [String]) -> Bool {
-        func pointsToExisting(at index: Int) -> Bool {
+        func pointsToExisting(at index: Int, allowsBareQue: Bool = false) -> Bool {
             guard index < words.count else { return false }
-            if words[index].first?.isNumber == true { return true }
-            if !existingTokens.isEmpty, Array(words[index...]).starts(with: existingTokens) { return true }
-            return Array(words[index...]).starts(with: ["o", "que"]) || Array(words[index...]).starts(with: ["what"])
+            let tail = words[index...]
+            if tail.starts(with: ["o", "que"]) || tail.starts(with: ["what"]) || allowsBareQue && tail.first == "que" {
+                return true
+            }
+            var cursor = index
+            if ["o", "a", "os", "as", "the"].contains(words[cursor]), cursor + 1 < words.count {
+                cursor += 1
+            }
+            if words[cursor].first?.isNumber == true { return true }
+            return !existingTokens.isEmpty && Array(words[cursor...]).starts(with: existingTokens)
         }
         for index in words.indices {
             if words[index] == "depois", index + 1 < words.count,
                ["do", "da", "dos", "das", "de"].contains(words[index + 1]),
-               pointsToExisting(at: index + 2) { return true }
+               pointsToExisting(at: index + 2, allowsBareQue: words[index + 1] != "de") { return true }
             if words[index] == "after", index + 1 < words.count {
                 if pointsToExisting(at: index + 1) { return true }
-                if words[index + 1] == "the", pointsToExisting(at: index + 2) { return true }
             }
             if words[index] == "junto", index + 1 < words.count {
                 if words[index + 1] == "com", pointsToExisting(at: index + 2) { return true }
-                if ["ao", "a"].contains(words[index + 1]), pointsToExisting(at: index + 2) { return true }
+                if ["ao", "a"].contains(words[index + 1]), pointsToExisting(at: index + 2, allowsBareQue: true) { return true }
             }
             if words[index] == "together", index + 2 < words.count, words[index + 1] == "with" {
                 if pointsToExisting(at: index + 2) { return true }
-                if words[index + 2] == "the", pointsToExisting(at: index + 3) { return true }
             }
         }
         return false
     }
+
+    private static let moreDigitVerbsPT: Set<String> = [
+        "escreve", "escreva", "poe", "ponha", "bota", "bote", "coloca", "coloque", "digita", "digite",
+    ]
+    private static let moreDigitVerbsEN: Set<String> = ["write", "put", "type", "enter"]
+    private static let replaceVerbs: Set<String> = ["muda", "mude", "troca", "troque", "altera", "altere", "deixa", "deixe", "change", "replace", "set"]
 
     private static func containsTokens(_ needle: [String], in haystack: [String]) -> Bool {
         guard !needle.isEmpty, haystack.count >= needle.count else { return false }

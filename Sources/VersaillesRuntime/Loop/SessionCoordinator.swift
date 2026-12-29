@@ -6732,17 +6732,22 @@ public actor SessionCoordinator {
                         let repeatsEnd: Bool
                         if step.origin == .planner, !keptStepIDs.contains(step.id) {
                             let snapshot = currentObservation?.snapshot
+                            var cachedTarget: ScreenElement??
                             func guardTarget() -> ScreenElement? {
-                                switch step.action {
+                                if let cachedTarget { return cachedTarget }
+                                let found: ScreenElement? = switch step.action {
                                 case let .typeText(_, .element(id)?): snapshot?.elements.first { $0.id == id }
                                 case .typeText: implicitFocusedElement(for: step.action, observation: currentObservation)
                                 default: nil
                                 }
+                                cachedTarget = found
+                                return found
                             }
                             guardRefusal = RepeatedStepGuard.refusal(
                                 step.action, scene: currentScene,
                                 focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
                                 request: transcript.text,
+                                fieldValue: guardTarget()?.value,
                                 fieldShowsError: RepeatedStepGuard.screenShowsError(snapshot),
                                 isSearchOrAddressBar: RepeatedStepGuard.isSearchOrAddressBar(
                                     target: guardTarget(), in: snapshot, on: system)

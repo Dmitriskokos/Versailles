@@ -40,21 +40,24 @@ enum RepeatedStepGuard {
     static func refuses(
         _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
         request: String,
+        fieldValue: @autoclosure () -> String? = nil,
         fieldShowsError: @autoclosure () -> Bool = false,
         isSearchOrAddressBar: @autoclosure () -> Bool = false,
         on system: HostSystem = .current
     ) -> Bool {
         refusal(
             action, scene: scene, focusTakesText: focusTakesText, after: last, before: before, round: round,
-            request: request, fieldShowsError: fieldShowsError(), isSearchOrAddressBar: isSearchOrAddressBar(), on: system
+            request: request, fieldValue: fieldValue(), fieldShowsError: fieldShowsError(),
+            isSearchOrAddressBar: isSearchOrAddressBar(), on: system
         ) != nil
     }
 
-    /// Returns why a step is refused (`.repeated` or `.differentValue`), evaluating `isSearchOrAddressBar` and
-    /// `fieldShowsError` lazily at most once and only when a different value is tried in the same single-line field.
+    /// Returns why a step is refused (`.repeated` or `.differentValue`), evaluating `fieldValue`, `isSearchOrAddressBar`
+    /// and `fieldShowsError` lazily at most once and only when a different value is tried in the same single-line field.
     static func refusal(
         _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
         request: String,
+        fieldValue: @autoclosure () -> String? = nil,
         fieldShowsError: @autoclosure () -> Bool = false,
         isSearchOrAddressBar: @autoclosure () -> Bool = false,
         on system: HostSystem = .current
@@ -65,7 +68,7 @@ enum RepeatedStepGuard {
         if isBox(scene), clauses(of: request).count > 1 { return nil }
         if asked == 1, isDifferentValueInSameField(
             action, scene: scene, after: last, before: before, round: round, request: request,
-            fieldShowsError: fieldShowsError(), isSearchOrAddressBar: isSearchOrAddressBar()
+            fieldValue: fieldValue(), fieldShowsError: fieldShowsError(), isSearchOrAddressBar: isSearchOrAddressBar()
         ) { return .differentValue }
         let repeatsLast = isSame(action, scene, last)
         // "Apagar" in the dialog that "Apagar" opened answers it: it is still the first one.
@@ -85,11 +88,12 @@ enum RepeatedStepGuard {
     }
 
     /// True when the planner tries a different value in the same single-line non-search, non-address-bar field right
-    /// after a value that worked (with nothing else in between except bare Return), and the request asks for one value
-    /// without a correction or a visible validation error on screen. The two expensive checks run last and lazily.
+    /// after a value that worked (with nothing else in between except bare Return), the field still shows what was
+    /// typed before (exact or reformatted), and the request asks for one value without a correction or visible error.
     static func isDifferentValueInSameField(
         _ action: Action, scene: StepScene, after last: Worked?, before: [Worked], round: Int,
         request: String,
+        fieldValue: @autoclosure () -> String? = nil,
         fieldShowsError: @autoclosure () -> Bool = false,
         isSearchOrAddressBar: @autoclosure () -> Bool = false
     ) -> Bool {
@@ -106,7 +110,68 @@ enum RepeatedStepGuard {
               scene.targetName == previous.scene.targetName,
               PlannerRoundPolicy.isSameCorner(scene.targetFrame, previous.scene.targetFrame)
         else { return false }
-        return !isSearchOrAddressBar() && !fieldShowsError()
+        return Self.fieldStillShows(typed, in: fieldValue())
+            && !isSearchOrAddressBar()
+            && !fieldShowsError()
+    }
+
+    /// Whether `currentValue` still holds `typed`, either verbatim or reformatted by the field (e.g. `"16:30"` ->
+    /// `"16:30:00"` / `"4:30 PM"`, `"12"` -> `"12,00"` / `"12%"`, `"11999998888"` -> `"(11) 99999-8888"`).
+    /// Empty, missing, or unrelated values (a chat/item box that cleared after Enter) return `false`.
+    static func fieldStillShows(_ typed: String, in currentValue: String?) -> Bool {
+        guard let currentValue else { return false }
+        let old = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = currentValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !old.isEmpty, !now.isEmpty else { return false }
+        let foldOld = old.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let foldNow = now.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        if foldOld == foldNow { return true }
+        guard old.contains(where: { $0.isASCII && $0.isNumber }) else { return false }
+        if let mOld = clockMinutes(of: foldOld), let mNow = clockMinutes(of: foldNow) { return mOld == mNow }
+        if let dOld = decimalValue(of: foldOld), let dNow = decimalValue(of: foldNow) { return dOld == dNow }
+        let allowedFormatting = CharacterSet.decimalDigits.union(CharacterSet(charactersIn: " ()-./"))
+        guard foldOld.unicodeScalars.allSatisfy(allowedFormatting.contains),
+              foldNow.unicodeScalars.allSatisfy(allowedFormatting.contains) else { return false }
+        let oldDigits = foldOld.filter { $0.isASCII && $0.isNumber }
+        let nowDigits = foldNow.filter { $0.isASCII && $0.isNumber }
+        return !oldDigits.isEmpty && oldDigits == nowDigits
+    }
+
+    private static func clockMinutes(of text: String) -> Int? {
+        guard let match = text.wholeMatch(of: /^(\d{1,2})[:h](\d{2})(?::\d{2})?\s*(am|pm)?$/),
+              var hour = Int(match.1), let minute = Int(match.2), minute < 60 else { return nil }
+        if let meridiem = match.3 {
+            guard (1...12).contains(hour) else { return nil }
+            hour = hour % 12 + (meridiem == "pm" ? 12 : 0)
+        } else if hour > 23 { return nil }
+        return hour * 60 + minute
+    }
+
+    private static func decimalValue(of text: String) -> Decimal? {
+        let stripped = text
+            .replacingOccurrences(of: #"^(?:r|us|u|a|c|nz|hk|mx)?[$€£]\s*"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*(?:%|px|pt|em|rem|cm|mm|in|°)$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        guard stripped.wholeMatch(of: /^[+-]?\d[\d.,]*$/) != nil else { return nil }
+        var body = stripped
+        if let lastComma = body.lastIndex(of: ","), let lastDot = body.lastIndex(of: ".") {
+            if lastComma > lastDot {
+                body = body.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
+            } else {
+                body = body.replacingOccurrences(of: ",", with: "")
+            }
+        } else if body.contains(",") {
+            let parts = body.split(separator: ",", omittingEmptySubsequences: false)
+            body = parts.count == 2 && parts[1].count <= 4
+                ? body.replacingOccurrences(of: ",", with: ".")
+                : body.replacingOccurrences(of: ",", with: "")
+        } else if body.contains(".") {
+            let parts = body.split(separator: ".", omittingEmptySubsequences: false)
+            if parts.count > 2 || (parts.count == 2 && parts[1].count == 3) {
+                body = body.replacingOccurrences(of: ".", with: "")
+            }
+        }
+        return Decimal(string: body, locale: Locale(identifier: "en_US_POSIX"))
     }
 
     /// Whether `target` is a search box (`FieldFinder.isSearch`) or a browser's address bar on macOS, Windows or Linux.
@@ -139,8 +204,30 @@ enum RepeatedStepGuard {
     private static func hasCorrection(_ request: String) -> Bool {
         let normalized = " \(TextNormalizer.words(TextNormalizer.normalize(request)).joined(separator: " ")) "
         if correctionPhrases.contains(where: { normalized.contains(" \($0) ") }) { return true }
-        return request.contains(",") && (normalized.contains(" nao ") || normalized.contains(" no "))
+        if request.contains(","), normalized.contains(" nao ") { return true }
+        // English "no" only counts when isolated ("no, 14", "16:30, no, 17:30") or after a comma in an English
+        // request, never as Portuguese "no" ("muda a fonte no título, põe 14").
+        if request.range(of: #"(?:^|[,;.!?]\s*)no(?:\s*[,;.!?]|$)"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            return true
+        }
+        return request.range(of: #",\s*no\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            && looksEnglish(request, normalized: normalized)
     }
+
+    private static func looksEnglish(_ request: String, normalized: String) -> Bool {
+        if request.lowercased().contains(where: { "ãõçáéíóúâêôà".contains($0) }) { return false }
+        if portugueseMarkers.contains(where: { normalized.contains(" \($0) ") }) { return false }
+        return englishMarkers.contains(where: { normalized.contains(" \($0) ") })
+    }
+
+    private static let portugueseMarkers: [String] = [
+        "para", "com", "por", "muda", "mude", "coloca", "coloque", "poe", "bota", "digita", "digite",
+        "escreve", "escreva", "na", "do", "da", "dos", "das", "uma", "um", "o", "a", "os", "as",
+    ]
+    private static let englishMarkers: [String] = [
+        "the", "to", "at", "for", "set", "put", "change", "type", "write", "make", "book", "schedule",
+        "update", "move", "enter",
+    ]
 
     private static func isListRequest(_ request: String) -> Bool {
         let parsed = clauses(of: request)
