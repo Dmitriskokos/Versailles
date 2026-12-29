@@ -140,12 +140,14 @@ final class WindowsUserActivityHub: @unchecked Sendable {
             event = .mouseClicked
         case 3, 4:
             event = .keyPressed
+        case 5:
+            event = .scrollWheel
         default:
             return
         }
-        // Click coordinates matter for overlay filtering; keyboard and
+        // Click and scroll coordinates matter for overlay filtering; keyboard and
         // escape events carry no meaningful point.
-        let point: Point? = (kind == 1 || kind == 2) ? Point(x: x, y: y) : nil
+        let point: Point? = (kind == 1 || kind == 2 || kind == 5) ? Point(x: x, y: y) : nil
         // Copy under the lock, yield outside it: a slow subscriber must
         // never stall the hook thread.
         let (activities, points) = lock.withLock {
