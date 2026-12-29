@@ -94,6 +94,16 @@ struct CancelSomethingTurnTests {
         await bench.coordinator.stop()
     }
 
+    /// A safety stop said before the listening now here still stops it: only a hand stop is for what it already stopped.
+    @Test func anOldSafetyStopStillStopsANewListening() async {
+        let bench = Bench()
+        await bench.coordinator.beginListening()
+        #expect(await bench.coordinator.state == .listening)
+        await bench.coordinator.interrupt(for: nil, saidAt: Date().addingTimeInterval(-60))
+        #expect(await bench.coordinator.state == .interrupted)
+        await bench.coordinator.stop()
+    }
+
     /// The stop of what was already stopped says it once.
     @Test func stoppingTheSameTurnTwiceShowsItOnce() async {
         let bench = Bench(isSlow: true), events = await EventCollector(bus: bench.eventBus)
