@@ -3,18 +3,28 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
-import VersaillesRuntime
+@testable import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesLinux
 
 /// What is said with the shortcut held while the request before still ends: it is kept, done in its turn, and asked about first
 /// when it waited too long.
 extension HoldToTalkTests {
-    /// How loud each piece of 10 ms was that went to who writes it down.
+    /// How loud each piece of 10 ms was inside the multipart file part's WAV data chunk.
     private static func pieces(sentBy app: App) throws -> [Int16] {
-        let body = try #require(app.transport.recordedRequests().last?.body), mark = try #require(body.range(of: Data("data".utf8)))
-        let count = body[mark.upperBound..<mark.upperBound + 4].reversed().reduce(0) { $0 << 8 | Int($1) }
-        let bytes = [UInt8](body[(mark.upperBound + 4)...].prefix(count))
+        let request = try #require(app.transport.recordedRequests().last)
+        let body = try #require(request.body)
+        let contentType = try #require(request.headers.first { $0.key.lowercased() == "content-type" }?.value)
+        let boundary = try #require(contentType.components(separatedBy: "boundary=").last)
+        let partMark = Data("Content-Disposition: form-data; name=\"file\"".utf8)
+        let partStart = try #require(body.range(of: partMark)).upperBound
+        let headerEnd = try #require(body.range(of: Data("\r\n\r\n".utf8), in: partStart..<body.endIndex)).upperBound
+        let partEnd = try #require(body.range(of: Data("\r\n--\(boundary)".utf8), in: headerEnd..<body.endIndex)).lowerBound
+        let wav = body[headerEnd..<partEnd]
+        let waveHeader = try #require(wav.range(of: Data("WAVE".utf8))).upperBound
+        let mark = try #require(wav.range(of: Data("data".utf8), in: waveHeader..<wav.endIndex)).upperBound
+        let count = wav[mark..<mark + 4].reversed().reduce(0) { $0 << 8 | Int($1) }
+        let bytes = [UInt8](wav[(mark + 4)...].prefix(count))
         return stride(from: 0, to: bytes.count - 1, by: 320).map { Int16(bitPattern: UInt16(bytes[$0]) | UInt16(bytes[$0 + 1]) << 8) }
     }
     private static let said: Int16 = 12_000
@@ -25,11 +35,14 @@ extension HoldToTalkTests {
         app.hands.gate.shut()
         defer { app.hands.gate.open() }
         let before = Task { await app.assembly.submitText("abra a calculadora") }
-        try await eventually("it is being done") { app.hands.gate.isReached }
+        try await comes("it is being done") { app.hands.gate.isReached }
         app.assembly.tail.beginAtThePress(at: app.press)
         app.assembly.listening.holdBegins()
         await app.assembly.listening.openAhead(WindowsHoldToTalk.inputOfARequest)
         app.say([Int16](repeating: Self.said, count: 80))
+        try await comes("all 80 pieces are kept") {
+            app.assembly.listening.heldUntil.map { $0 >= app.press + 800_000_000 } == true
+        }
         app.assembly.tail.endAtTheRelease(at: app.press + 800_000_000)
         app.assembly.listening.holdEnds()
         let waits = Gate()
@@ -40,13 +53,13 @@ extension HoldToTalkTests {
             await end()
             return true
         })
-        try await eventually("it waits") { waits.isReached }
+        try await comes("it waits") { waits.isReached }
         waits.open()
         app.hands.gate.open()
         await before.value
         _ = await listens
         await app.assembly.finishHeldUtterance()
-        try await eventually("both were done") { await app.hands.actions.count == 2 }
+        try await comes("both were done") { await app.hands.actions.count == 2 }
         #expect(try Self.pieces(sentBy: app).count { $0 == Self.said } == 80, "from its first word to its last")
         try await app.rests()
         await app.end()
@@ -60,7 +73,7 @@ extension HoldToTalkTests {
         app.hands.gate.shut()
         defer { app.hands.gate.open() }
         let before = Task { await app.assembly.submitText("abra a calculadora") }
-        try await eventually("it is being done") { app.hands.gate.isReached }
+        try await comes("it is being done") { app.hands.gate.isReached }
         let listens = await app.assembly.listenForTheBar(inTurn: { _ in asked.withLock { $0 += 1 }; return false })
         #expect(!listens)
         #expect(asked.withLock { $0 } == 1)
@@ -78,37 +91,76 @@ extension HoldToTalkTests {
     @Test("what waited too long is asked about", arguments: [true, false]) func whatWaitedTooLong(isWanted: Bool) async throws {
         let app = try await App(hears: "abra a calculadora", ago: 60, allows: isWanted)
         try await app.press(before: .session) {
-            try await eventually("the microphone opens by itself") { app.microphone.isOpen }
+            try await comes("the microphone opens by itself") { app.microphone.isOpen }
             app.say()
             app.keys(.released, at: 2_000)
         }
-        try await eventually("it asks") { !app.overlay.recordedConfirmationRequests().isEmpty }
+        try await comes("it asks") { !app.overlay.recordedConfirmationRequests().isEmpty }
         try await app.rests()
         #expect(app.overlay.recordedConfirmationRequests().map { $0.onScreen.contains("abra a calculadora") } == [true])
         #expect(await app.hands.actions.count == (isWanted ? 1 : 0))
         await app.end()
     }
 
-    /// A request is in the way of the press: the microphone of the bar waits for its end, and what is said meanwhile is kept.
+    /// A request is in the way of the hold: the bar waits in line for its end, keeps what was said, and runs it whole afterwards.
     @Test func theKeysOfTheBarWaitInLineForTheRequest() async throws {
         let app = try await App(hears: "abra a calculadora")
         app.hands.gate.shut()
         defer { app.hands.gate.open() }
         let before = Task { await app.assembly.submitText("abra a calculadora") }
-        try await eventually("it is being done") { app.hands.gate.isReached }
+        try await comes("it is being done") { app.hands.gate.isReached }
         app.assembly.followTheHands()
+        app.assembly.tail.beginAtThePress(at: app.press)
+        app.assembly.listening.holdBegins()
+        await app.assembly.listening.openAhead(WindowsHoldToTalk.inputOfARequest)
+        try await comes("the microphone opens") { app.microphone.isOpen }
+        app.say([Int16](repeating: Self.said, count: 80))
+        try await comes("all 80 pieces are kept") {
+            app.assembly.listening.heldUntil.map { $0 >= app.press + 800_000_000 } == true
+        }
         let pressed = Task { await app.assembly.listenForTheBar(held: true, inTurn: { end in
             await end()
             return true
         }) }
-        try await eventually("it is in line") { app.assembly.voiceSession.isOpening }
+        try await comes("it is in line") { app.assembly.voiceSession.isOpening }
+        app.assembly.tail.endAtTheRelease(at: app.press + 800_000_000)
+        app.assembly.listening.holdEnds()
         #expect(await app.assembly.currentSession()?.state == .acting, "the request goes on")
         app.hands.gate.open()
         await before.value
         let listens = await pressed.value
         #expect(listens)
-        app.keys(.released, at: 2_000)
+        await app.assembly.finishHeldUtterance()
+        try await comes("both were done") { await app.hands.actions.count == 2 }
+        #expect(try Self.pieces(sentBy: app).count { $0 == Self.said } == 80, "from its first word to its last")
         try await app.rests()
+        await app.end()
+    }
+
+    /// Locking the screen on Linux drops held speech so unlocking does not run what was said before.
+    @Test func lockingTheScreenDropsHeldSpeech() async throws {
+        let app = try await App(hears: "abra a calculadora")
+        app.hands.gate.shut()
+        defer { app.hands.gate.open() }
+        let before = Task { await app.assembly.submitText("abra a calculadora") }
+        try await comes("it is being done") { app.hands.gate.isReached }
+        app.assembly.tail.beginAtThePress(at: app.press)
+        app.assembly.listening.holdBegins()
+        await app.assembly.listening.openAhead(WindowsHoldToTalk.inputOfARequest)
+        app.say([Int16](repeating: Self.said, count: 40))
+        try await comes("what was said is kept") {
+            app.assembly.listening.heldUntil.map { $0 >= app.press + 400_000_000 } == true
+        }
+        app.assembly.tail.endAtTheRelease(at: app.press + 400_000_000)
+        app.assembly.listening.holdEnds()
+        let dropsBefore = app.assembly.listening.holdDrops
+        await app.assembly.personLeft()
+        #expect(app.assembly.listening.heldUntil == nil)
+        #expect(app.assembly.listening.holdDrops == dropsBefore + 1)
+        await app.assembly.personReturned()
+        app.hands.gate.open()
+        await before.value
+        #expect(await app.hands.actions.count == 1)
         await app.end()
     }
 }

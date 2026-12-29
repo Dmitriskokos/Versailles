@@ -412,7 +412,8 @@ extension WindowsSessionAssembly {
 
     /// Starts a voice listening turn, of a request that began. Whoever asks for it says when (`LinuxVoiceSession.pressBegins`). False: another
     /// request goes on, and nothing opened.
-    private func startListening(held: Bool = false, conversation: Bool = false, cutsARequest: Bool = false) async -> Bool {
+    private func startListening(held: Bool = false, conversation: Bool = false, cutsARequest: Bool = false,
+                                answersOpenQuestion: Bool = true) async -> Bool {
         await ensureSession()
         guard hearsSpeech else {
             // Nobody waits for the person to read it.
@@ -426,7 +427,8 @@ extension WindowsSessionAssembly {
         let isLate = held && listening.theHoldIsLate(at: WindowsAudioInput.hostTimeNanos())
         let isOver = await voiceOfTheSession?.asks(held: held, conversation: conversation, isLate: isLate) {
             if held { listening.theHoldIsNext() }
-            let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: cutsARequest, isLate: isLate) ?? true
+            let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: cutsARequest, isLate: isLate,
+                                                                answersOpenQuestion: answersOpenQuestion) ?? true
             if held, !isOver { listening.theHoldIsNext(false) }
             return isOver
         } ?? true
@@ -465,17 +467,21 @@ extension WindowsSessionAssembly {
     @discardableResult
     public func listenForTheBar(held: Bool = false, inTurn: ((@escaping @Sendable () async -> Void) async -> Bool)? = nil) async -> Bool {
         let press = held ? Press(locks: voiceSession.locks, closings: voiceSession.pressBegins(nil), opening: nil) : openAtThePress()
-        var isInLine = false
+        var isInLine = false, waited = false
         // Each try has the time an opening may take. The wait between them has none: it is of the request before.
         let listens = await ListeningStart.inTurn(of: { currentSession() }, open: {
             isInLine = false
-            let start = await listen(press, held: held)
+            let start = await listen(press, held: held, answersOpenQuestion: !waited)
             if case .inTheWay = start {
                 isInLine = true
+                waited = true
                 voiceSession.pressGoesOn()
             }
             return start
-        }, inTurn: { end in await voiceSession.hold.inLine { await inTurn?(end) ?? false } }, missed: { if held { missedWords() } })
+        }, inTurn: { end in
+            waited = true
+            return await voiceSession.hold.inLine { await inTurn?(end) ?? false }
+        }, missed: { if held { missedWords() } })
         if isInLine { voiceSession.pressIsOver() }
         return listens
     }
@@ -491,14 +497,14 @@ extension WindowsSessionAssembly {
     }
 
     @discardableResult
-    private func listen(_ press: Press, held: Bool = false, conversation: Bool = false) async -> ListeningStart {
+    private func listen(_ press: Press, held: Bool = false, conversation: Bool = false, answersOpenQuestion: Bool = true) async -> ListeningStart {
         let isInTheWay = OSAllocatedUnfairLock(initialState: false)
         let listens = await voiceSession.opens({ [self] in
             // Before anything of it is waited for: the microphone of the name gives way. In its turn: a press that waited for this
             // outside of it could be overtaken by the next one, and then close the microphone of that.
             await requests.begins(opensMicrophone: true)
             if !Task.isCancelled { voiceSession.pressIsTaken() }
-            let start = await open(press, held: held, conversation: conversation)
+            let start = await open(press, held: held, conversation: conversation, answersOpenQuestion: answersOpenQuestion)
             if case .inTheWay = start, !Task.isCancelled { isInTheWay.withLock { $0 = true } }
             guard !Task.isCancelled else { return false }
             if case .listens = start, held, isCalledOff { await requests.cameBack(goesOn: false) }
@@ -527,7 +533,7 @@ extension WindowsSessionAssembly {
         if isAsked { Task { await say(appText("Não consegui iniciar a escuta.", "I couldn't start listening.")) } }
     }
 
-    private func open(_ press: Press, held: Bool, conversation: Bool) async -> ListeningStart {
+    private func open(_ press: Press, held: Bool, conversation: Bool, answersOpenQuestion: Bool = true) async -> ListeningStart {
         await ensureSession()
         guard !Task.isCancelled else { return .failed }
         // Still open from the last request: this is a new one. What is under way keeps its conversation.
@@ -542,7 +548,7 @@ extension WindowsSessionAssembly {
             // "Ativar escuta" is told to the voice all the same: it listens after what goes on.
             if !isInTheWay || conversation {
                 isInTheWay = await !LinuxVoiceSession.$asked.withValue(press.locks) {
-                    await startListening(held: held, conversation: conversation)
+                    await startListening(held: held, conversation: conversation, answersOpenQuestion: answersOpenQuestion)
                 }
                 if !isInTheWay, voiceSession.isStillAsked(press.closings), await session.state == .listening { return .listens }
             }
@@ -601,7 +607,8 @@ extension WindowsSessionAssembly {
     public func personLeft() async { await close(leave()) }
 
     private func leave(_ who: LinuxVoiceSession.Who = .shell) -> (any AudioInput)? {
-        voiceSession.leave(who, at: (test.clock ?? ContinuousWakeClock()).now)
+        listening.dropTheHold()
+        return voiceSession.leave(who, at: (test.clock ?? ContinuousWakeClock()).now)
     }
 
     private func close(_ test: (any AudioInput)?) async {
