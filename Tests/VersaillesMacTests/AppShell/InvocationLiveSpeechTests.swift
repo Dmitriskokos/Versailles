@@ -19,6 +19,7 @@ struct InvocationLiveSpeechTests {
     private actor Session: InvocationTurnCoordinating {
         private(set) var turns: [String] = []
         private(set) var stops: [String] = []
+        private(set) var stoppedAt: Date?
         nonisolated let held = AsyncStream<Void>.makeStream()
         private var holdsNext: Bool
         private var running: CheckedContinuation<Void, Never>?
@@ -49,6 +50,7 @@ struct InvocationLiveSpeechTests {
         func holdQuestions(of transcript: UUID, for verdict: ComputerVerdict) { heldQuestions.append(transcript) }
 
         func runTurn(transcript: Transcript) async {
+            stoppedAt = nil
             turns.append(transcript.text)
             guard holdsNext else { return }
             holdsNext = false
@@ -60,6 +62,11 @@ struct InvocationLiveSpeechTests {
 
         func interrupt() async { stop("closed") }
         func interruptKeepingMicrophone(source: InterruptSource) async { stop("open:\(source.rawValue)") }
+
+        func stop(saidAt moment: Date, keepsMicrophone: Bool) async {
+            stoppedAt = moment
+            stop(keepsMicrophone ? "open:voice" : "closed")
+        }
 
         private func stop(_ how: String) {
             stops.append(how)
@@ -111,9 +118,22 @@ struct InvocationLiveSpeechTests {
         private(set) var corrections: [String] = []
         private(set) var shown: [String] = []
         private(set) var isDone = false
+        nonisolated let makeWayEntered = AsyncStream<Void>.makeStream()
+        private var stopsAtMakeWay = false
+        private var makeWayWaiting: CheckedContinuation<Void, Never>?
         func isRequestOverSound(_ transcript: Transcript) -> Bool { false }
         func show(_ detail: String) { if detail == SpokenMessages.thatWasTheComputer() { shown.append(detail) } }
-        func makeWay(early: Bool) async {}
+        func holdMakeWay() { stopsAtMakeWay = true }
+        func releaseMakeWay() {
+            makeWayWaiting?.resume()
+            makeWayWaiting = nil
+        }
+        func makeWay(early: Bool) async {
+            guard stopsAtMakeWay else { return }
+            stopsAtMakeWay = false
+            makeWayEntered.continuation.yield(())
+            await withCheckedContinuation { makeWayWaiting = $0 }
+        }
         func turnEnded() {}
         func clauseIgnored() {}
         func clauseEnded(_ request: LiveSpeechRequest) {}
@@ -340,6 +360,42 @@ struct InvocationLiveSpeechTests {
             await bench.settle()
             #expect(await bench.session.turns.count == ran, "soundWhileSaid=\(soundWhileSaid)")
         }
+    }
+
+    /// The same clock tick: a request said right after a stop this speech saw is a new request, never what the stop takes.
+    @Test func aRequestAfterAStopWithTheSameTimeStillRuns() async {
+        let bench = Bench()
+        let moment = Date()
+        let stop = Transcript(id: UUID(), text: "Para.", isFinal: true, locale: "pt-BR", startedAt: moment, updatedAt: moment, providerID: "teste")
+        bench.live.stop(stop, all: true)
+        bench.host.holdMakeWay()
+        let after = Transcript(id: UUID(), text: "Abre o Safari.", isFinal: true, locale: "pt-BR", startedAt: moment, updatedAt: moment,
+                               providerID: "teste")
+        bench.live.enqueue(bench.live.requests(ofTheFinal: after, isRequest: true))
+        var entered = bench.host.makeWayEntered.stream.makeAsyncIterator()
+        _ = await entered.next()
+        await bench.live.dropWhatWasStopped()
+        bench.host.releaseMakeWay()
+        await bench.settle()
+        #expect(await bench.session.turns == ["Abre o Safari."])
+    }
+
+    /// Said before the stop, even when the queue only sees it after the stop: it never runs.
+    @Test func aRequestSaidBeforeASeenStopNeverRuns() async {
+        let bench = Bench()
+        let moment = Date()
+        let before = Transcript(id: UUID(), text: "Abre o Safari.", isFinal: true, locale: "pt-BR",
+                                startedAt: moment.addingTimeInterval(-1), updatedAt: moment.addingTimeInterval(-1), providerID: "teste")
+        let after = Transcript(id: UUID(), text: "Abre as notas.", isFinal: true, locale: "pt-BR",
+                               startedAt: moment.addingTimeInterval(1), updatedAt: moment.addingTimeInterval(1), providerID: "teste")
+        bench.live.stopSeen(at: moment)
+        bench.live.enqueue([LiveSpeechRequest(kind: .finalTurn(before), detail: before.text, clause: .other)])
+        _ = bench.live.dropWhatWaits(saidUntil: moment)
+        #expect(bench.live.queue.isEmpty, "what was said before the stop never runs, even arriving after it")
+        bench.live.enqueue([LiveSpeechRequest(kind: .finalTurn(after), detail: after.text, clause: .other)])
+        _ = bench.live.dropWhatWaits(saidUntil: moment)
+        await bench.settle()
+        #expect(await bench.session.turns == ["Abre as notas."], "what was said after the stop still runs")
     }
 
     @Test func theWordsMustStopChangingFirst() async {
