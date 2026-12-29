@@ -338,4 +338,187 @@ struct StoppedTurnMemoryTests {
             """
         #expect(builder.earlierBlock([normal], for: "que horas são?", on: snap) == questionExpected)
     }
+
+    private actor SlowPage: StepGateContextEnrichmentProvider {
+        let flows: Set<SensitiveFlow>
+        let latch: LoopLatch
+        private(set) var looks = 0
+
+        init(flows: Set<SensitiveFlow> = [], heldBy latch: LoopLatch = LoopLatch()) {
+            (self.flows, self.latch) = (flows, latch)
+        }
+
+        func enrichment(for step: ActionStep, snapshot: AccessibilitySnapshot?) async -> StepGateContextEnrichment {
+            looks += 1
+            await latch.enterAndWait()
+            return StepGateContextEnrichment(sensitiveFlows: flows)
+        }
+    }
+
+    private func streamedHarness(
+        router: FakeTurnRouter,
+        observer: FakeObserver = FakeObserver(),
+        recent: RecentRequest = RecentRequest(),
+        page: (any StepGateContextEnrichmentProvider)? = nil
+    ) -> LoopTestHarness {
+        LoopTestHarness(observer: observer, router: router, recentRequest: recent, gateContextEnrichmentProvider: page)
+    }
+
+    @Test func stopWithBusyJournalPublishesInterruptedAtOnce() async {
+        let snapshot = makeSnapshot()
+        let (stream, write) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(routeHandler: { _, _ in .planner(stream: stream) })
+        let harness = streamedHarness(router: router, observer: FakeObserver(snapshot: snapshot))
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("abre o aplicativo de e-mail")) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await router.routedContexts.count == 1 })
+
+        let (busy, isBusy) = AsyncStream.makeStream(of: Void.self)
+        let stopped = DispatchSemaphore(value: 0)
+        Task.detached { await harness.journal.holdTestBusy(started: isBusy, until: stopped) }
+        for await _ in busy { break }
+
+        let stopping = Task { await harness.coordinator.interrupt(source: .shortcut) }
+        let seen = await waitUntil(timeout: .seconds(5)) { await harness.coordinator.state == .interrupted }
+        stopped.signal()
+        #expect(seen, "the stop waited for the journal before publishing .interrupted")
+        await stopping.value
+        write.finish()
+        await turn.value
+        await harness.coordinator.stop()
+    }
+
+    @Test func stopWithSlowPageLookPublishesInterruptedAtOnce() async {
+        let latch = LoopLatch()
+        let page = SlowPage(heldBy: latch)
+        let snapshot = makeSnapshot()
+        let (stream, write) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(routeHandler: { _, _ in .planner(stream: stream) })
+        let harness = streamedHarness(router: router, observer: FakeObserver(snapshot: snapshot), page: page)
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("abre o aplicativo de e-mail")) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await router.routedContexts.count == 1 })
+
+        let stopping = Task { await harness.coordinator.interrupt(source: .shortcut) }
+        let seen = await waitUntil(timeout: .seconds(5)) { await harness.coordinator.state == .interrupted }
+        await latch.open()
+        #expect(seen, "the stop waited for the page before publishing .interrupted")
+        await stopping.value
+        write.finish()
+        await turn.value
+        await harness.coordinator.stop()
+    }
+
+    @Test func newRequestRightAfterStopIsNotCoveredByALateInterrupted() async {
+        let latch = LoopLatch()
+        let page = SlowPage(heldBy: latch)
+        let snapshot = makeSnapshot()
+        let (oldStream, oldWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let (newStream, newWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(routeHandler: { transcript, _ in
+            transcript.text == "pedido antigo" ? .planner(stream: oldStream) : .planner(stream: newStream)
+        })
+        let harness = streamedHarness(router: router, observer: FakeObserver(snapshot: snapshot), page: page)
+        await harness.coordinator.start()
+        let oldTurn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("pedido antigo")) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await router.routedContexts.count == 1 })
+
+        let stopping = Task { await harness.coordinator.interrupt(source: .shortcut) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await harness.coordinator.state == .interrupted })
+
+        let newTurn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("pedido novo")) }
+        let routedNew = await harness.time.advanceUntil(within: .milliseconds(300), timeout: .seconds(5)) {
+            await router.routedTranscripts.contains { $0.text == "pedido novo" }
+        }
+        await latch.open()
+        await stopping.value
+        #expect(routedNew, "the new request did not go on after the stopped memory wait")
+        #expect(await harness.coordinator.state != .interrupted, "a late .interrupted covered the new request")
+        oldWrite.finish()
+        newWrite.finish()
+        await oldTurn.value
+        await newTurn.value
+        await harness.coordinator.stop()
+    }
+
+    @Test func correctionAfterStopReceivesWhatWasStopped() async throws {
+        let latch = LoopLatch()
+        let page = SlowPage(heldBy: latch)
+        let snapshot = makeSnapshot()
+        let (oldStream, oldWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let (newStream, newWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(routeHandler: { transcript, _ in
+            transcript.text == "abre o site" ? .planner(stream: oldStream) : .planner(stream: newStream)
+        })
+        let harness = streamedHarness(router: router, observer: FakeObserver(snapshot: snapshot), page: page)
+        await harness.coordinator.start()
+        let oldTurn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("abre o site")) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await router.routedContexts.count == 1 })
+
+        let stopping = Task { await harness.coordinator.interrupt(source: .shortcut) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await harness.coordinator.state == .interrupted })
+
+        let correction = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("não, era a do lado")) }
+        await latch.open()
+        await stopping.value
+        #expect(await waitUntil(timeout: .seconds(5)) { await router.routedTranscripts.contains { $0.text == "não, era a do lado" } })
+        #expect(await router.routedTranscripts.last?.text == "não, era a do lado")
+        let earlier = await router.routedContexts.last?.earlier ?? []
+        #expect(earlier.contains { $0.said == "abre o site" && $0.wasStopped })
+        let block = try #require(builder.earlierBlock(earlier, for: "não, era a do lado", on: snapshot))
+        #expect(block.contains("abre o site"))
+        #expect(block.contains("stopped by the user"))
+        oldWrite.finish()
+        newWrite.finish()
+        await oldTurn.value
+        await correction.value
+        await harness.coordinator.stop()
+    }
+
+    @Test(arguments: ["everything", "secret", "money"])
+    func clearedConversationDoesNotComeBackAfterStop(cleared: String) async {
+        let latch = LoopLatch()
+        let page = SlowPage(heldBy: latch)
+        let snapshot = makeSnapshot()
+        let (oldStream, oldWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let (newStream, newWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(routeHandler: { transcript, _ in
+            transcript.text == "abre o aplicativo de e-mail" ? .planner(stream: oldStream) : .planner(stream: newStream)
+        })
+        let recent = RecentRequest()
+        let harness = streamedHarness(router: router, observer: FakeObserver(snapshot: snapshot), recent: recent, page: page)
+        await harness.coordinator.start()
+        let oldTurn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("abre o aplicativo de e-mail")) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await router.routedContexts.count == 1 })
+
+        let stopping = Task { await harness.coordinator.interrupt(source: .shortcut) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await harness.coordinator.state == .interrupted })
+        switch cleared {
+        case "secret": recent.conversation.forgetExchanges()
+        case "money": recent.conversation.forgetWhatWasSaid()
+        default: recent.conversation.forget()
+        }
+        await latch.open()
+        await stopping.value
+        oldWrite.finish()
+        await oldTurn.value
+
+        let next = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("não, era a do lado")) }
+        #expect(await harness.time.advanceUntil(within: .milliseconds(300), timeout: .seconds(5)) {
+            await router.routedTranscripts.contains { $0.text == "não, era a do lado" }
+        })
+        let earlier = await router.routedContexts.last?.earlier ?? []
+        #expect(earlier.isEmpty, "what was cleared came back into the conversation")
+        newWrite.finish()
+        await next.value
+        await harness.coordinator.stop()
+    }
+}
+
+private extension ActionJournal {
+    /// Holds the journal busy until `end` is signaled.
+    func holdTestBusy(started: AsyncStream<Void>.Continuation, until end: DispatchSemaphore) {
+        started.yield()
+        end.wait()
+    }
 }
