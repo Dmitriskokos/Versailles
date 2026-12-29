@@ -177,12 +177,19 @@ public final class WindowsInvocation: @unchecked Sendable {
     }
 
     /// Listening when there is who hears; to type otherwise.
-    public func open() {
+    public func open() { _ = openAndListen() }
+
+    @discardableResult
+    func openAndListen() -> Task<Void, Never>? {
         let listens = assembly.hearsSpeech
         host.showInvocation(focusVoice: listens)
         // Over a request it is there to type in: nobody spoke yet.
-        if listens { Task { await assembly.listenForTheBar(inTurn: { _ in false }) } }
+        guard listens else { return nil }
+        return Task { await assembly.listenForTheBar(inTurn: { _ in false }) }
     }
+
+    var hasMissedWords: Bool { now.withLock { $0.missedWords } }
+    var isResting: Bool { now.withLock { $0.state.isResting } }
 
     private func type() {
         Task { @MainActor in assembly.wakeRequestIsTyped() }
@@ -246,10 +253,10 @@ public final class WindowsInvocation: @unchecked Sendable {
         let (before, field, told) = now.withLock { now in
             defer {
                 now.state = state
-                if state == .idle { (now.toldAtRest, now.missedWords) = (nil, false) }
+                if state == .idle || state == .error { (now.toldAtRest, now.missedWords) = (nil, false) }
             }
             // One message at a time: what has to be said again comes first.
-            return (now.state, now.field, state != .idle ? nil : now.missedWords ? SpokenMessages.spokeOverARequest() : now.toldAtRest)
+            return (now.state, now.field, state != .idle && state != .error ? nil : now.missedWords ? SpokenMessages.spokeOverARequest() : now.toldAtRest)
         }
         if state == .awaitingConfirmation { stopsWaiting() }
         if state == .listening {

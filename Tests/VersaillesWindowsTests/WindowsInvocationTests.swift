@@ -268,13 +268,32 @@ extension WindowsPillTests {
         let session = try #require(bench.assembly.currentSession())
         Task { [assembly = bench.assembly] in await assembly.submitText("arruma a janela") }
         await bench.until { await part.isInPlace }
-        bench.invocation.open()
+        let listening = bench.invocation.openAndListen()
         await bench.until { IsWindowVisible(bar) }
-        try await Task.sleep(for: .milliseconds(200))
+        // Wait for the busy-listening attempt to hit the in-request wait and finish before releasing the request.
+        await listening?.value
+        #expect(!bench.invocation.hasMissedWords)
         part.letGo()
-        await bench.until { await session.state == .idle }
-        try await Task.sleep(for: .milliseconds(200))
+        await bench.until { await session.state == .idle && bench.invocation.isResting }
+        #expect(!bench.invocation.hasMissedWords)
         #expect(!textOf(ownWindow("VersaillesPill")).contains(SpokenMessages.spokeOverARequest()))
+        await bench.end()
+    }
+
+    /// A failed request delivers and clears pending missed-words notices instead of leaving them for a later request.
+    @Test(.timeLimit(.minutes(1))) @MainActor func missedWordsAreToldWhenARequestEndsInError() async throws {
+        let bench = try AnswerBench()
+        await bench.assembly.start()
+        let bus = bench.assembly.eventBus
+        await bench.until {
+            await bus.publish(.stateChanged(.thinking))
+            return !bench.invocation.isResting
+        }
+        bench.assembly.missedWords()
+        await bench.until { bench.invocation.hasMissedWords }
+        await bus.publish(.stateChanged(.error))
+        await bench.until { bench.invocation.isResting && !bench.invocation.hasMissedWords }
+        await bench.until { textOf(ownWindow("VersaillesPill")).contains(SpokenMessages.spokeOverARequest()) }
         await bench.end()
     }
 
