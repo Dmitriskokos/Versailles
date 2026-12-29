@@ -118,7 +118,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
             }
             let shown = try Self.openedPID(
                 wasRunning: true, launched: running,
-                awaited: await Self.awaitWindow(of: resolved, launched: running, besides: before),
+                awaited: await Self.awaitWindow(of: resolved, launched: running, besides: before, timeout: Self.windowWaitTimeout(wasRunning: true)),
                 displayName: resolved.displayName)
             return Self.reference(to: resolved, pid: shown)
         }
@@ -131,10 +131,14 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         }
         let shown = try Self.openedPID(
             wasRunning: false, launched: pid,
-            awaited: await Self.awaitWindow(of: resolved, launched: pid, besides: before),
+            awaited: await Self.awaitWindow(of: resolved, launched: pid, besides: before, timeout: Self.windowWaitTimeout(wasRunning: false)),
             displayName: resolved.displayName)
         return Self.reference(to: resolved, pid: shown)
     }
+
+    /// Background processes (Edge, Discord, Teams, Steam) may take longer than 2 s to show a window after relaunch, so they get 5 s (as on Linux),
+    /// while newly launched programs keep the 2 s wait and still fall back to `launched`.
+    static func windowWaitTimeout(wasRunning: Bool) -> Duration { wasRunning ? .seconds(5) : .seconds(2) }
 
     /// The process id to return from `open`: a newly launched program that is still starting after the ceiling falls back to `launched`
     /// (the executor waits for its window), whereas one that was already running with no window fails with `noWindowReason`.
@@ -830,8 +834,8 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
     /// their own: the process with the window is the application.
     ///
     /// Waited for by the WinEvent notification that a window was created or a program came to the front (`WindowsAccessibilityReader.changes`),
-    /// never by a fixed pause: the wait ends as soon as the window is there. Two seconds is only its ceiling.
-    private static func awaitWindow(of app: ResolvedApplication, launched: Int32, besides before: Set<Int>) async -> Int32? {
+    /// never by a fixed pause: the wait ends as soon as the window is there. `timeout` is only its ceiling.
+    private static func awaitWindow(of app: ResolvedApplication, launched: Int32, besides before: Set<Int>, timeout: Duration) async -> Int32? {
         let reader = WindowsAccessibilityReader()
         defer { withExtendedLifetime(reader) {} }
         // Watch desktop-wide so a launcher, Store broker, or single-instance handoff wakes the wait even from another pid.
@@ -848,7 +852,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         }
         let first = await Self.awaitWindowEvent(
             events: changes,
-            timeout: .seconds(2),
+            timeout: timeout,
             matches: { $0.kind == .windowCreated || $0.kind == .applicationActivated || $0.kind == .focusChanged },
             check: {
                 Self.matchedWindow(
@@ -872,7 +876,8 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
     static func awaitWindowEvent<Event: Sendable, Found: Sendable>(
         events: AsyncStream<Event>, timeout: Duration,
         matches: @escaping @Sendable (Event) -> Bool,
-        check: @escaping @Sendable () -> Found?
+        check: @escaping @Sendable () -> Found?,
+        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     ) async -> Found? {
         if let early = check() { return early }
         let first = await withTaskGroup(of: Found?.self) { group in
@@ -885,7 +890,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
                 return nil
             }
             group.addTask {
-                try? await Task.sleep(for: timeout)
+                await sleep(timeout)
                 return nil
             }
             let result = await group.next() ?? nil

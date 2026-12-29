@@ -313,6 +313,76 @@ struct WindowsOpenWindowTests {
         #expect(found == 5555)
     }
 
+    @Test func aBackgroundProgramWindowArrivingAtThreeSecondsIsNotAnError() async throws {
+        let timeout = WindowsApplicationController.windowWaitTimeout(wasRunning: true)
+        #expect(timeout == .seconds(5))
+        #expect(WindowsApplicationController.windowWaitTimeout(wasRunning: false) == .seconds(2))
+
+        final class VirtualState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var shown = false
+            private var cancelled = false
+            private var waiter: CheckedContinuation<Void, Never>?
+            private var requested: Duration?
+            var isShown: Bool { lock.withLock { shown } }
+            var requestedDuration: Duration? { lock.withLock { requested } }
+            func show() { lock.withLock { shown = true } }
+            func wait(for duration: Duration, onArmed: @Sendable () -> Void) async {
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation in
+                        let resumeNow = lock.withLock { () -> Bool in
+                            requested = duration
+                            if cancelled { return true }
+                            waiter = continuation
+                            return false
+                        }
+                        onArmed()
+                        if resumeNow { continuation.resume() }
+                    }
+                } onCancel: {
+                    let pending = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                        cancelled = true
+                        defer { waiter = nil }
+                        return waiter
+                    }
+                    pending?.resume()
+                }
+            }
+        }
+        let state = VirtualState()
+        let (stream, continuation) = AsyncStream.makeStream(of: Duration.self)
+        let (armed, arm) = AsyncStream.makeStream(of: Void.self)
+        defer { continuation.finish(); arm.finish() }
+        let awaited = await withTaskGroup(of: Int32?.self) { group in
+            group.addTask {
+                await WindowsApplicationController.awaitWindowEvent(
+                    events: stream,
+                    timeout: timeout,
+                    matches: { $0 <= timeout },
+                    check: { state.isShown ? 700 : nil },
+                    sleep: { duration in
+                        await state.wait(for: duration) { arm.yield() }
+                    }
+                )
+            }
+            // Wait until the 5 s ceiling is armed, then deliver the window at virtual 3 s.
+            group.addTask {
+                for await _ in armed {
+                    state.show()
+                    continuation.yield(.seconds(3))
+                    break
+                }
+                return nil
+            }
+            for await result in group {
+                if let result { group.cancelAll(); return result }
+            }
+            return nil
+        }
+        #expect(state.requestedDuration == .seconds(5))
+        #expect(try WindowsApplicationController.openedPID(wasRunning: true, launched: 700, awaited: awaited, displayName: "Edge") == 700)
+    }
+
     /// The desktop and the taskbar belong to the Explorer, which was open for as long as the computer was on.
     @Test func theDesktopIsNoWindowOfAnApplication() {
         #expect(!applicationWindows().contains { ["Progman", "WorkerW", "Shell_TrayWnd"].contains(windowClass($0.handle)) })
