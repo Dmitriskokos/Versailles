@@ -26,6 +26,7 @@ struct ShellView: View {
     let scene: SetupPresentation
     let close: () -> Void
     @State private var finishing = false
+    @State private var displayedTab: SettingsTab?
     @AccessibilityFocusState private var headingFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -88,7 +89,7 @@ struct ShellView: View {
         .textFieldStyle(SetupFieldStyle())
         .toggleStyle(SetupSwitch())
         .tint(Color.setupAccent)
-        .environment(\.mareVisible, scene.visible)
+        .environment(\.mareVisible, scene.visible && scene.contentVisible)
         .onChange(of: step) { old, new in
             if onboarding && old == .shortcutAndDemo && new == .completed { finishing = true }
             if old == .shortcutAndDemo { scene.showingDemo = false }
@@ -111,7 +112,9 @@ struct ShellView: View {
     }
 
     private func layout(wide: Bool) -> some View {
-        VStack(spacing: 0) {
+        let turn = AnyTransition.modifier(active: MareTurn(angle: 14), identity: MareTurn(angle: 0))
+        let keepsScroll = !onboarding && !reduced
+        return VStack(spacing: 0) {
             if onboarding { header } else { settingsTabs }
             ScrollViewReader { scroll in
                 ScrollView {
@@ -119,6 +122,11 @@ struct ShellView: View {
                         .padding(.horizontal, onboarding && wide ? 48 : 24)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(MareTurn(angle: keepsScroll && active && displayedTab != nil && displayedTab != tab ? 14 : 0))
+                        .id(keepsScroll ? pageIndex : 0)
+                }
+                .onChange(of: pageIndex) {
+                    if keepsScroll { scroll.scrollTo(pageIndex, anchor: .top) }
                 }
                 .task(id: scene.showsWake) {
                     guard scene.showsWake, tab == .voice else { return }
@@ -128,8 +136,17 @@ struct ShellView: View {
                     scene.showsWake = false
                 }
             }
-            .id(pageIndex)
-            .transition(reduced ? .opacity : .modifier(active: MareTurn(angle: 14), identity: MareTurn(angle: 0)))
+            .animation(nil, value: keepsScroll ? pageIndex : 0)
+            // Mount and position the new page before starting either part of the turn.
+            .task(id: pageIndex) {
+                guard keepsScroll else { displayedTab = nil; return }
+                guard displayedTab != nil && active else { displayedTab = tab; return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                withAnimation(spring) { displayedTab = tab }
+            }
+            .id(keepsScroll ? 0 : pageIndex)
+            .transition(reduced ? .opacity : turn)
             .disabled(model.busy && !model.parakeet.preparing)
             footer
         }
@@ -175,7 +192,7 @@ struct ShellView: View {
                             (.appearance, appText("Aparência", "Appearance")), (.permissions, appText("Permissões", "Permissions")),
                             (.privacy, FailureCopy().text("Privacidade", "Privacy")),
                             (.general, appText("Geral", "General"))],
-                  selection: Binding { scene.tab } set: { scene.tab = $0 }).padding(20)
+                  selection: Binding { reduced ? tab : displayedTab ?? tab } set: { scene.tab = $0 }).padding(20)
             .disabled(model.busy).onChange(of: tab) { model.notice = nil }
     }
 

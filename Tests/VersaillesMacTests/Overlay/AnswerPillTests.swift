@@ -76,6 +76,22 @@ struct AnswerMotionTests {
         #expect(previous.height == answer.targetSize.height)
     }
 
+    @MainActor @Test func aLongAnswerKeepsOnlyOneFullyVisiblePrefix() {
+        let answer = AnswerPresentation(from: .thinking, size: CGSize(width: 190, height: 56), fadesIn: false, reduced: false, at: 0)
+        for n in 1...150 {
+            answer.write(String(repeating: "fala", count: n), isComplete: n == 150, at: Double(n) / 30)
+        }
+        let pieces = answer.pieces(at: 5)
+        #expect(pieces.count <= 8)
+        #expect(pieces.first?.range.lowerBound == 0)
+        #expect(pieces.first?.opacity == 1)
+        #expect(pieces.last?.range == 596..<600)
+        #expect(pieces.last?.opacity == 0)
+        #expect(pieces.flatMap(\.range) == Array(0..<600))
+        answer.write("Outro", isComplete: true, at: 6)
+        #expect(answer.pieces(at: 6).map(\.range) == [0..<5])
+    }
+
     @MainActor @Test func reducedMotionOnlyFades() {
         let answer = AnswerPresentation(from: .thinking, size: CGSize(width: 190, height: 56), fadesIn: false, reduced: true, at: 0)
         answer.write(AnswerLayoutTests.long, isComplete: true, at: 0)

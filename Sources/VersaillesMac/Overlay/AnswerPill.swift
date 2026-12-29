@@ -69,6 +69,10 @@ final class AnswerPresentation {
             // Words the model did not repeat (redacted on the way) start over; the usual case only adds.
             let kept = text.hasPrefix(self.text) ? self.text.count : 0
             arrivals.removeAll { $0.end > kept }
+            // The fully visible prefix needs only its last boundary, even on a long stream.
+            if let last = arrivals.lastIndex(where: { now - $0.at >= Self.wordFade }), last > 0 {
+                arrivals.removeFirst(last)
+            }
             // The first ones wait until "Pensando" is gone: two texts are never one over the other.
             arrivals.append((text.count, arrivals.isEmpty && !fadesIn ? max(now, begin + Self.titleFade * 0.8) : now))
         }
@@ -224,7 +228,7 @@ struct AnswerPill: View {
 
     private func words(at now: TimeInterval, palette: DobraPalette) -> some View {
         let layout = answer.layout
-        let pieces = answer.pieces(at: now)
+        let pieces = answer.pieces(at: now).filter { $0.opacity < 1 }
         // The scan goes line by line over the same characters the arrivals count.
         var cursor = answer.text.startIndex
         let lines = layout.lines.map { line -> AttributedString in
@@ -232,7 +236,7 @@ struct AnswerPill: View {
             guard let found = answer.text.range(of: line, range: cursor..<answer.text.endIndex) else { return styled }
             let first = answer.text.distance(from: answer.text.startIndex, to: found.lowerBound)
             cursor = found.upperBound
-            for piece in pieces where piece.opacity < 1 {
+            for piece in pieces {
                 let range = piece.range.clamped(to: first..<(first + line.count))
                 guard !range.isEmpty else { continue }
                 let from = styled.index(styled.startIndex, offsetByCharacters: range.lowerBound - first)

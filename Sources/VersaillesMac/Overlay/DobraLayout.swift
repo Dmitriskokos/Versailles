@@ -72,7 +72,7 @@ struct DobraLayout {
 }
 
 struct DobraMotion {
-    static let frameRate = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+    static let frameRate = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
 
     let start: TimeInterval
     let fromWidth: CGFloat

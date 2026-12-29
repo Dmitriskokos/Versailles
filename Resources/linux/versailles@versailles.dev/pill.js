@@ -71,7 +71,7 @@ export class Pill {
         this._clock.connect('new-frame', () => this._step());
         // The bars have their own phase between audio samples. Only the mark needs repainting.
         this._voice = new Clutter.Timeline({actor: this._mark, duration: 1000, repeat_count: -1});
-        this._voice.connect('new-frame', () => this._mark.queue_repaint());
+        this._voice.connect('new-frame', () => this._paintVoice(now()));
     }
 
     destroy() {
@@ -224,8 +224,19 @@ export class Pill {
 
     setLevel(level) {
         if (!this.isOpen || this.answer.isOn || this.state !== 'listening') return;
-        this._level = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0));
+        const next = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0));
+        if (next === this._level) return;
+        this._level = next;
         this._syncVoice();
+        if (!this._level || this._motion.reduced) this._mark.queue_repaint();
+    }
+
+    _paintVoice(time) {
+        if (!this.isOpen || !this._level || this._motion.reduced || this.state !== 'listening' || this.answer.isOn) return;
+        // Skip the extra paints on fast displays, keeping the cadence anchored across late frames.
+        const next = this._nextVoice ?? time;
+        if (time + 0.001 < next) return;
+        this._nextVoice = (time - next >= 1 / 60 ? time : next) + 1 / 60;
         this._mark.queue_repaint();
     }
 

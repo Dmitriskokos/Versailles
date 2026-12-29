@@ -2,9 +2,40 @@ import SwiftUI
 import VersaillesCore
 import VersaillesRuntime
 
+// Keep the full cadence when the input itself already changes nearly every display frame.
+// A lone burst must not keep the compositor active at that rate through a sustained sound.
+struct MeterCadence {
+    private var start = 0.0
+    private var samples = 0
+    private var fastUntil = 0.0
+    private var baseRate: Float = 30
+
+    mutating func record(at time: Double) {
+        if samples == 0 { start = time }
+        samples += 1
+        if samples == 6 {
+            // Five sample intervals distinguish 15 Hz input from 20 Hz without tracking a history.
+            let span = time - start
+            baseRate = span > 0.30 ? 20 : 30
+            if span < 0.11 { fastUntil = time + 0.16 }
+            samples = 0
+        }
+    }
+
+    func fps(at time: Double) -> Float { time < fastUntil ? 60 : baseRate }
+}
+
 @Observable @MainActor
 final class PillSignals {
-    var level = 0.0
+    @ObservationIgnored private(set) var cadence = MeterCadence()
+    // The capsule only switches between the still and moving mark at the edge of silence.
+    private(set) var audible = false
+    var level = 0.0 {
+        didSet {
+            if (level > 0) != audible { audible = level > 0 }
+            if level > 0 { cadence.record(at: CACurrentMediaTime()) } else { cadence = MeterCadence() }
+        }
+    }
     var pointing = false
     var settled = false
     /// The buttons of a question take no press that began before this moment (`NSEvent.timestamp`).
@@ -181,17 +212,14 @@ struct DobraPill: View {
     }
 
     var body: some View {
-        if !signals.settled {
-            TimelineView(.animation) { _ in
-                pill(at: CACurrentMediaTime())
-            }
-        } else {
+        // Pausing keeps the glass and text mounted when the spring comes to rest.
+        TimelineView(.animation(paused: signals.settled)) { _ in
             pill(at: CACurrentMediaTime())
         }
     }
 
     var needsTimeline: Bool {
-        !signals.settled || (state == .listening && !motion.reduced && signals.level > 0)
+        !signals.settled || (state == .listening && !motion.reduced && signals.audible)
     }
 
     private func pill(at now: TimeInterval) -> some View {
@@ -286,9 +314,8 @@ struct DobraPill: View {
         case .listening:
             // The ribbon and bars move between samples. Once the capsule settles, only the mark needs frames.
             if signals.settled && needsTimeline {
-                TimelineView(.animation) { _ in
-                    listening(time: CACurrentMediaTime() - motion.start, palette: palette)
-                }
+                ListeningMark(signals: signals, start: motion.start, palette: palette)
+                    .id(palette.usesDarkInks)
             } else {
                 listening(time: time, palette: palette)
             }
@@ -349,13 +376,136 @@ struct DobraThinkingRing: View {
     }
 }
 
+/// A hidden panel can keep its hosting view. Stop the clock even when SwiftUI keeps the mark.
+class MarkView: NSView {
+    private let presence = SessionPresence()
+    var animate: ((Bool) -> Void)?
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        stop()
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh),
+            name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        presence.start { [weak self] _ in self?.refresh() }
+        refresh()
+    }
+
+    override func viewDidHide() { super.viewDidHide(); refresh() }
+    override func viewDidUnhide() { super.viewDidUnhide(); refresh() }
+
+    @objc private func refresh() {
+        animate?(presence.isPresent && window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor)
+    }
+
+    func stop() {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        presence.stop()
+        animate?(false)
+    }
+}
+
+/// One clock samples all seven bars and the ribbon. A volume change need not rebuild animations.
+struct ListeningMark: NSViewRepresentable {
+    let signals: PillSignals
+    let start: TimeInterval
+    let palette: DobraPalette
+
+    final class Meter: MarkView {
+        let ribbon = CALayer()
+        let bars = (0..<7).map { _ in CAGradientLayer() }
+        var signals: PillSignals?
+        var start: TimeInterval = 0
+        private var link: CADisplayLink?
+
+        func run(_ active: Bool) {
+            guard active != (link != nil) else { return }
+            guard active else {
+                link?.invalidate()
+                link = nil
+                return
+            }
+            let clock = displayLink(target: self, selector: #selector(tick))
+            // At 60 Hz the compositor redrew the pill's two shadows at twice the cost of listening.
+            clock.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30)
+            clock.add(to: .main, forMode: .common)
+            link = clock
+        }
+
+        @objc private func tick() {
+            guard let signals, let link else { return }
+            let now = CACurrentMediaTime()
+            let rate = signals.cadence.fps(at: now)
+            if link.preferredFrameRateRange.maximum != rate {
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+            }
+            draw(level: signals.level, at: now - start)
+        }
+
+        func draw(level: Double, at time: Double) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let pulse = level * (0.5 + 0.5 * sin(time * 16))
+            ribbon.transform = CATransform3DMakeScale(1 - 0.09 * pulse, 1 + 0.14 * pulse, 1)
+            for (index, bar) in bars.enumerated() {
+                let height = VoiceMeter.height(bar: index, level: level, time: time, reduced: false)
+                bar.bounds.size = CGSize(width: 3, height: height)
+            }
+            CATransaction.commit()
+        }
+    }
+
+    func makeNSView(context: Context) -> Meter { makeMeter() }
+
+    func makeMeter() -> Meter {
+        let meter = Meter(frame: CGRect(x: 0, y: 0, width: 77, height: 32))
+        meter.wantsLayer = true
+        let renderer = ImageRenderer(content: DobraRibbon())
+        renderer.scale = 2
+        meter.ribbon.anchorPoint = CGPoint(x: 0.5, y: 0)
+        meter.ribbon.frame = CGRect(x: 0, y: 0, width: 32, height: 32)
+        meter.ribbon.contentsScale = renderer.scale
+        meter.ribbon.contents = renderer.cgImage
+        meter.layer?.addSublayer(meter.ribbon)
+        let colors = palette.meterColors.map { NSColor($0).cgColor }
+        for (index, bar) in meter.bars.enumerated() {
+            bar.colors = colors
+            bar.startPoint = CGPoint(x: 0.5, y: 1)
+            bar.endPoint = CGPoint(x: 0.5, y: 0)
+            bar.position = CGPoint(x: 39.5 + 6 * Double(index), y: 16)
+            bar.cornerRadius = 1.5
+            meter.layer?.addSublayer(bar)
+        }
+        meter.draw(level: signals.level, at: CACurrentMediaTime() - start)
+        meter.animate = { [weak meter] in meter?.run($0) }
+        return meter
+    }
+
+    func updateNSView(_ meter: Meter, context: Context) { update(meter) }
+
+    func update(_ meter: Meter) {
+        meter.signals = signals
+        meter.start = start
+    }
+
+    static func dismantleNSView(_ meter: Meter, coordinator: ()) { meter.stop() }
+}
+
 /// Animate a single cached mark without re-rendering the glass or text.
-private struct MovingMark<Content: View>: NSViewRepresentable {
+struct MovingMark<Content: View>: NSViewRepresentable {
     let content: Content
     let spinning: Bool
+    var side: CGFloat = 32
+    var period: TimeInterval = 1.45
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
+    func makeNSView(context: Context) -> MarkView { makeMark() }
+
+    func makeMark() -> MarkView {
+        let view = MarkView(frame: CGRect(x: 0, y: 0, width: side, height: side))
         view.wantsLayer = true
         let mark = CALayer()
         mark.frame = view.bounds
@@ -365,24 +515,28 @@ private struct MovingMark<Content: View>: NSViewRepresentable {
         mark.contents = renderer.cgImage
         view.layer?.addSublayer(mark)
         let animation = CAKeyframeAnimation(keyPath: spinning ? "transform.rotation.z" : "transform.translation.y")
-        animation.duration = spinning ? 1.45 : 2 * .pi / 5
+        animation.duration = spinning ? period : 2 * .pi / 5
         animation.values = (0...90).map { step -> Double in
             let phase = 2 * Double.pi * Double(step) / 90
             return spinning ? -phase : 1.5 * sin(phase)
         }
         animation.repeatCount = .infinity
-        // Turned by the clock, not by when it began: the answer's ring goes on from the very same angle.
-        if spinning { animation.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: animation.duration) }
         animation.preferredFrameRateRange = DobraMotion.frameRate
-        mark.add(animation, forKey: "motion")
+        view.animate = { active in
+            if !active {
+                mark.removeAnimation(forKey: "motion")
+            } else if mark.animation(forKey: "motion") == nil {
+                // The ring in an answer continues at the same angle.
+                if spinning { animation.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: animation.duration) }
+                mark.add(animation, forKey: "motion")
+            }
+        }
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) {}
+    func updateNSView(_ view: MarkView, context: Context) {}
 
-    static func dismantleNSView(_ view: NSView, coordinator: ()) {
-        view.layer?.sublayers?.first?.removeAllAnimations()
-    }
+    static func dismantleNSView(_ view: MarkView, coordinator: ()) { view.stop() }
 }
 
 struct DobraButtons: View {

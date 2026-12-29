@@ -144,6 +144,8 @@ export class Answer {
             const kept = text.startsWith(this._written) ? this._written.length : 0;
             if (!kept) this._scroll.vadjustment.value = 0;
             this._arrivals = this._arrivals.filter(({end}) => end <= kept);
+            // Keep one boundary for the visible prefix and every word that can still fade.
+            while (this._arrivals.length > 1 && now - this._arrivals[1].at >= WORD) this._arrivals.shift();
             // The first ones wait until the word of before is gone: two texts are never one over the other.
             this._arrivals.push({end: text.length, at: !this._arrivals.length && !this._fadesIn ? Math.max(now, this._begin + TITLE * 0.8) : now});
         }

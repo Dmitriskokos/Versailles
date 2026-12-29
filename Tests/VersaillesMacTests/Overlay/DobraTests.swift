@@ -112,6 +112,60 @@ struct DobraTests {
         #expect(listening.needsTimeline)
     }
 
+    @MainActor @Test func aDetachedMarkDoesNotRunAnAnimation() {
+        let view = MovingMark(content: DobraThinkingRing(), spinning: true).makeMark()
+        let ring = view.layer?.sublayers?.first
+        #expect(ring?.contents != nil)
+        #expect(ring?.animationKeys()?.isEmpty != false)
+        view.animate?(true)
+        #expect(ring?.animationKeys()?.count == 1)
+        view.stop()
+        #expect(ring?.animationKeys()?.isEmpty != false)
+    }
+
+    @MainActor @Test func aVoiceSampleDoesNotScheduleIndependentBarAnimations() {
+        let signals = PillSignals()
+        signals.level = 0.7
+        let palette = DobraPalette(theme: .dark, colorScheme: .dark, opaque: false, increasedContrast: false)
+        let mark = ListeningMark(signals: signals, start: 0, palette: palette)
+        let meter = mark.makeMeter()
+        mark.update(meter)
+        let frame = meter.frame
+        meter.draw(level: signals.level, at: 0)
+        let heights = meter.bars.map { $0.bounds.height }
+        meter.draw(level: signals.level, at: 0.17)
+        #expect(meter.frame == frame)
+        #expect(frame.size == CGSize(width: 77, height: 32))
+        #expect(meter.bars.count == 7)
+        #expect(heights != meter.bars.map { $0.bounds.height })
+        #expect(meter.bars.allSatisfy { meter.bounds.contains($0.frame) })
+        meter.draw(level: 0, at: 0.3)
+        let silent = meter.bars.map { $0.frame }
+        meter.draw(level: 0, at: 0.8)
+        #expect(silent == meter.bars.map { $0.frame })
+        #expect(meter.bars.allSatisfy { $0.animationKeys()?.isEmpty != false })
+        #expect(meter.ribbon.animationKeys()?.isEmpty != false)
+    }
+
+    @MainActor @Test func aLiveMicrophonePreviewStopsBetweenSounds() {
+        #expect(!MareWave(level: 0, live: true).live)
+        #expect(MareWave(level: 0.4, live: true).live)
+        #expect(!MareWave(level: 0.4, live: false).live)
+    }
+
+    @Test func aFastAudioSourceKeepsItsDetailButDoesNotKeepTheFastClockAlive() {
+        for (rate, expected) in [(15, 20), (20, 30), (60, 60), (120, 60)] {
+            var cadence = MeterCadence()
+            for i in 0..<rate { cadence.record(at: Double(i) / Double(rate)) }
+            #expect(cadence.fps(at: 1) == Float(expected))
+            #expect(cadence.fps(at: 1.5) <= 30)
+        }
+    }
+
+    @Test func continuousMarksStayWithinSixtyFramesPerSecond() {
+        #expect(DobraMotion.frameRate.maximum == 60)
+    }
+
     @Test func rmsFromFakeAudioDrivesTheSevenBars() async throws {
         let format = AudioFormat(sampleRate: 16000, channelCount: 1, encoding: .pcmInt16)
         let input = FakeAudioInput(chunks: [AudioChunk(format: format, data: Data([0, 64]), hostTimeNanos: 0)])

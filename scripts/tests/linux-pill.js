@@ -134,21 +134,49 @@ const St = {Settings: {get: () => ({enable_animations: true})}};
 const Clutter = {EventType: {}};
 const {Pill} = load('pill.js', {St, Pango, CAPSULE, Motion, GLib: {get_monotonic_time: () => 0}});
 // Time still changes the bars between two identical microphone samples.
-let ticking = false;
+let ticking = false, paints = 0;
 const listening = Object.assign(Object.create(Pill.prototype), {
     _face: {state: 'listening'}, _motion: {reduced: false}, answer: {isOn: false},
-    _mark: {queue_repaint() {}}, _voice: {start() { ticking = true; }, stop() { ticking = false; }},
+    _mark: {queue_repaint() { paints++; }}, _voice: {start() { ticking = true; }, stop() { ticking = false; }},
 });
 listening.setLevel(0.6);
 check(ticking, 'The meter moves between samples');
+for (const hz of [60, 120]) {
+    paints = 0;
+    for (let i = 0; i < hz; i++) listening._paintVoice(hz + i / hz);
+    check(paints === 60, 'The voice draws sixty frames on either screen');
+}
 listening.setLevel(0);
 check(!ticking, 'Silence stops the meter');
+const atRest = paints;
+listening.setLevel(0);
+listening._paintVoice(123);
+check(paints === atRest, 'Silence ignores repeated zeroes and a queued frame');
 listening._motion.reduced = true;
 listening.setLevel(0.6);
 check(!ticking, 'Reduced motion only repaints on a new level');
+const still = paints;
+listening.setLevel(0.6);
+listening._paintVoice(124);
+check(paints === still, 'A steady reduced-motion level needs no repaint');
 listening._motion = null;
 listening.setLevel(0.6);
+listening._paintVoice(125);
+check(paints === still, 'A hidden meter ignores a queued frame');
 check(!ticking, 'A late sample cannot restart a hidden meter');
+
+// A long stream still fades its last words, even after the earlier ones have settled.
+const {Answer} = load('answer.js', {CAPSULE, Spring: {LASTS: 0.4}});
+const stream = Object.assign(Object.create(Answer.prototype), {
+    _written: '', _arrivals: [], _begin: 0, movingUntil: 0, _scroll: {vadjustment: {}},
+    _lay() {}, _widest: 120, _rows: [], _width: {move() {}}, _height: {move() {}},
+    button: {set() {}, set_position() {}, set_size() {}},
+});
+for (let n = 1; n <= 150; n++) stream.write(n / 30, 'fala'.repeat(n), n === 150);
+check(stream._arrivals.length <= 8 && stream._arrivals[0].at <= 4.8, 'The visible prefix needs one boundary');
+check(stream._arrivals.at(-1).end === 600 && stream._arrivals.at(-1).at === 5, 'The last word still fades');
+stream.write(6, 'Outra', true);
+check(stream._arrivals.length === 1 && stream._arrivals[0].end === 5, 'Replacement starts a fresh answer');
 
 const {Interface} = load('ui.js', {Clutter});
 const button = () => ({reactive: true, isDown: true, fake_release() { this.isDown = false; }});

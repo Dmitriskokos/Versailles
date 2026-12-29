@@ -1227,8 +1227,13 @@ void renderAnswer(UiEngine* e) {
     }
     const bool moves = e->answerWidth.moving(now) || e->answerHeight.moving(now) || now - e->answerMarkChanged < 0.18
         || now - e->answerBegan < 0.16 || (!e->answerArrivals.empty() && now - e->answerArrivals.back().second < 0.2);
-    // At rest, what is behind the glass still moves.
-    SetTimer(e->pillHwnd, IDT_PILL_ANIM, moves ? 15 : 100, nullptr);
+    if (moves) SetTimer(e->pillHwnd, IDT_PILL_ANIM, 15, nullptr);
+    else KillTimer(e->pillHwnd, IDT_PILL_ANIM);
+}
+
+// Repainting the glass can take half a frame. Keep transitions fast, but let a lone mark back off.
+constexpr UINT markInterval(bool transitioning, double drawSeconds) {
+    return !transitioning && drawSeconds > 0.008 ? 33 : 15;
 }
 
 // Draws the pill as it is now, and again for as long as something in it moves.
@@ -1295,11 +1300,19 @@ void renderPill(UiEngine* e) {
     }
 
     const int state = e->pillState;
-    // The mark keeps moving after the capsule settles. Silence only needs the usual level checks.
     const bool markMoves = !reduced && (state == 2 || state == 3 || state == 5 || (state == 1 && e->audioLevel.load() > 0));
-    const bool fast = !frame.done || markMoves || (state == 1 && e->liveWords.newest && e->liveWords.animating(now, reduced));
-    // At rest, what is behind the glass still moves.
-    SetTimer(e->pillHwnd, IDT_PILL_ANIM, fast ? 15 : state == 1 ? 33 : 100, nullptr);
+    const bool transitioning = !frame.done || (state == 1 && e->liveWords.newest && e->liveWords.animating(now, reduced));
+    if (transitioning || markMoves) {
+        SetTimer(e->pillHwnd, IDT_PILL_ANIM, markInterval(transitioning, dobra::seconds() - now), nullptr);
+    } else if (state == 4) {
+        // Wake once to enable the buttons, then only when the question expires.
+        const double next = now < e->confirmReady ? min(e->confirmReady, e->confirmDeadline) : e->confirmDeadline;
+        const double ms = std::ceil((next - dobra::seconds()) * 1000);
+        const double delay = min(double(USER_TIMER_MAXIMUM), max(double(USER_TIMER_MINIMUM), ms));
+        SetTimer(e->pillHwnd, IDT_PILL_ANIM, static_cast<UINT>(delay), nullptr);
+    } else {
+        KillTimer(e->pillHwnd, IDT_PILL_ANIM);
+    }
 }
 
 // The words on the pill, as the name of its window: a drawing says nothing to whoever does not see it.
@@ -1616,8 +1629,11 @@ void renderMicrophone(UiEngine* e) {
         std::lock_guard<std::mutex> lock(e->pillRectMutex);
         e->microphoneScreenRect = {x, y, x + width, y + height};
     }
-    const bool busy = shown < 0.99 || e->audioLevel.load() > 0.02 || (wide && e->micFace == 1 && e->micWords.animating(now, reduced));
-    SetTimer(e->microphoneHwnd, IDT_MICROPHONE, busy ? (reduced ? 33 : 15) : (e->micTotal > 0 ? 500 : 100), nullptr);
+    const bool transitioning = shown < 0.99 || (wide && e->micFace == 1 && e->micWords.animating(now, reduced));
+    if (!reduced && (transitioning || e->audioLevel.load() > 0.02f))
+        SetTimer(e->microphoneHwnd, IDT_MICROPHONE, markInterval(transitioning, dobra::seconds() - now), nullptr);
+    else if (e->micTotal > 0) SetTimer(e->microphoneHwnd, IDT_MICROPHONE, 500, nullptr);
+    else KillTimer(e->microphoneHwnd, IDT_MICROPHONE);
 }
 
 void showMicrophone(UiEngine* e) {
@@ -2030,7 +2046,8 @@ void setInvocationListening(UiEngine* e, bool listening) {
     e->invocationListening = listening;
     if (!listening) e->liveWords.clear();
     if (!e->invocationHwnd) return;
-    if (listening) SetTimer(e->invocationHwnd, IDT_INVOCATION_VOICE, 33, nullptr);
+    if (listening && e->audioLevel.load() > 0 && !dobra::reducedMotion())
+        SetTimer(e->invocationHwnd, IDT_INVOCATION_VOICE, 15, nullptr);
     else KillTimer(e->invocationHwnd, IDT_INVOCATION_VOICE);
     nameInvocationBar(e);
     nameTheMicrophone(e);
@@ -2779,7 +2796,8 @@ LRESULT CALLBACK invocationBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         const bool reduced = dobra::reducedMotion();
         const bool wordsMove = eng->liveWords.newest && eng->liveWords.animating(dobra::seconds(), reduced);
         const bool fast = !reduced && (eng->audioLevel.load() > 0 || wordsMove);
-        SetTimer(hwnd, IDT_INVOCATION_VOICE, fast ? 15 : 33, nullptr);
+        if (fast) SetTimer(hwnd, IDT_INVOCATION_VOICE, 15, nullptr);
+        else KillTimer(hwnd, IDT_INVOCATION_VOICE);
         InvalidateRect(GetDlgItem(hwnd, ID_INV_VOICE), nullptr, FALSE);
         if (wordsMove) {
             const InvocationLayout L = computeInvocationLayout(eng, hwnd);
@@ -3530,6 +3548,7 @@ void versailles_win_ui_overlay_live_words(void* handle, const char* words_utf8) 
         }
         if (inBar) {
             nameInvocationBar(e);
+            if (!dobra::reducedMotion()) SetTimer(e->invocationHwnd, IDT_INVOCATION_VOICE, 15, nullptr);
             const InvocationLayout L = computeInvocationLayout(e, e->invocationHwnd);
             RECT header{S(e->invocationHwnd, 56), S(e->invocationHwnd, 12), L.btnVoice.left, L.headerH};
             InvalidateRect(e->invocationHwnd, &header, FALSE);
@@ -3591,7 +3610,21 @@ void versailles_win_ui_overlay_transcribing(void* handle) {
 void versailles_win_ui_overlay_set_audio_level(void* handle, float level) {
     UiEngine* e = static_cast<UiEngine*>(handle);
     if (!e) return;
-    e->audioLevel.store(level < 0 ? 0 : (level > 1 ? 1 : level));
+    const float next = level > 0 ? min(level, 1.0f) : 0;
+    const float previous = e->audioLevel.exchange(next);
+    if (previous == next) return;
+    // A silent meter has no timer to wake it. Reduced motion shows level changes without a clock.
+    const bool voice = (previous > 0) != (next > 0);
+    const bool mic = (previous > 0.02f) != (next > 0.02f);
+    const bool reduced = dobra::reducedMotion();
+    if (voice || mic || reduced) postCommand(e, [e, voice, mic, reduced] {
+        if ((voice || reduced) && e->pillVisible.load() && e->pillState == 1 && !e->answerVisible) renderPill(e);
+        if ((mic || reduced) && e->microphoneShown) renderMicrophone(e);
+        if ((voice || reduced) && e->invocationShown && e->invocationListening) {
+            if (!reduced && e->audioLevel.load() > 0) SetTimer(e->invocationHwnd, IDT_INVOCATION_VOICE, 15, nullptr);
+            InvalidateRect(GetDlgItem(e->invocationHwnd, ID_INV_VOICE), nullptr, FALSE);
+        }
+    });
 }
 
 void versailles_win_ui_overlay_highlight(void* handle, double x, double y, double width, double height, int style) {

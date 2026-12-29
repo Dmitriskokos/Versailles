@@ -92,6 +92,16 @@ public final class NotchOverlay: Overlay {
         self.actionHoldDuration = actionHoldDuration
         self.onStop = onStop
         self.onRetry = onRetry
+        // Pay for the first SwiftUI layout before the drop starts, without ordering a window on screen.
+        if NSApp != nil, let layout = DobraLayout.current {
+            let width = AgentState.listening.pillWidth
+            let still = PillSignals()
+            still.settled = true
+            let motion = DobraMotion(start: 0, fromWidth: width, toWidth: width, opening: false, closing: false, reduced: true)
+            let view = DobraPill(state: .listening, detail: nil, controls: .stop, motion: motion, signals: still)
+            pill.prepare(view, in: layout.panelFrame(width: width + 96, height: 92 + motion.fromHeight))
+            pill.contentView?.layoutSubtreeIfNeeded()
+        }
         if let audioLevels {
             audio = Task { [weak self] in
                 for await level in audioLevels { self?.updateAudioLevel(level) }

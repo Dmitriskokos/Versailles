@@ -221,12 +221,17 @@ struct PermissionDial: View {
     }
 }
 
-private struct MareWave: View {
+struct MareWave: View {
     let level: Double
     let live: Bool
 
+    init(level: Double, live: Bool) {
+        self.level = level
+        self.live = live && level > 0
+    }
+
     var body: some View {
-        TimelineView(.animation(paused: !live)) { time in
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !live)) { time in
             let t = live ? time.date.timeIntervalSinceReferenceDate : 0
             Canvas { context, size in
                 let ink = GraphicsContext.Shading.linearGradient(Gradient(colors: [.reflection.opacity(0.35),
