@@ -74,6 +74,28 @@ private struct PopupUnderCursor {
     }
 }
 
+/// Waits until `collector` receives the event that ends a turn started after `before` events were already seen.
+private func waitForTurnEnd(
+    in collected: OSAllocatedUnfairLock<[AgentEvent]>,
+    after before: Int
+) async -> [AgentEvent] {
+    while !Task.isCancelled {
+        let seen = collected.withLock { $0 }
+        let turn = seen.dropFirst(before)
+        if let started = turn.firstIndex(where: {
+            if case let .stateChanged(state) = $0 { return state == .thinking || state == .acting }
+            return false
+        }), turn[turn.index(after: started)...].contains(where: {
+            if case let .stateChanged(state) = $0 { return state == .interrupted || state == .idle || state == .error }
+            return false
+        }) {
+            return seen
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return collected.withLock { $0 }
+}
+
 @Suite("Windows mouse move interrupt")
 struct WindowsMouseMoveInterruptTests {
     private static let tag = WindowsInputDriver.defaultAgentTag
@@ -294,6 +316,7 @@ struct WindowsMouseMoveInterruptTests {
         await assembly.start()
         defer { Task { await assembly.stop() } }
 
+        let beforeTurn = collected.withLock { $0.count }
         let runTask = Task { await assembly.submitText("executa passo") }
         let acting = await waitUntil {
             collected.withLock { $0.contains { if case .stepProposed(waitStep) = $0 { true } else { false } } }
@@ -324,7 +347,7 @@ struct WindowsMouseMoveInterruptTests {
         feed(720, 450, at: 300)
         await runTask.value
 
-        let seen = collected.withLock { $0 }
+        let seen = await waitForTurnEnd(in: collected, after: beforeTurn)
         #expect(seen.contains(.interrupted(.userMouse)))
         #expect(!seen.contains { if case .stepProposed(secondStep) = $0 { true } else { false } })
     }
@@ -438,11 +461,12 @@ extension WindowsPillTests {
         await assembly.start()
         defer { Task { await assembly.stop() } }
 
+        let beforeTurn = collected.withLock { $0.count }
         await assembly.submitText("move em tres passos")
         popupHolder.withLock { $0 }?.close()
         popupHolder.withLock { $0 = nil }
 
-        let run = collected.withLock { $0 }
+        let run = await waitForTurnEnd(in: collected, after: beforeTurn)
         let succeeded = run.filter { if case .stepFinished(_, .success) = $0 { true } else { false } }
         let interrupted = run.filter { if case .interrupted = $0 { true } else { false } }
         #expect(succeeded.count == steps.count, "expected \(steps.count) steps to finish, got \(succeeded.count), interrupted=\(interrupted)")
@@ -481,6 +505,7 @@ extension WindowsPillTests {
         await assembly.start()
         defer { Task { await assembly.stop() } }
 
+        let beforeTurn = collected.withLock { $0.count }
         let stopTask = Task { await assembly.submitText("executa passos") }
         var stepBStarted = false
         while !stepBStarted, !Task.isCancelled {
@@ -504,7 +529,7 @@ extension WindowsPillTests {
         assembly.input.hub.deliver(kind: Int(kind), x: Double(movedX), y: Double(movedY), timestampMs: 500)
 
         await stopTask.value
-        let run = collected.withLock { $0 }
+        let run = await waitForTurnEnd(in: collected, after: beforeTurn)
         #expect(run.contains(.interrupted(.userMouse)))
         #expect(!run.contains { if case .stepProposed(stepC) = $0 { true } else { false } })
     }
