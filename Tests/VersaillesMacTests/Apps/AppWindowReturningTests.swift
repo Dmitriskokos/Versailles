@@ -186,6 +186,9 @@ struct AppWindowReturningTests {
         let ignored: [[String: Any]] = [
             [kCGWindowOwnerPID as String: pid_t(42), kCGWindowLayer as String: 25, kCGWindowBounds as String: ["X": 0, "Y": 0, "Width": 200, "Height": 24]],
             [kCGWindowOwnerPID as String: pid_t(42), kCGWindowLayer as String: 0, kCGWindowBounds as String: ["X": 0, "Y": 0, "Width": 10, "Height": 10]],
+            // AppKit keeps an off-screen 500x500 (or 64x64) layer-0 placeholder window at x=0 even when an app has zero windows.
+            [kCGWindowOwnerPID as String: pid_t(42), kCGWindowLayer as String: 0, kCGWindowBounds as String: ["X": 0, "Y": 760, "Width": 500, "Height": 500]],
+            [kCGWindowOwnerPID as String: pid_t(42), kCGWindowLayer as String: 0, kCGWindowBounds as String: ["X": 0, "Y": 760, "Width": 64, "Height": 64]],
             [kCGWindowOwnerPID as String: pid_t(99), kCGWindowLayer as String: 0, kCGWindowBounds as String: ["X": 0, "Y": 0, "Width": 1280, "Height": 800]],
         ]
         #expect(AXAppWindows.interpret(axStatus: .success, minimizedFlags: [], otherSpaceWindow: {

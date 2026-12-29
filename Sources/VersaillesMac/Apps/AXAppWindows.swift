@@ -47,15 +47,21 @@ enum AXAppWindows {
     }
 
     /// Whether `list` (from `WindowList.allSpaces()`) holds a real layer-0 window of `pid` on any Space (e.g. full screen
-    /// on another Space, which Accessibility omits). Nil when `list` could not be read.
+    /// on another Space, which Accessibility omits). Ignores off-screen AppKit placeholder windows (`500x500` / `<=64x64` at `x=0`)
+    /// that Terminal, TextEdit, Notes, and Safari keep alive with zero windows open. Nil when `list` could not be read.
     static func hasRealWindow(for pid: pid_t, in list: [[String: Any]]?) -> Bool? {
         guard let list else { return nil }
         return list.contains { info in
             guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                   (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
                   let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
-            return rect.width >= 50 && rect.height >= 50
+                  let rect = CGRect(dictionaryRepresentation: bounds),
+                  rect.width >= 50 && rect.height >= 50 else { return false }
+            let isOnscreen = (info[kCGWindowIsOnscreen as String] as? Bool) == true
+            if isOnscreen { return true }
+            let isAppKitPlaceholder = rect.origin.x == 0
+                && ((rect.width == 500 && rect.height == 500) || (rect.width <= 64 && rect.height <= 64))
+            return !isAppKitPlaceholder
         }
     }
 
