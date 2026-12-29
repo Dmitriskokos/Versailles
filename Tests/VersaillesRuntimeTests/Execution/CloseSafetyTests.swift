@@ -189,6 +189,7 @@ struct CloseSafetyTests {
             )
             await first.runTurn(transcript: RoutingFixtures.transcript("abre"))
             await first.stop()
+            #expect(await executor.executedSteps.count == 1, "\(system) \(action) first turn must execute")
             #expect(recent.program(now: .now) == nil, "\(system) \(action) must not keep browser for \"fecha ele\"")
 
             let generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
@@ -245,19 +246,42 @@ struct CloseSafetyTests {
 
         let macBrowser = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 10)
         let macTerminal = AppRef(bundleID: "com.apple.Terminal", name: "Terminal", pid: 13)
-        let reader = FrontSwitchingReader(
-            base: FakeAccessibilityReader(frontmost: macTerminal),
-            initial: macTerminal,
-            next: macBrowser,
-            switchOnCall: 2
-        )
-        let input = FakeInputDriver()
-        let apps = FakeApplicationController(runningApplications: [macTerminal, macBrowser])
-        let macExecutor = ActionExecutor(input: input, applications: apps, accessibility: reader, system: .mac)
-        let macStep = ActionStep(id: UUID(), action: .press(try KeyCombo(key: "q", modifiers: [.command])), origin: .fastPath)
-        let macResult = await macExecutor.executeStep(macStep, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: macTerminal)
-        #expect(macResult.outcome != ActionOutcome.success, "must fail when focus switched right before cmd+q")
-        #expect(input.recordedPrimitives().isEmpty, "must press no key on the wrong program")
+        for closeKey in [try KeyCombo(key: "q", modifiers: [.command]), try KeyCombo(key: "w", modifiers: [.command])] {
+            let reader = FrontSwitchingReader(
+                base: FakeAccessibilityReader(frontmost: macTerminal),
+                initial: macTerminal,
+                next: macBrowser,
+                switchOnCall: 2
+            )
+            let input = FakeInputDriver()
+            let apps = FakeApplicationController(runningApplications: [macTerminal, macBrowser])
+            let macExecutor = ActionExecutor(input: input, applications: apps, accessibility: reader, system: .mac)
+            let macStep = ActionStep(id: UUID(), action: .press(closeKey), origin: .fastPath)
+            let macResult = await macExecutor.executeStep(macStep, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: macTerminal)
+            #expect(macResult.outcome != ActionOutcome.success, "must fail when focus switched right before \(closeKey)")
+            #expect(input.recordedPrimitives().isEmpty, "must press no key on the wrong program for \(closeKey)")
+        }
+
+        // Non-close shortcuts must not perform an extra frontmost check right before pressing.
+        for key in [
+            try KeyCombo(key: "c", modifiers: [.command]),
+            try KeyCombo(key: "l", modifiers: [.command]),
+            try KeyCombo(key: "volume-up", modifiers: []),
+        ] {
+            let reader = FrontSwitchingReader(
+                base: FakeAccessibilityReader(frontmost: macTerminal),
+                initial: macTerminal,
+                next: macBrowser,
+                switchOnCall: 2
+            )
+            let input = FakeInputDriver()
+            let apps = FakeApplicationController(runningApplications: [macTerminal, macBrowser])
+            let macExecutor = ActionExecutor(input: input, applications: apps, accessibility: reader, system: .mac)
+            let step = ActionStep(id: UUID(), action: .press(key), origin: .fastPath)
+            let result = await macExecutor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: macTerminal)
+            #expect(result.outcome == ActionOutcome.success, "\(key) must not fail on a second frontmost read: \(result.outcome)")
+            #expect(input.recordedPrimitives() == [.press(key)], "\(key)")
+        }
 
         for system in [HostSystem.windows, .linux] {
             let (browser, _, _, terminal) = Self.apps(for: system)
@@ -270,5 +294,161 @@ struct CloseSafetyTests {
             #expect(pcApps.recordedCommands().map(\.command) == [.quitApp])
             #expect(pcApps.recordedCommands().map(\.application) == [terminal], "\(system) quit-app must receive Terminal, not the foreground browser")
         }
+    }
+
+    @Test("Closing a tab forgets the program on all three systems, while closing a window keeps it", arguments: HostSystem.allCases)
+    func closingTabForgetsProgram(_ system: HostSystem) async throws {
+        let (browser, _, _, terminal) = Self.apps(for: system)
+        let tabKeys = system == .mac ? ["cmd+w"] : ["ctrl+w", "cmd+w", "ctrl+f4"]
+        for line in tabKeys {
+            var turn = TurnProgram()
+            turn.record(try #require(Action(line: "press \(line)", on: system)), resultApp: nil, front: browser, element: nil, system: system)
+            #expect(turn.single == nil, "\(system) \(line) in browser must forget the program")
+        }
+
+        // On Windows/Linux, explicit close-window in a browser keeps it when not a tab request.
+        if system != .mac {
+            var winTurn = TurnProgram()
+            winTurn.record(.press(KeyCombo(.closeWindow)), resultApp: nil, front: browser, element: nil, system: system, closesTab: false)
+            #expect(winTurn.single == browser, "\(system) close-window in browser without tab request keeps it")
+
+            var tabWinTurn = TurnProgram()
+            tabWinTurn.record(.press(KeyCombo(.closeWindow)), resultApp: nil, front: browser, element: nil, system: system, closesTab: true)
+            #expect(tabWinTurn.single == nil, "\(system) close-window when closing a tab forgets it")
+        }
+
+        // Closing a tab in a non-browser also forgets the program when the request asks for a tab.
+        var nonBrowserTab = TurnProgram()
+        let key = try #require(Action(line: system == .mac ? "press cmd+w" : "press ctrl+w", on: system))
+        nonBrowserTab.record(key, resultApp: nil, front: terminal, element: nil, system: system, closesTab: true)
+        #expect(nonBrowserTab.single == nil, "\(system) tab close in terminal must forget it")
+
+        // Clicking a tab's close button for a tab request forgets the program too.
+        let button = Self.element(.button, in: browser)
+        var clickTabClose = TurnProgram()
+        clickTabClose.record(.click(target: .element(button.id), button: .left, count: 1), resultApp: nil, front: browser,
+                             element: button, system: system, closesTab: true)
+        #expect(clickTabClose.single == nil, "\(system) clicking tab close button must forget it")
+
+        // End-to-end: "fecha a aba" -> "fecha ela" goes to the model and does not quit the browser.
+        let installed = [InstalledApp(displayName: browser.name, bundleID: browser.bundleID ?? browser.name, path: "/apps/\(browser.name)")]
+        let resolver = DefaultBrowserApplicationResolver(base: InstalledAppsCatalog(initialApps: installed), defaultBrowser: { nil }, isRunning: { _ in true })
+        let snapshot = AccessibilitySnapshot(app: browser, elements: [], capturedAt: Date())
+        let recent = RecentRequest()
+        let executor = FakeStepExecutor()
+        let closeTabAction = try #require(Action(line: system == .mac ? "press cmd+w" : "press ctrl+w", on: system))
+        let first = SessionCoordinator(
+            dependencies: .init(
+                router: FakeTurnRouter { _, _ in
+                    .local(steps: [ActionStep(id: UUID(), action: closeTabAction, origin: .fastPath)])
+                },
+                gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: snapshot),
+                voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), recentRequest: recent
+            ),
+            applicationResolver: resolver, system: system
+        )
+        await first.runTurn(transcript: RoutingFixtures.transcript("fecha a aba"))
+        await first.stop()
+        let firstSteps = await executor.executedSteps
+        #expect(firstSteps.count == 1, "\(system) \"fecha a aba\" first turn must execute, got \(firstSteps)")
+        #expect(recent.program(now: .now) == nil, "\(system) after \"fecha a aba\" browser must not be kept")
+        #expect(TurnProgram.isTabCloseRequest("fecha a aba") && TurnProgram.isTabCloseRequest("close the tab"))
+        #expect(!TurnProgram.isTabCloseRequest("fecha a janela") && !TurnProgram.isTabCloseRequest("fecha o Terminal"))
+
+        let generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: resolver, system: system), generator: generator)
+        let second = SessionCoordinator(
+            dependencies: .init(
+                router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: snapshot),
+                voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), recentRequest: recent
+            ),
+            applicationResolver: resolver, system: system
+        )
+        await second.runTurn(transcript: RoutingFixtures.transcript("fecha ela"))
+        await second.stop()
+        #expect(generator.recordedRequests().count == 1, "\(system) \"fecha ela\" after \"fecha a aba\" must go to the model")
+    }
+
+    @Test("Enter in a browser or outside a text field forgets the program on all three systems", arguments: HostSystem.allCases)
+    func enterThatOpensForgetsProgram(_ system: HostSystem) async throws {
+        let (browser, mail, files, terminal) = Self.apps(for: system)
+        let searchBox = Self.element(.textField, in: browser)
+        let returnKey = try #require(Action(line: "press return", on: system))
+
+        var browserEnter = TurnProgram()
+        browserEnter.record(.typeText(text: "gatos", into: .element(searchBox.id)), resultApp: nil, front: browser, element: searchBox, system: system)
+        browserEnter.record(returnKey, resultApp: nil, front: browser, element: searchBox, system: system)
+        #expect(browserEnter.single == nil, "\(system) search + Enter in browser must forget it")
+
+        var browserTypedEnter = TurnProgram()
+        browserTypedEnter.record(.typeText(text: "gatos\n", into: .element(searchBox.id)), resultApp: nil, front: browser, element: searchBox, system: system)
+        #expect(browserTypedEnter.single == nil, "\(system) typeText with newline in browser must forget it")
+
+        var mailNoField = TurnProgram()
+        mailNoField.record(returnKey, resultApp: nil, front: mail, element: nil, system: system)
+        #expect(mailNoField.single == nil, "\(system) Enter without element in mail must forget it")
+
+        var mailRow = TurnProgram()
+        mailRow.record(returnKey, resultApp: nil, front: mail, element: Self.element(.row, in: mail), system: system)
+        #expect(mailRow.single == nil, "\(system) Enter on row in mail must forget it")
+
+        var filesButton = TurnProgram()
+        filesButton.record(returnKey, resultApp: nil, front: files, element: Self.element(.button, in: files), system: system)
+        #expect(filesButton.single == nil, "\(system) Enter on button in file manager must forget it")
+
+        var nonFieldTypedEnter = TurnProgram()
+        nonFieldTypedEnter.record(.typeText(text: "x\n", into: .element(Self.element(.button, in: mail).id)), resultApp: nil, front: mail, element: Self.element(.button, in: mail), system: system)
+        #expect(nonFieldTypedEnter.single == nil, "\(system) typeText with newline outside field must forget it")
+
+        var terminalField = TurnProgram()
+        terminalField.record(returnKey, resultApp: nil, front: terminal, element: Self.element(.textArea, in: terminal), system: system)
+        #expect(terminalField.single == terminal, "\(system) Enter in terminal text area still keeps it")
+
+        // End-to-end: searching in a browser followed by "fecha ele" goes to the model.
+        let installed = [InstalledApp(displayName: browser.name, bundleID: browser.bundleID ?? browser.name, path: "/apps/\(browser.name)")]
+        let resolver = DefaultBrowserApplicationResolver(base: InstalledAppsCatalog(initialApps: installed), defaultBrowser: { nil }, isRunning: { _ in true })
+        let field = ScreenElement(
+            id: ElementID(rawValue: "e1"), role: .textField, rawRole: "AXTextField", label: "Search",
+            frame: Rect(x: 10, y: 10, width: 200, height: 30), isFocused: true, actions: ["AXPress"], app: browser
+        )
+        let snapshot = AccessibilitySnapshot(app: browser, elements: [field], capturedAt: Date(), focusedElement: field.id)
+        let recent = RecentRequest()
+        let executor = FakeStepExecutor()
+        let journal = ActionJournal()
+        let first = SessionCoordinator(
+            dependencies: .init(
+                router: FakeTurnRouter { _, _ in
+                    .local(steps: [
+                        ActionStep(id: UUID(), action: .typeText(text: "gatos", into: .element(field.id)), origin: .fastPath,
+                                   provenance: StepProvenance(referencedElementIDs: [field.id], snapshotGeneration: 1)),
+                        ActionStep(id: UUID(), action: returnKey, origin: .fastPath),
+                    ])
+                },
+                gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: snapshot),
+                voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: journal, eventBus: EventBus(), recentRequest: recent
+            ),
+            applicationResolver: resolver, system: system
+        )
+        await first.runTurn(transcript: RoutingFixtures.transcript("pesquisa gatos"))
+        await first.stop()
+        let firstSteps = await executor.executedSteps
+        let firstLog = await journal.entries().map { "\($0)" }
+        #expect(firstSteps.count == 2, "\(system) \"pesquisa gatos\" first turn must execute, got \(firstSteps.count): \(firstLog)")
+        #expect(recent.program(now: .now) == nil, "\(system) after \"pesquisa gatos\" in browser, browser must not be kept")
+
+        let generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: resolver, system: system), generator: generator)
+        let second = SessionCoordinator(
+            dependencies: .init(
+                router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: snapshot),
+                voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), recentRequest: recent
+            ),
+            applicationResolver: resolver, system: system
+        )
+        await second.runTurn(transcript: RoutingFixtures.transcript("fecha ele"))
+        await second.stop()
+        #expect(generator.recordedRequests().count == 1, "\(system) \"fecha ele\" after browser search must go to the model")
     }
 }

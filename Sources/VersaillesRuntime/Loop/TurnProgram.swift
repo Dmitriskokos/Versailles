@@ -11,14 +11,27 @@ struct TurnProgram: Sendable {
     private static let openingRoles: Set<ElementRole> = [.link, .row, .cell, .tab, .menuItem, .menu]
     private static let openingRawRoles: Set<String> = ["AXLink", "AXRow", "AXCell", "AXTab", "AXMenuItem", "AXMenu", "AXDockItem"]
     private static let finderFolderKeys: Set<String> = ["a", "c", "d", "f", "g", "h", "i", "k", "l", "o", "r", "s", "u"]
+    private static let tabWords: Set<String> = ["aba", "abas", "guia", "guias", "tab", "tabs"]
+
+    static func isTabCloseRequest(_ request: String?) -> Bool {
+        guard let request, ConfirmationCategoryPolicy.asksToCloseOrQuit(in: request) else { return false }
+        return !tabWords.isDisjoint(with: PlainForm.words(request))
+    }
+
+    private static func isTextInput(_ element: ScreenElement?) -> Bool {
+        guard let element else { return false }
+        return [.textField, .textArea, .comboBox].contains(element.role)
+    }
 
     mutating func record(
         _ action: Action,
         resultApp: AppRef?,
         front: AppRef?,
         element: ScreenElement? = nil,
-        system: HostSystem = .current
+        system: HostSystem = .current,
+        closesTab: Bool = false
     ) {
+        let isBrowser = KnownApplications.isBrowser(front?.bundleID)
         switch action {
         case .wait:
             return
@@ -37,26 +50,43 @@ struct TurnProgram: Sendable {
             note(activated)
             return
         case let .press(combo):
-            if combo.isQuitCommand {
+            if combo.isQuitCommand || closesTab {
                 closed = true
                 return
             }
             var context = TargetContext(app: front, element: element)
             context.system = system
             let meaning = combo.meaning(at: context)
+            if combo.windowsCommand == nil && meaning.modifiers == [.command] && meaning.key == "w" && isBrowser {
+                closed = true
+                return
+            }
+            if meaning.key == "return" && (isBrowser || !Self.isTextInput(element)) {
+                openedSomethingInside = true
+                return
+            }
             if meaning.modifiers.contains(.command) && ["t", "n", "o"].contains(meaning.key)
                 || KnownApplications.isFileManager(front?.bundleID) && Self.opensFolderOrItem(meaning) {
                 openedSomethingInside = true
                 return
             }
         case .click, .performElementAction:
+            if closesTab {
+                closed = true
+                return
+            }
             guard let element,
                   !Self.openingRoles.contains(element.role),
                   !Self.openingRawRoles.contains(element.rawRole) else {
                 openedSomethingInside = true
                 return
             }
-        case .moveMouse, .drag, .scroll, .typeText, .setValue:
+        case let .typeText(text, _), let .setValue(_, text):
+            if text.contains(where: { $0.isNewline || $0 == "\u{0003}" }) && (isBrowser || !Self.isTextInput(element)) {
+                openedSomethingInside = true
+                return
+            }
+        case .moveMouse, .drag, .scroll:
             break
         }
         guard let target = resultApp ?? front else { mixed = true; return }

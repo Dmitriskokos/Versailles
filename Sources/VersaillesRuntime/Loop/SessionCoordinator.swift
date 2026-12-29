@@ -8910,7 +8910,8 @@ public actor SessionCoordinator {
                     resultApp: executionResult.openedApplication,
                     front: gateContext.focusedApp ?? observationBefore?.metadata?.focusedApp ?? observationBefore?.snapshot.app,
                     element: resolvedElement,
-                    system: system
+                    system: system,
+                    closesTab: step.rationale == TabCommands.closeRationale || TurnProgram.isTabCloseRequest(currentRequestText)
                 )
             }
         }

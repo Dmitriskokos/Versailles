@@ -1323,7 +1323,7 @@ public struct ActionExecutor: Sendable {
                 try Task.checkCancellation()
                 guard allowed, pause.take() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
             }
-            guard await isFrontmost(app) else { throw TargetResolutionError.appLeftFront(app.name) }
+            if combo.isCloseOrQuitCommand, await !isFrontmost(app) { throw TargetResolutionError.appLeftFront(app.name) }
             try await input.execute(.press(key))
             await tracker.markEffectApplied()
 
