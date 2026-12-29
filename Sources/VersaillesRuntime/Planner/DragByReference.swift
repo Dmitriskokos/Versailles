@@ -62,19 +62,25 @@ enum DragByReference {
         return ScreenTree(snapshot).holders(of: hit).contains { $0.id == named.id } ? hit : named
     }
 
-    /// The element a drag drops onto, named for the confirmation question when readable.
+    private static let destinationRoles: Set<ElementRole> = [.button, .tab, .row, .cell, .image, .other]
+    private static let textRawRoles: Set<String> = [
+        "AXStaticText", "AXHeading", "AXParagraph", "AXText", "AXDocument", "paragraph", "heading", "document", "text",
+    ]
+
+    /// The element a drag drops onto, named for the confirmation question when readable and a valid target (folder, disk, file, app, trash, tab, row, or button).
     static func destination(approved: ScreenElement?, named: ScreenElement?, in snapshot: AccessibilitySnapshot?) -> ScreenElement? {
-        if let approved {
-            let read = ListItemName.named(approved, in: snapshot)
-            if ConfirmationQuestion.name(of: read) != nil { return read }
-        }
-        if let named { return ListItemName.named(named, in: snapshot) }
-        guard let approved, let snapshot else { return approved }
-        return ScreenTree(snapshot).holders(of: approved).first {
-            ![.window, .list, .scrollArea, .toolbar, .menu, .menuBar, .group].contains($0.role)
-                && !ScreenTree.isPage($0)
-                && ConfirmationQuestion.name(of: ListItemName.named($0, in: snapshot)) != nil
-        }.map { ListItemName.named($0, in: snapshot) } ?? approved
+        if let approved, let found = namedDestination(approved, in: snapshot) { return found }
+        if let named, let found = namedDestination(named, in: snapshot) { return found }
+        guard let approved, let snapshot else { return nil }
+        return ScreenTree(snapshot).holders(of: approved).lazy.compactMap { namedDestination($0, in: snapshot) }.first
+    }
+
+    private static func namedDestination(_ element: ScreenElement, in snapshot: AccessibilitySnapshot?) -> ScreenElement? {
+        guard destinationRoles.contains(element.role),
+              !ScreenTree.isPage(element),
+              !textRawRoles.contains(element.rawRole) else { return nil }
+        let read = ListItemName.named(element, in: snapshot)
+        return ConfirmationQuestion.name(of: read) != nil ? read : nil
     }
 
     /// Whether `element` answers for a small part of it that the reading left out: another one in its place would be noticed
