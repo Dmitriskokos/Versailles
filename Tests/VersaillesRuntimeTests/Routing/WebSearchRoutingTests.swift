@@ -182,7 +182,7 @@ struct WebSearchRoutingTests {
 
     /// The two forms the planner wrote in the voice test, through the whole gate, with the screen read; and twice in a turn.
     @Test func thePlannersOwnSearchPageIsNotAskedAbout() async throws {
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         let front = Self.screen("com.apple.Safari", "Receitas Caseiras", [Self.text])
         func opens(_ address: String, turn: UUID) async throws -> Bool {
             await gate.evaluate(

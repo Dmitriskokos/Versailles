@@ -74,7 +74,7 @@ struct CalledOnScreenTests {
         context.clipboard = clipboard
         context.userRequestText = text
         let store = InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asksBefore))
-        guard case .confirm = await SafetyStepGate(preferencesStore: store).evaluate(step: step, context: context) else { return false }
+        guard case .confirm = await SafetyStepGate.forTests(preferencesStore: store).evaluate(step: step, context: context) else { return false }
         return true
     }
 

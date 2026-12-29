@@ -46,7 +46,7 @@ struct OwnWindowRefusalTests {
 
     @Test func clickOnTheAppInFrontIsNotRefused() async {
         // The same click, with the app that was in front before the panel (Mail) still in front.
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
             step: Self.click(),
             context: StepGateContext(snapshot: LoopTestFixtures.snapshot(), focusedApp: LoopTestFixtures.sampleApp, now: Date()))
         if case .block = decision { Issue.record("a click in another app must not be blocked") }

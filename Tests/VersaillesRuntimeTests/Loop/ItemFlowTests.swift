@@ -195,7 +195,7 @@ struct ItemFlowTests {
             })
             coordinator = SessionCoordinator(
                 dependencies: SessionCoordinator.Dependencies(
-                    router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                    router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
                     executor: executor,
                     observer: page, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                     mediaPlayback: Sound(isPlaying: sound, isMedia: media), recentRequest: recent),

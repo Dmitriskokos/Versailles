@@ -394,7 +394,7 @@ struct AgentTestDriverTests {
         let coordinator = SessionCoordinator(
             dependencies: .init(
                 router: ScriptedConfirmationRouter(),
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: executor,
                 observer: DummyObserver(),
                 voice: FakeVoiceIO(),

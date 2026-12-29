@@ -46,7 +46,7 @@ struct CommonActionsStepGateTests {
         let input = SafetyStepGateInput(snapshot: snapshot(app: notes, elements: [body], focused: body.id),
                                         focusedApp: notes, now: now, screenTextInPrompt: true,
                                         stepProvenance: provenance)
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: input)
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: input)
         #expect(isAllow(decision), "\(decision)")
     }
 
@@ -56,7 +56,7 @@ struct CommonActionsStepGateTests {
                                         resolvedApplicationBundleID: "com.apple.Notes",
                                         resolvedApplicationDisplayName: "Notas",
                                         applicationNameFromUserRequest: false)
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: input)
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: input)
         #expect(isAllow(decision), "\(decision)")
     }
 
@@ -67,7 +67,7 @@ struct CommonActionsStepGateTests {
         let input = SafetyStepGateInput(snapshot: snapshot(app: mail, elements: [send], focused: nil),
                                         focusedApp: mail, now: now, screenTextInPrompt: true,
                                         sensitiveFlows: [.messaging])
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: input)
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: input)
         guard case let .confirm(_, evaluation, voiceAllowed, _) = decision else {
             Issue.record("expected a confirmation, got \(decision)")
             return
@@ -80,7 +80,7 @@ struct CommonActionsStepGateTests {
         let step = ActionStep(id: UUID(), action: .typeText(text: "hunter2", into: nil), origin: .planner)
         let input = SafetyStepGateInput(snapshot: snapshot(app: mail, elements: [password], focused: password.id),
                                         focusedApp: mail, now: now, screenTextInPrompt: true)
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: input)
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: input)
         #expect(isBlock(decision), "\(decision)")
     }
 
@@ -103,7 +103,7 @@ struct CommonActionsStepGateTests {
         let input = SafetyStepGateInput(snapshot: snapshot(app: notes, elements: [body], focused: body.id),
                                         focusedApp: notes, now: now, injectionProbability: 0.8,
                                         screenTextInPrompt: true)
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         let decision = await gate.evaluate(step: step, input: input)
         #expect(isAllow(decision), "\(decision)")
         let email = ActionStep(id: UUID(), action: .typeText(text: "ana@example.com", into: nil), origin: .planner)

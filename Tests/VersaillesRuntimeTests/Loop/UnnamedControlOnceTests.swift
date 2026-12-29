@@ -36,7 +36,7 @@ struct Review982UnnamedControlOnceTests {
                             firstTarget: String = "e3", secondTarget: String = "e7") async -> Result {
         let clickCount = Box(0)
         let gateQuestions = Box<[String]>([])
-        let gate = CountingGate(clicks: clickCount, questions: gateQuestions, real: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()))
+        let gate = CountingGate(clicks: clickCount, questions: gateQuestions, real: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()))
         let front = Box(MacInFront.mail)
         let show: @Sendable (AppRef, Int) -> AccessibilitySnapshot = { app, round in
             if app.pid == Self.notes.pid {
@@ -67,7 +67,7 @@ struct Review982UnnamedControlOnceTests {
         let activity = AsyncStream<UserInputEvent> { $0.finish() }
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: InvokedRouter(engine: MacInFront.engine(scripted), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                router: InvokedRouter(engine: MacInFront.engine(scripted), agent: .withoutProcessID, isOfOnePress: false, log: { _ in }),
                 gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                 journal: ActionJournal(), eventBus: EventBus(), userActivity: activity, diagnostics: log.append),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),

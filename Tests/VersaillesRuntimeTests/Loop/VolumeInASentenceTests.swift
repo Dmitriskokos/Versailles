@@ -62,9 +62,9 @@ struct VolumeInASentenceTests {
             let done = Done(), voice = FakeVoiceIO()
             let session = SessionCoordinator(dependencies: .init(
                 router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(appResolver: ReadInPiecesTests.Installed(), system: .mac), settings: [.volume]),
-                                      agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+                                      agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
                 controls: SystemControls(setVolume: { await done.set($0) }),
-                gate: SafetyStepGate(),
+                gate: SafetyStepGate.forTests(),
                 executor: FakeStepExecutor { step in
                     if case let .openApplication(name) = step.action { await done.open(name) }
                     return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
@@ -91,8 +91,8 @@ struct VolumeInASentenceTests {
         let apps = ReadInPiecesTests.Installed(), executor = FakeStepExecutor(), voice = FakeVoiceIO()
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: apps, system: .mac), settings: [.darkMode])
         let session = SessionCoordinator(dependencies: .init(
-            router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
-            controls: SystemControls(setDarkMode: { _ in .already }), gate: SafetyStepGate(), executor: executor,
+            router: InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
+            controls: SystemControls(setDarkMode: { _ in .already }), gate: SafetyStepGate.forTests(), executor: executor,
             observer: FakeObserver(), voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()),
             applicationResolver: apps)
         await session.runTurn(transcript: LoopTestFixtures.asked(sentence))

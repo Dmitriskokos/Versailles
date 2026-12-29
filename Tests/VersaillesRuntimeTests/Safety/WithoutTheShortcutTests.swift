@@ -58,7 +58,7 @@ struct WithoutTheShortcutTests {
         let nodes = others + (dialog.map { [PostScreens.group("d", Rect(x: 400, y: 200, width: 500, height: 300), subrole: "AXApplicationDialog", $0 + [button])] } ?? [button])
         var preferences = ConfirmationPreferences(asksBefore: before ?? ConfirmationPreferences.default.asksBefore)
         preferences.asksWithoutShortcut = asks
-        let gate = shared ?? SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(preferences))
+        let gate = shared ?? SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(preferences))
         let decision = await gate.evaluate(
             step: LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: origin),
             context: StepGateContext(
@@ -246,7 +246,7 @@ struct WithoutTheShortcutTests {
         preferences.asksWithoutShortcut = asks
         var step = LoopTestFixtures.step(try #require(Action(line: line), "\(line)"))
         step.replacesFieldText = replaces
-        return await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(preferences)).evaluate(
+        return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(preferences)).evaluate(
             step: step,
             context: StepGateContext(
                 snapshot: PostScreens.screen("Conversa", [box]), focusedApp: PostScreens.app, screenTextInPrompt: true, url: URL(string: "https://site.example/c/1"),
@@ -286,7 +286,7 @@ struct WithoutTheShortcutTests {
             var step = ActionStep(id: UUID(), action: .typeText(text: text, into: .focused), rationale: ActionStep.directWriteRationale, origin: .planner)
             step.textPlacement = placement
             let snapshot = AccessibilitySnapshot(app: app, windowTitle: "Nota", elements: [body], capturedAt: Date(timeIntervalSince1970: 1), focusedElement: body.id)
-            return await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+            return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
                 step: step, context: StepGateContext(snapshot: snapshot, focusedApp: app, resolvedElement: body, sensitiveFlows: flows,
                                                      userRequestText: "faz um poema maior", turnID: UUID(), speaker: speaker))
         }
@@ -322,7 +322,7 @@ struct WithoutTheShortcutTests {
     func oneRequestSendsOnce() async {
         var preferences = ConfirmationPreferences.default
         preferences.asksWithoutShortcut = false
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(preferences)), turn = UUID()
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(preferences)), turn = UUID()
         #expect(await Self.decide("Enviar", "manda oi pra Ana", by: .anyone, asks: false, origin: .planner, gate: gate, turn: turn))
         #expect(await !Self.decide("Enviar", "manda oi pra Ana", by: .anyone, asks: false, origin: .planner, gate: gate, turn: turn))
     }

@@ -484,7 +484,7 @@ struct EarlyRoundTests {
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: isWholeRouter ? InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }) : engine,
+                router: isWholeRouter ? InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { _ in }) : engine,
                 gate: FakeStepGate(), executor: executor, observer: observer, voice: FakeVoiceIO(),
                 overlay: overlay, journal: ActionJournal(), eventBus: EventBus(), userActivity: activity,
                 diagnostics: log.append, mediaPlayback: sound),

@@ -133,7 +133,7 @@ struct ReplacingFieldTextTests {
         }, continueHandler: { _, _ in makePlannedStream([.control(.done)]) })
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
+                router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(snapshot: snapshot), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .approve()),
                 journal: ActionJournal(), eventBus: EventBus()),
             system: system)

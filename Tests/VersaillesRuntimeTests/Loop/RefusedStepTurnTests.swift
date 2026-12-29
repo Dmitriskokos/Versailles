@@ -59,7 +59,7 @@ struct RefusedStepTurnTests {
                 return makePlannedStream([press])
             })
         let coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
-            router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor, observer: observer,
+            router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor, observer: observer,
             voice: voice, overlay: overlay, journal: journal, eventBus: EventBus(), gateContextEnrichmentProvider: Page(), mediaPlayback: Silent()),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false))
         var words = LoopTestFixtures.transcript(said)

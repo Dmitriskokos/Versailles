@@ -667,7 +667,7 @@ struct MacInFront {
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 // As the app of each system hands it to the loop, and not the engine by itself.
-                router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
+                router: InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { _ in }), gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                 journal: ActionJournal(), eventBus: EventBus(), userActivity: activity, diagnostics: log.append, clipboardChanges: changes),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),
             applicationResolver: Self.catalog, system: .mac, timeSource: time.source)

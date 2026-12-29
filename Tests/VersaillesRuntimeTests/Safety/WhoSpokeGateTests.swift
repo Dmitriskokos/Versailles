@@ -21,7 +21,7 @@ struct WhoSpokeGateTests {
         let snapshot = AccessibilitySnapshot(app: mail, windowTitle: "Entrada", elements: [button], capturedAt: Date(),
                                              focusedElement: isLine ? button.id : nil)
         let action = try #require(Action(line: isLine ? step : "click @b"))
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         return await gate.evaluate(
             step: ActionStep(id: UUID(), action: action, origin: origin),
             context: StepGateContext(snapshot: snapshot, focusedApp: mail, screenTextInPrompt: origin == .planner,
@@ -139,7 +139,7 @@ struct WindowDragGateTests {
         context.resolvedElement = elements.first { $0.id.rawValue == start }
         context.dragStartElementID = start.map { ElementID(rawValue: $0) }
         context.screens = screens
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), system: .mac)
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), system: .mac)
         return await gate.evaluate(step: ActionStep(id: UUID(), action: .drag(from: from, to: to), origin: .planner), context: context) == .allow
     }
 
@@ -172,7 +172,7 @@ struct TerminalAsToldGateTests {
     private init(system: HostSystem, asks: Set<ConfirmationCategory> = [], asksWithoutShortcut: Bool = true, memory: RequestLedger = RequestLedger()) {
         self.system = system
         let preferences = ConfirmationPreferences(asksBefore: asks, asksWithoutShortcut: asksWithoutShortcut)
-        gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(preferences), system: system, requestLedger: memory)
+        gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(preferences), system: system, requestLedger: memory)
     }
 
     private func decide(_ action: Action, _ said: String, turn: UUID = UUID(), origin: ActionOrigin = .planner,

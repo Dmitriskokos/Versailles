@@ -16,7 +16,7 @@ struct WindowOfATerminalLoopTests {
 
     /// What the gate said of each step of one turn, everything being approved.
     private static func decisions(_ actions: [Action], origin: ActionOrigin) async -> [String] {
-        let decisions = Decisions(), gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let decisions = Decisions(), gate = SafetyStepGate.forTests()
         let harness = LoopTestHarness(
             observer: FakeObserver(),
             router: FakeTurnRouter { _, _ in .local(steps: actions.map { LoopTestFixtures.step($0, origin: origin) }, spokenReply: nil) },

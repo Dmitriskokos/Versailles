@@ -466,7 +466,7 @@ struct VideoSession {
                                       plannerPromptBuilder: PlannerPromptBuilder(configuration: .init(isWindows: system == .windows, isLinux: system == .linux)))
         engine.answerLanguages = languages
         let steps = (model ?? []).map { PlannedStep.action(LoopTestFixtures.step($0)) } + [.control(.done)]
-        let router = Router(app: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+        let router = Router(app: InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { _ in }),
                             model: model == nil ? nil : steps, asked: asked)
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(

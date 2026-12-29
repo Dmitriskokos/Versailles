@@ -110,7 +110,7 @@ struct WhatGoesWithTheButtonTests {
             let screen = StepScreen.page([Self.post([StepScreen.button("go", name, at: 0, 250)] + more)])
             var step = ActionStep(id: UUID(), action: Self.press, origin: .fastPath)
             step.opensAReply = true
-            return await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, context: StepGateContext(
+            return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, context: StepGateContext(
                 snapshot: screen.snapshot, focusedApp: screen.app, screenTextInPrompt: false, url: URL(string: "https://site.example/inicio"),
                 userRequestText: said, speaker: .caller, isWebPage: true))
         }
