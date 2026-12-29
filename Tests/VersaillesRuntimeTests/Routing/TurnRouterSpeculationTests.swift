@@ -89,6 +89,12 @@ struct TurnRouterSpeculationTests {
         }
         #expect(!request.messages.isEmpty)
         #expect(request.messages.first?.role == .system)
+        let prompt = request.messages.flatMap(\.content).compactMap { part -> String? in
+            if case let .text(text) = part { return text }
+            return nil
+        }.joined(separator: "\n")
+        #expect(prompt.contains("organiza minha caixa de ent"))
+        #expect(prompt.contains("@e12 button \"Enviar\""))
     }
 
     @Test func speculationRespectsConfiguredFractions() {

@@ -108,7 +108,7 @@ struct AppMentionTests {
         #expect(composer.mentions == [safari])
     }
 
-    @Test func onlyTaggedApplicationReachesPlannerAndDecisionModelsNeverTheCatalog() {
+    @Test func onlyTaggedApplicationReachesPlannerAndDecisionModelsNeverTheCatalog() async throws {
         let ardia = InstalledApp(displayName: "Ardia", bundleID: "com.ardia.app", path: "/Applications/Ardia.app")
         let secretApps = [
             InstalledApp(displayName: "SentinelPrivateVault", bundleID: "com.example.vault", path: "/Applications/SentinelPrivateVault.app"),
@@ -170,6 +170,63 @@ struct AppMentionTests {
         for secret in secretApps {
             #expect(!decisionText.contains(secret.displayName), "Decision leaked unchosen app \(secret.displayName)")
             #expect(!decisionText.contains(secret.bundleID), "Decision leaked unchosen bundle \(secret.bundleID)")
+        }
+
+        let decisionProvider = FakeDecisionProvider(answers: [
+            "addressed": .noul(0.99),
+            "route": .choice(key: "agent_task", scores: ["agent_task": 0.9]),
+        ])
+        let generator = FakeGeneratorProvider(events: [
+            .textDelta("press escape\n"),
+            .finished(GenerationUsage(model: "fake", total: .zero)),
+        ])
+        let router = TurnRouterEngine(
+            fastPath: FastPathEngine(appResolver: catalog),
+            decisionProvider: decisionProvider,
+            generator: generator
+        )
+        let routedTranscript = Transcript(
+            id: UUID(),
+            text: "clica no primeiro resultado",
+            isFinal: true,
+            locale: "pt-BR",
+            startedAt: now,
+            updatedAt: now,
+            providerID: "keyboard",
+            mentionedApplications: [MentionedApplication(bundleID: chosen.bundleID, displayName: chosen.displayName)]
+        )
+        let routed = try await router.route(
+            transcript: routedTranscript, snapshot: OrdinalFixtures.resultList(adFirst: true), screenImage: nil,
+            context: RouterSessionContext(sessionOpen: true), speculated: nil
+        )
+        if case let .planned(stream, _) = routed { for try await _ in stream {} }
+        let decisionRequests = await decisionProvider.recordedRequests()
+        #expect(!decisionRequests.isEmpty)
+        for request in decisionRequests {
+            let text = request.evidence.compactMap { item -> String? in
+                if case let .text(value) = item.value { return "\(item.key)=\(value)" }
+                return nil
+            }.joined(separator: "\n")
+            #expect(text.contains("Ardia"))
+            #expect(text.contains("com.ardia.app"))
+            for secret in secretApps {
+                #expect(!text.contains(secret.displayName), "Routed decision leaked \(secret.displayName)")
+                #expect(!text.contains(secret.bundleID), "Routed decision leaked \(secret.bundleID)")
+            }
+        }
+        let plannerRequests = generator.recordedRequests()
+        #expect(!plannerRequests.isEmpty)
+        for request in plannerRequests {
+            let text = request.messages.flatMap(\.content).compactMap { part -> String? in
+                if case let .text(value) = part { return value }
+                return nil
+            }.joined(separator: "\n")
+            #expect(text.contains("Ardia"))
+            #expect(text.contains("com.ardia.app"))
+            for secret in secretApps {
+                #expect(!text.contains(secret.displayName), "Routed planner leaked \(secret.displayName)")
+                #expect(!text.contains(secret.bundleID), "Routed planner leaked \(secret.bundleID)")
+            }
         }
     }
 

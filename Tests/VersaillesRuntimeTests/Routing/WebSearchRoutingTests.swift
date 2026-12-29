@@ -283,6 +283,9 @@ struct WebSearchRoutingTests {
         "pesquisa o endereço do museu", "pesquisa como chegar no aeroporto", "pesquisa que horas abre o mercado",
         "search for restaurants near me", "search for the weather in Porto", "pesquisa vulcões na internet", "procura vulcões na web",
         "pesquisa vulcões no navegador", "search the web for volcanoes", "googla vulcões",
+        "pesquisa telefone da farmácia", "pesquisa qual o telefone da farmácia", "pesquisa como chegar em Olinda", "pesquisa a previsão do tempo em Recife",
+        "pesquisa se vai chover amanhã", "pesquisa Detran horário de funcionamento", "search for weather in Porto",
+        "search for the weather tomorrow", "search for Porto weather", "search for coffee near me", "search for the library opening hours", "search for where is Bariloche",
     ])
     func theWebSaidOrWhatNoSiteHasGoesToTheWeb(_ said: String) async throws {
         for title in ["Vulcão – Wikipédia, a enciclopédia livre", "Início - YouTube"] {

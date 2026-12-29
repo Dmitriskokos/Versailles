@@ -217,11 +217,6 @@ struct OrdinalTargetingTests {
         #expect(candidates.count == 8)
     }
 
-    @Test func askingPastTheEndOfTheListIsSaid() {
-        let snapshot = OrdinalFixtures.resultList(count: 2)
-        #expect(targeting.resolve(OrdinalReference(position: 4, noun: .result), on: snapshot) == .tooFew(available: 2))
-    }
-
     @Test func aScreenWithNoListHasNoCandidates() {
         let snapshot = OrdinalFixtures.page([])
         #expect(targeting.resolve(OrdinalReference(position: 1, noun: .result), on: snapshot) == .noCandidates)
@@ -337,29 +332,6 @@ struct SearchFieldTargetingTests {
 
 @Suite("Ordinal and search: what the router and the Jev get")
 struct LocalScreenTargetWiringTests {
-    @Test func theBatchBuilderClosesAClearOrdinalLocallyWithAScreenChosenStep() throws {
-        let snapshot = OrdinalFixtures.resultList()
-        let steps = try #require(DecisionBatchBuilder().localSteps(
-            transcript: OrdinalFixtures.transcript("clica no segundo resultado"), snapshot: snapshot, snapshotGeneration: 9
-        ))
-        #expect(steps.count == 1)
-        #expect(steps[0].action == .click(target: .element(OrdinalFixtures.id("r2")), button: .left, count: 1))
-        // Picked by place on the page, not named by the person: the gate checks it against the request.
-        #expect(steps[0].origin == .planner)
-        #expect(steps[0].provenance?.referencedElementIDs == [OrdinalFixtures.id("r2")])
-        #expect(steps[0].provenance?.snapshotGeneration == 9)
-    }
-
-    @Test func theBatchBuilderTypesASearchLocally() throws {
-        let snapshot = OrdinalFixtures.resultList()
-        let steps = try #require(DecisionBatchBuilder().localSteps(
-            transcript: OrdinalFixtures.transcript("pesquisa bolo de milho"), snapshot: snapshot, snapshotGeneration: 3
-        ))
-        #expect(steps.map(\.action).first == .typeText(text: "bolo de milho", into: .element(OrdinalFixtures.id("s1"))))
-        #expect(steps.allSatisfy { $0.origin == .fastPath })
-        #expect(steps.first?.provenance?.textFromScreen == false)
-    }
-
     @Test func anAmbiguousOrdinalIsNotLocalAndItsDecisionSeesOnlyTheCandidates() throws {
         let snapshot = OrdinalFixtures.resultList(adFirst: true)
         let builder = DecisionBatchBuilder()

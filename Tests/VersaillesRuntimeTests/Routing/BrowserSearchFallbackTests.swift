@@ -58,15 +58,33 @@ struct BrowserSearchFallbackTests {
     @Test(arguments: ["clica no botão azul", "pesquisa receita e depois abre o primeiro", "pesquisa"])
     func anythingThatIsNotAClearSearchKeepsTheOldAnswer(_ text: String) async throws {
         let decision = try await route(text, snapshot: nil)
-        if case let .steps(steps, _, _) = decision, steps.first?.rationale == SearchSites.browserSearchRationale {
-            Issue.record("\(text) must not open a browser search")
+        if text == "pesquisa receita e depois abre o primeiro" {
+            guard case let .steps(steps, _, route) = decision else {
+                Issue.record("\(text): expected the old local search-then-order answer, got \(decision)")
+                return
+            }
+            #expect(route == .local)
+            #expect(steps.count == 1)
+            #expect(steps.first?.action == .openURL(URL(string: "https://www.google.com/search?q=receita")!))
+            #expect(steps.first?.rationale != SearchSites.browserSearchRationale)
+        } else {
+            guard case let .unableToDecide(message, _) = decision else {
+                Issue.record("\(text): expected the old no-screen answer, got \(decision)")
+                return
+            }
+            #expect(message == SpokenMessages.noScreenToPlan(), "\(text)")
         }
     }
 
     @Test func anAppWithASearchFieldKeepsItsOwnSearch() async throws {
         let decision = try await route("pesquisa receita de bolo", snapshot: OrdinalFixtures.inAnApp(OrdinalFixtures.resultList()))
-        if case let .steps(steps, _, _) = decision, steps.first?.rationale == SearchSites.browserSearchRationale {
-            Issue.record("a readable window keeps its own search")
+        guard case let .steps(steps, _, route) = decision else {
+            Issue.record("expected a local search step, got \(decision)")
+            return
         }
+        #expect(route == .local)
+        #expect(steps.count == 2)
+        #expect(steps.first?.action == .typeText(text: "receita de bolo", into: .element(OrdinalFixtures.id("s1"))))
+        #expect(steps.first?.rationale != SearchSites.browserSearchRationale)
     }
 }

@@ -2,11 +2,12 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesProviders
+import VersaillesTestSupport
 @testable import VersaillesRuntime
 
 @Suite("InstalledAppPrivacy")
 struct InstalledAppPrivacyTests {
-    @Test func plannerPromptNeverContainsFullInstalledAppList() throws {
+    @Test func plannerPromptNeverContainsFullInstalledAppList() async throws {
         let chosen = InstalledApp(
             displayName: "Google Chrome",
             bundleID: "com.google.Chrome",
@@ -83,6 +84,34 @@ struct InstalledAppPrivacyTests {
         #expect(fullPromptText.contains("<user>\nabre o chrome\n</user>"))
         for secretApp in unchosenNames {
             #expect(!fullPromptText.contains(secretApp), "Prompt leaked unchosen app: \(secretApp)")
+        }
+
+        let generator = FakeGeneratorProvider(events: [
+            .textDelta("press escape\n"),
+            .finished(GenerationUsage(model: "fake", total: .zero)),
+        ])
+        let router = TurnRouterEngine(
+            fastPath: FastPathEngine(appResolver: catalog),
+            generator: generator
+        )
+        let routedTranscript = Transcript(
+            id: UUID(), text: "organiza minhas notas", isFinal: true, locale: "pt-BR",
+            startedAt: now, updatedAt: now, providerID: "test"
+        )
+        let routed = try await router.route(
+            transcript: routedTranscript, snapshot: snapshot, screenImage: nil,
+            context: RouterSessionContext(sessionOpen: true, actionHistory: chosenHistory), speculated: nil
+        )
+        if case let .planned(stream, _) = routed { for try await _ in stream {} }
+        let captured = generator.recordedRequests()
+        #expect(captured.count == 1)
+        let routedPromptText = captured.flatMap(\.messages).flatMap(\.content).compactMap { part -> String? in
+            if case let .text(text) = part { return text }
+            return nil
+        }.joined(separator: "\n")
+        #expect(routedPromptText.contains("Google Chrome"))
+        for secretApp in unchosenNames {
+            #expect(!routedPromptText.contains(secretApp), "Router prompt leaked unchosen app: \(secretApp)")
         }
     }
 }
