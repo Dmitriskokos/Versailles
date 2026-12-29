@@ -590,6 +590,8 @@ public actor SessionCoordinator {
     private var heldAnswerSince: ContinuousClock.Instant?
     /// The words the running turn began with.
     private var turnRequest: (transcript: Transcript, generation: UInt64)?
+    /// The generation whose state the turn zeroed; nil before any turn was prepared.
+    private var turnStateGeneration: UInt64?
     /// A panel's own microphone is open for what the person is saying.
     private var isPanelListening = false
     /// The microphone of an answer that already came, on its way to being closed. The step does not wait for it.
@@ -1451,8 +1453,9 @@ public actor SessionCoordinator {
         warmUpTask = nil
 
         let interruptedGeneration = activeTurnGeneration
+        let interruptedTurnID = activeTurnID
         activeTurnGeneration &+= 1
-        if Self.isPersonStop(source) {
+        if Self.isPersonStop(source), let interruptedTurnID, !finishedTurnIDs.contains(interruptedTurnID) {
             rememberStoppedTurn(generation: interruptedGeneration)
         }
         let stoppedGeneration = interruptedGeneration &+ 1
@@ -1462,7 +1465,7 @@ public actor SessionCoordinator {
         pendingPreparedRoute = nil
         turnItemText = nil
         Task { [router = dependencies.router] in await router.cancelSpeculation() }
-        let capturedTurnID = activeTurnID
+        let capturedTurnID = interruptedTurnID
         activeTurnClock?.isStopped = true
         let taskToCancel = activeTurnTask
         activeTurnTask = nil
@@ -3601,8 +3604,6 @@ public actor SessionCoordinator {
         // Only the request right before may be taken back. The rest of its own sentence is not another one.
         if spoken == nil, !transcript.continuesLastAction { dependencies.recentRequest.note(opened: nil, at: timeSource.now()) }
         defer { keepSpokenPart(of: transcript, generation: generation) }
-        // The next request goes on with the stopped one's memory if it is kept in time (`stoppedMemoryWait`).
-        await waitForStoppedMemory()
         forgetTheLastTurn(for: transcript, continuedQuestion: continuedQuestion, pausesPlayer: pausesPlayer)
         turnCreatedItemApplication = createdItemApplication ?? turnItem.flatMap { $0.isLost ? nil : $0.application }
         // M17: the request this turn serves is the one the question was about, answered now.
@@ -3647,6 +3648,7 @@ public actor SessionCoordinator {
         }
         typedIntoHiddenFields.reset()
         turnScenes.removeAll()
+        turnStateGeneration = generation
 
         // Nobody said that these are for the assistant: only the model takes them (`executePlannerLoop`), and nothing here answers them.
         // Until it does nothing says that there is a request: an answer being read stays, and the open window is not renewed. For any
@@ -4436,12 +4438,18 @@ public actor SessionCoordinator {
     }
 
     /// How long a new request waits for a stopped turn's memory before going on without it.
-    private static let stoppedMemoryWait = Duration.milliseconds(300)
+    private static let stoppedMemoryWait = Duration.milliseconds(100)
 
     /// Takes, synchronously, what a stopped request was made of and finishes keeping it off the stop path.
     private func rememberStoppedTurn(generation: UInt64) {
-        guard !turnIsSmallTalk, let request = turnRequest, request.generation == generation else { return }
+        guard let request = turnRequest, request.generation == generation else { return }
         let conversation = dependencies.recentRequest.conversation, now = timeSource.now()
+        guard turnStateGeneration == generation else {
+            // Nothing was read by it yet: keep nothing.
+            conversation.forgetWhatWasSaid()
+            return
+        }
+        guard !turnIsSmallTalk else { return }
         // With a local last step the screen after it is still to come: the place is the one it acted on, or the app it opened.
         let screen = currentObservation ?? turnActedOn, app = screen?.snapshot.app ?? turnOpenedApplication
         let isPrivate = screen.map(Self.isPrivate) ?? Self.isPrivate(app)
@@ -4659,6 +4667,14 @@ public actor SessionCoordinator {
         // The picture is of the whole display, and what is beside the window in front was looked at by nobody. For words in doubt the list
         // of that window is enough to tell whom they are for; once they are taken, the next rounds see what those of any request do.
         let pictured = transcript.goesOn == .perhaps ? nil : observation
+        // The next request goes on with the stopped one's memory if it is kept in time (`stoppedMemoryWait`), with the screen
+        // already read so both happen together. The wait is only here, before the first routing.
+        await waitForStoppedMemory()
+        try Task.checkCancellation()
+        guard canContinueGeneration(generation) else { return nil }
+        let stoppedEarlier = dependencies.recentRequest.conversation.exchanges(now: timeSource.now())
+            .filter { $0.wasStopped && !turnEarlier.contains($0) }
+        turnEarlier.append(contentsOf: stoppedEarlier)
         var routingContext = RoutingContext(
             snapshot: typedIntoHiddenFields.annotating(observation.snapshot),
             screenImage: pictured?.image,

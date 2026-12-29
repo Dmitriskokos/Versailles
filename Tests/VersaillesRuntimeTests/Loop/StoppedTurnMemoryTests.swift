@@ -108,6 +108,8 @@ struct StoppedTurnMemoryTests {
         await harness.coordinator.interrupt(source: source)
         write.finish()
         await turn.value
+        let memory = await harness.coordinator.stoppedMemory
+        await memory?.value
         await harness.coordinator.stop()
         return (recent, time, snapshot)
     }
@@ -342,15 +344,18 @@ struct StoppedTurnMemoryTests {
     private actor SlowPage: StepGateContextEnrichmentProvider {
         let flows: Set<SensitiveFlow>
         let latch: LoopLatch
+        private var holding: Bool
         private(set) var looks = 0
 
-        init(flows: Set<SensitiveFlow> = [], heldBy latch: LoopLatch = LoopLatch()) {
-            (self.flows, self.latch) = (flows, latch)
+        init(flows: Set<SensitiveFlow> = [], heldBy latch: LoopLatch = LoopLatch(), holding: Bool = true) {
+            (self.flows, self.latch, self.holding) = (flows, latch, holding)
         }
+
+        func hold(_ holding: Bool) { self.holding = holding }
 
         func enrichment(for step: ActionStep, snapshot: AccessibilitySnapshot?) async -> StepGateContextEnrichment {
             looks += 1
-            await latch.enterAndWait()
+            if holding { await latch.enterAndWait() }
             return StepGateContextEnrichment(sensitiveFlows: flows)
         }
     }
@@ -427,7 +432,7 @@ struct StoppedTurnMemoryTests {
         #expect(await waitUntil(timeout: .seconds(5)) { await harness.coordinator.state == .interrupted })
 
         let newTurn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("pedido novo")) }
-        let routedNew = await harness.time.advanceUntil(within: .milliseconds(300), timeout: .seconds(5)) {
+        let routedNew = await harness.time.advanceUntil(within: .milliseconds(100), timeout: .seconds(5)) {
             await router.routedTranscripts.contains { $0.text == "pedido novo" }
         }
         await latch.open()
@@ -504,7 +509,7 @@ struct StoppedTurnMemoryTests {
         await oldTurn.value
 
         let next = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("não, era a do lado")) }
-        #expect(await harness.time.advanceUntil(within: .milliseconds(300), timeout: .seconds(5)) {
+        #expect(await harness.time.advanceUntil(within: .milliseconds(100), timeout: .seconds(5)) {
             await router.routedTranscripts.contains { $0.text == "não, era a do lado" }
         })
         let earlier = await router.routedContexts.last?.earlier ?? []
@@ -513,6 +518,172 @@ struct StoppedTurnMemoryTests {
         await next.value
         await harness.coordinator.stop()
     }
+
+    @Test func stopWhileTheFinishedNoticeSpeaksKeepsOneMemoryWithoutWasStopped() async {
+        let time = ManualTimeSource()
+        let recent = RecentRequest()
+        let snapshot = makeSnapshot()
+        let voice = FakeVoiceIO(speakDelay: .seconds(5), waitClock: time.source)
+        let (stream, write) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(routeHandler: { _, _ in .planner(stream: stream) })
+        var configuration = SessionCoordinatorConfiguration(
+            turnTimeLimit: .milliseconds(90),
+            interruptedDisplayDuration: .milliseconds(100)
+        )
+        configuration.speakReplies = true
+        let harness = LoopTestHarness(
+            time: time,
+            observer: FakeObserver(snapshot: snapshot),
+            router: router,
+            voice: voice,
+            configuration: configuration,
+            recentRequest: recent
+        )
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("tarefa demorada")) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await router.routedContexts.count == 1 })
+        time.advance(by: .milliseconds(100))
+        let notice = appText("Atingi o limite de tempo deste turno.", "I reached the time limit for this request.")
+        #expect(await waitUntil(timeout: .seconds(5)) { await voice.spokenTexts.contains(notice) })
+        await harness.coordinator.interrupt(source: .escapeKey)
+        write.finish()
+        await turn.value
+        await harness.coordinator.stop()
+        let exchanges = recent.conversation.exchanges(now: time.source.now())
+        #expect(exchanges.count == 1)
+        #expect(exchanges.first?.wasStopped == false)
+    }
+
+    @Test func stoppedBeforeReadingDoesNotCarryFirstRequestStep() async throws {
+        let opened = AppRef(bundleID: "com.example.Contas", name: "Contas", pid: 7)
+        let maps = AppRef(bundleID: "com.example.Mapas", name: "Mapas", pid: 8)
+        let applications = HeldQuitApplications(opened: opened, maps: maps)
+        let time = ManualTimeSource()
+        let recent = RecentRequest()
+        let snapshot = makeSnapshot()
+        let openStep = LoopTestFixtures.step(.openApplication(name: "Contas"), origin: .fastPath)
+        let router = FakeTurnRouter(routeHandler: { transcript, _ in
+            transcript.text.contains("Mapas") ? .local(steps: [], spokenReply: nil) : .local(steps: [openStep], spokenReply: nil)
+        })
+        let executor = FakeStepExecutor { executed in
+            var result = ActionExecutionResult(step: executed, outcome: .success, duration: .zero, effectApplied: true)
+            (result.openedApplication, result.openedApplicationWasRunning) = (opened, false)
+            return result
+        }
+        let coordinator = SessionCoordinator(
+            dependencies: SessionCoordinator.Dependencies(
+                router: router,
+                gate: FakeStepGate(),
+                executor: executor,
+                observer: FakeObserver(snapshot: snapshot),
+                voice: FakeVoiceIO(),
+                overlay: LoopFakeOverlay(),
+                journal: ActionJournal(),
+                eventBus: EventBus(),
+                recentRequest: recent,
+                applications: applications
+            ),
+            applicationResolver: InstalledApplications(),
+            system: .mac,
+            timeSource: time.source
+        )
+        await coordinator.start()
+        await coordinator.runTurn(transcript: LoopTestFixtures.asked("abre o Contas"))
+        #expect(await executor.executedSteps.count == 1)
+        let second = Task { await coordinator.runTurn(transcript: LoopTestFixtures.asked("não, o Mapas")) }
+        #expect(await applications.quitEntered.waitUntilEntered())
+        await coordinator.interrupt(source: .shortcut)
+        await applications.quitEntered.open()
+        await second.value
+        await coordinator.stop()
+        let exchanges = recent.conversation.exchanges(now: time.source.now())
+        let secondExchange = exchanges.first { $0.said == "não, o Mapas" }
+        #expect(secondExchange?.told.contains { $0.contains("Contas") } != true)
+    }
+
+    @Test func newRequestDuringStoppedMemoryWaitKeepsItsState() async throws {
+        let time = ManualTimeSource()
+        let recent = RecentRequest()
+        let snapshot = makeSnapshot()
+        let pauseStep = LoopTestFixtures.step(.press(try KeyCombo(key: "media-play-pause")), origin: .fastPath)
+        let latch = LoopLatch()
+        let page = SlowPage(heldBy: latch, holding: false)
+        let (oldStream, oldWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(routeHandler: { transcript, _ in
+            transcript.text == "pedido parado" ? .planner(stream: oldStream) : .local(steps: [pauseStep], spokenReply: nil)
+        })
+        let executor = FakeStepExecutor { executed in
+            ActionExecutionResult(step: executed, outcome: .success, duration: .zero, effectApplied: true)
+        }
+        let harness = LoopTestHarness(
+            time: time,
+            observer: FakeObserver(snapshot: snapshot),
+            router: router,
+            executor: executor,
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .seconds(1000)),
+            recentRequest: recent,
+            gateContextEnrichmentProvider: page
+        )
+        await harness.coordinator.start()
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("pausa a música"))
+        #expect(await executor.executedSteps.count == 1)
+        let done = await harness.coordinator.lastTurnDid
+        await page.hold(true)
+        let stoppedTurn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("pedido parado")) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await router.routedTranscripts.contains { $0.text == "pedido parado" } })
+        let stopping = Task { await harness.coordinator.interrupt(source: .shortcut) }
+        #expect(await waitUntil(timeout: .seconds(5)) { await harness.coordinator.state == .interrupted })
+        oldWrite.finish()
+        await stopping.value
+        await stoppedTurn.value
+
+        let waitingRequest = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("pedido do meio")) }
+        await time.waitForSleepers(2)
+        await harness.coordinator.goesOn(with: done)
+        let events = await EventCollector(bus: harness.eventBus)
+        var newTranscript = LoopTestFixtures.asked("pedido novo")
+        newTranscript.continuesLastAction = true
+        let newRequest = Task { await harness.coordinator.runTurn(transcript: newTranscript) }
+        #expect(await events.waitFor { events in
+            events.contains { event in
+                if case let .transcript(transcript) = event { transcript.text == "pedido novo" } else { false }
+            }
+        })
+        await latch.open()
+        await waitingRequest.value
+        await newRequest.value
+        #expect(await executor.executedSteps.count == 1)
+        await harness.coordinator.stop()
+    }
+}
+
+private struct InstalledApplications: FastPathApplicationResolving {
+    func knownSite(named name: String) -> URL? { nil }
+
+    func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
+
+    func resolveExactApplication(named name: String) -> FastPathApplication? {
+        ["Contas", "Mapas"].first { TextNormalizer.normalize($0) == TextNormalizer.normalize(name) }
+            .map { FastPathApplication(displayName: $0, bundleID: "com.example.\($0)") }
+    }
+}
+
+private final class HeldQuitApplications: ApplicationController, @unchecked Sendable {
+    let quitEntered = LoopLatch()
+    private let opened: AppRef
+    private let maps: AppRef
+
+    init(opened: AppRef, maps: AppRef) {
+        (self.opened, self.maps) = (opened, maps)
+    }
+
+    func open(application: String) async throws -> AppRef { opened }
+    func open(url: URL) async throws {}
+    func activate(_ app: AppRef) async throws {}
+    func quit(_ app: AppRef, launchedSince start: Date) async throws { await quitEntered.enterAndWait() }
+    func runningApplications() async throws -> [AppRef] { [LoopTestFixtures.sampleApp, opened, maps] }
+    func open(url: URL, with application: AppRef) async throws {}
+    func perform(_ command: WindowsCommand, in application: AppRef) async throws {}
 }
 
 private extension ActionJournal {
