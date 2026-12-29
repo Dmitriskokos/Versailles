@@ -167,13 +167,24 @@ private actor Silent: Overlay {
 private final class Pause: @unchecked Sendable {
     private let entered: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation)
     private let release: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation)
+    private let lock = NSLock()
+    private var armed: Bool
 
-    init() {
+    init(armed: Bool = true) {
+        self.armed = armed
         entered = AsyncStream.makeStream(of: Void.self)
         release = AsyncStream.makeStream(of: Void.self)
     }
 
+    func arm() { lock.withLock { armed = true } }
+
     func pause() async {
+        let shouldWait = lock.withLock { () -> Bool in
+            guard armed else { return false }
+            armed = false
+            return true
+        }
+        guard shouldWait else { return }
         entered.continuation.yield(())
         var iterator = release.stream.makeAsyncIterator()
         _ = await iterator.next()
@@ -243,13 +254,16 @@ struct WindowsRequestsInLineTests {
         private let hearing: Task<Void, Never>
 
         /// `keepsTheMicrophone`: at a stop in words, as with the conversation open. Without it the stop closes it.
-        init(keepsTheMicrophone: Bool = true, onHostTime: (@Sendable () -> Void)? = nil, hears: Bool = true) async {
+        init(keepsTheMicrophone: Bool = true, onHostTime: (@Sendable () -> Void)? = nil, hears: Bool = true,
+             peekVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)? = nil,
+             confirmPresent: (@Sendable () async -> Bool)? = nil) async {
             let voice = CalledVoiceIO(microphone)
             let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
             let session = SessionCoordinator(
                 dependencies: .init(router: requests, gate: AsksToOpen(), executor: steps, observer: Desktop(), voice: voice, overlay: overlay,
                                     journal: ActionJournal(), eventBus: EventBus(), userActivity: activity,
-                                    hostTime: { [time] in onHostTime?(); return time.host },
+                                    peekVoice: peekVoice, hostTime: { [time] in onHostTime?(); return time.host },
+                                    confirmPresent: confirmPresent,
                                     keepsMicrophoneOnVoiceStop: { keepsTheMicrophone }),
                 configuration: .init(confirmationTimeout: .seconds(3600), silentMode: true), system: .windows,
                 timeSource: time.source)
@@ -357,6 +371,122 @@ struct WindowsRequestsInLineTests {
         bench.microphone.say(stop)
         bench.microphone.say(Self.last)
         #expect(await bench.ends(with: Self.last) == [Self.last])
+        await bench.end()
+    }
+
+    /// The stop goes whole to the session, and the next request is already in the line when the session stops:
+    /// the same clock tick never makes it part of what the stop took.
+    @Test(arguments: [true, false])
+    func aRequestInLineWhenTheStopReachesTheSessionStillRuns(keepsTheMicrophone: Bool) async {
+        let bench = await Bench(keepsTheMicrophone: keepsTheMicrophone, hears: false)
+        await bench.requests.hold(Self.first)
+        let now = Date()
+        await bench.session.handleTranscript(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                        providerID: "teste", origin: .typed))
+        await bench.requests.waitUntilAsked(count: 1)
+        let moment = Date()
+        let stop = Transcript(id: UUID(), text: "pare já entendi", isFinal: true, locale: "pt-BR", startedAt: moment, updatedAt: moment,
+                              providerID: "teste", origin: .shortcut)
+        let last = Transcript(id: UUID(), text: Self.last, isFinal: true, locale: "pt-BR", startedAt: moment, updatedAt: moment,
+                              providerID: "teste", conversation: .silence)
+        #expect(await bench.live.takes(stop, soundPlaying: false, saidTo: nil) == false)
+        #expect(await bench.live.takes(last, soundPlaying: false, saidTo: nil) == true)
+        await bench.session.handleVoiceEvent(.transcript(stop))
+        await bench.live.handedOver(stop.id)
+        await pollWhile { await !bench.requests.done.contains(Self.last) }
+        #expect(await bench.requests.done.contains(Self.last))
+        await bench.end()
+    }
+
+    /// A final said before the stop stays stopped even when the stop was seen before it got here.
+    @Test func aFinalSaidBeforeASeenStopIsTaken() async {
+        let pause = Pause()
+        let bench = await Bench(keepsTheMicrophone: false, hears: false)
+        await MainActor.run { bench.live.endsUtterance = { await pause.pause() } }
+        await bench.requests.hold(Self.first)
+        let now = Date()
+        await bench.session.handleTranscript(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                        providerID: "teste", origin: .typed))
+        await bench.requests.waitUntilAsked(count: 1)
+        let moment = Date()
+        let stop = Transcript(id: UUID(), text: "pare já entendi", isFinal: true, locale: "pt-BR", startedAt: moment, updatedAt: moment,
+                              providerID: "teste", origin: .shortcut)
+        let before = Transcript(id: UUID(), text: Self.last, isFinal: true, locale: "pt-BR",
+                                startedAt: moment.addingTimeInterval(-1), updatedAt: moment.addingTimeInterval(-1),
+                                providerID: "teste", conversation: .silence)
+        #expect(await bench.live.takes(stop, soundPlaying: false, saidTo: nil) == false)
+        let taking = Task { @MainActor in await bench.live.takes(before, soundPlaying: false, saidTo: nil) }
+        await pause.waitUntilEntered()
+        await bench.session.interrupt(source: .voice, keepsMicrophone: false, saidAt: moment)
+        pause.letGo()
+        #expect(await taking.value == true, "what was said before the stop never runs")
+        await bench.end()
+    }
+
+    /// The request left the queue and waits for its verdict: a closed microphone does not throw it away.
+    @Test func aRequestWaitingForItsVerdictSurvivesTheMicrophoneClosing() async {
+        let pause = Pause()
+        let bench = await Bench(keepsTheMicrophone: false, hears: false,
+                                peekVoice: { _, _, _ in await pause.pause(); return nil })
+        await bench.live.opened(runsEarly: true, held: false)
+        let now = Date()
+        var partial = Transcript(id: UUID(), text: Self.last, isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                 providerID: "teste", origin: .shortcut)
+        partial.wordTimes = [100, 200]
+        await MainActor.run { bench.live.live.hear(partial) }
+        let final = Transcript(id: UUID(), text: Self.last, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "teste")
+        await MainActor.run {
+            bench.live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(final), detail: Self.last, clause: .other)])
+        }
+        await pause.waitUntilEntered()
+        await bench.live.closed()
+        pause.letGo()
+        await bench.requests.waitUntilDone(Self.last)
+        #expect(await bench.requests.done == [Self.last])
+        await bench.end()
+    }
+
+    /// The request is out of the queue and in the session, which has not left listening: a closed microphone does not throw it away.
+    @Test func aRequestStartingInTheSessionSurvivesTheMicrophoneClosing() async {
+        let pause = Pause(armed: false)
+        let bench = await Bench(keepsTheMicrophone: false, hears: false,
+                                confirmPresent: { await pause.pause(); return true })
+        pause.arm()
+        let now = Date()
+        let final = Transcript(id: UUID(), text: Self.last, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "teste")
+        await MainActor.run {
+            bench.live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(final), detail: Self.last, clause: .other)])
+        }
+        await pause.waitUntilEntered()
+        #expect(await MainActor.run { bench.live.live.running?.text == Self.last && bench.live.live.starting == nil && bench.live.live.queue.isEmpty })
+        await bench.live.closed()
+        pause.letGo()
+        await bench.requests.waitUntilDone(Self.last)
+        #expect(await bench.requests.done == [Self.last])
+        await bench.end()
+    }
+
+    /// A final said after a stop this line saw is not stopped by it when the speech is given up while it waits.
+    @Test func aFinalSaidAfterASeenStopIsNotTaken() async {
+        let pause = Pause()
+        let bench = await Bench(keepsTheMicrophone: false, hears: false)
+        await MainActor.run { bench.live.endsUtterance = { await pause.pause() } }
+        await bench.requests.hold(Self.first)
+        let now = Date()
+        await bench.session.handleTranscript(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                        providerID: "teste", origin: .typed))
+        await bench.requests.waitUntilAsked(count: 1)
+        let moment = Date()
+        let stop = Transcript(id: UUID(), text: "pare já entendi", isFinal: true, locale: "pt-BR", startedAt: moment, updatedAt: moment,
+                              providerID: "teste", origin: .shortcut)
+        let last = Transcript(id: UUID(), text: Self.last, isFinal: true, locale: "pt-BR", startedAt: moment, updatedAt: moment,
+                              providerID: "teste", conversation: .silence)
+        #expect(await bench.live.takes(stop, soundPlaying: false, saidTo: nil) == false)
+        let taking = Task { @MainActor in await bench.live.takes(last, soundPlaying: false, saidTo: nil) }
+        await pause.waitUntilEntered()
+        await bench.session.interrupt(source: .voice, keepsMicrophone: false, saidAt: moment)
+        pause.letGo()
+        #expect(await taking.value == false, "a final said after the stop is not stopped by it")
         await bench.end()
     }
 

@@ -76,6 +76,9 @@ final class InvocationLiveSpeech {
     var takeover: (words: Transcript, turn: Task<Task<Void, Never>?, Never>)?
     /// A stop said in the middle of the speech, on its way to the session. Nothing queued starts before it arrives.
     private(set) var stopTask: Task<Void, Never>?
+    /// A stop this speech saw, and the requests said after it: the stop never takes them, even when both carry the same time.
+    private(set) var voiceStopAt: Date?
+    private var afterVoiceStop: Set<UUID> = []
     /// Left the queue, and the one before it still ends. Nil by then: it was given up.
     private(set) var starting: LiveSpeechRequest?
     /// The session ignored a clause said while holding: the end says so instead of closing as done.
@@ -169,6 +172,8 @@ final class InvocationLiveSpeech {
         stopTask = nil
         takeover = nil
         starting = nil
+        voiceStopAt = nil
+        afterVoiceStop.removeAll()
     }
 
     func stopWaitingForStability() {
@@ -331,11 +336,23 @@ final class InvocationLiveSpeech {
     /// or starting: a stop may have reached the session just before it began.
     @discardableResult
     func dropWhatWaits(saidUntil stop: Date = .distantFuture) -> Bool {
-        func isDropped(_ request: LiveSpeechRequest) -> Bool { Self.said(request).map { $0 <= stop } == true }
+        func isDropped(_ request: LiveSpeechRequest) -> Bool {
+            guard let said = Self.said(request) else { return false }
+            if said < stop { return true }
+            if said > stop { return false }
+            if voiceStopAt == stop, let id = Self.requestID(request), afterVoiceStop.contains(id) { return false }
+            return true
+        }
         let wasStarting = starting.map(isDropped) == true
         if wasStarting { starting = nil }
         queue.removeAll(where: isDropped)
         return wasStarting || running.map { $0.updatedAt <= stop } == true
+    }
+
+    /// A stop this speech saw is on its way: what comes after it is a new request, never what the stop takes.
+    func stopSeen(at moment: Date) {
+        voiceStopAt = moment
+        afterVoiceStop.removeAll()
     }
 
     /// Stopped by the hand, or by a word that did not come through here: who stops it wants everything quiet. What was said after the
@@ -393,6 +410,9 @@ final class InvocationLiveSpeech {
             case .deferred, .stop, .takeBack, .finalHandled, .corrected: break
             }
         }
+        if voiceStopAt != nil {
+            for request in incoming { if let id = Self.requestID(request) { afterVoiceStop.insert(id) } }
+        }
         queue.append(contentsOf: incoming)
         guard queueTask == nil else { return }
         queueTask = Task { [weak self] in
@@ -432,12 +452,15 @@ final class InvocationLiveSpeech {
                     needsFinalTurn = true
                     continue
                 }
+                // The request is out of the queue: a microphone closed meanwhile must not throw it away.
+                starting = request
                 if let verdict = verdicts.removeValue(forKey: transcript.id) {
                     // A fast command does not wait for it past a moment. A turn, which may go to the model and ask, waits for all of it.
                     let isFast = if case .immediate = request.kind { true } else { false }
                     let isTheComputers = await verdict.saysSo(within: isFast ? ComputerVerdict.fastLimit : nil)
                     guard !Task.isCancelled else { return }
                     if isTheComputers {
+                        starting = nil
                         ShortcutTrace.log("live: set aside, this computer played it kind=\(request.clause.rawValue)")
                         hasSetAsideTheComputers = true
                         if case .finalTurn = request.kind {
@@ -450,12 +473,14 @@ final class InvocationLiveSpeech {
                     }
                     if isFast { await coordinator.holdQuestions(of: transcript.id, for: verdict) }
                 }
+                guard !Task.isCancelled else { return }
+                // Stopped before it began.
+                guard starting != nil else { continue }
                 if case .finalTurn = request.kind { finalHandled = true }
                 // A clause said while held runs now, as a turn of its own: a local one at once, any other one
                 // routed by the session with its safety gate. One at a time, each on the screen the previous
                 // one left (the session reads it again at the start of every turn).
                 let early = Self.isEarlyClause(request)
-                starting = request
                 host.show(request.detail)
                 if hadEarlyAction { needsFinalTurn = true }
                 await host.makeWay(early: early)
@@ -487,7 +512,6 @@ final class InvocationLiveSpeech {
                 } else if case .clauseTurn = request.kind {
                     ShortcutTrace.log("live: dispatched turn kind=\(request.clause.rawValue)")
                 }
-                starting = nil
                 if early { transcripts.record(.clause, transcript.text) }
                 let began = ContinuousClock.now
                 actionFailed = false
@@ -554,6 +578,7 @@ final class InvocationLiveSpeech {
         let maybeTheVideos = host.isConversing && transcript.conversation == .playing && transcript.measured == nil
         let mine = opening
         running = transcript
+        starting = nil
         if case .finalTurn = request.kind, let created = createdItem {
             // The session may write straight into the note this utterance created (the direct-writing
             // direct writing), once it checks the app is still in front with an empty field.
@@ -608,6 +633,7 @@ final class InvocationLiveSpeech {
         host?.stopSaid()
         let previous = stopTask
         let keepsMicrophone = host?.actsOnPartials == true, moment = all ? said.updatedAt : .distantPast
+        stopSeen(at: moment)
         stopTask = Task { [coordinator] in
             await previous?.value
             await coordinator.stop(saidAt: moment, keepsMicrophone: keepsMicrophone)
@@ -668,6 +694,13 @@ final class InvocationLiveSpeech {
     private nonisolated static func said(_ request: LiveSpeechRequest) -> Date? {
         switch request.kind {
         case let .immediate(words), let .clauseTurn(words), let .finalTurn(words): words.updatedAt
+        case .deferred, .stop, .finalHandled, .corrected, .takeBack: nil
+        }
+    }
+
+    private nonisolated static func requestID(_ request: LiveSpeechRequest) -> UUID? {
+        switch request.kind {
+        case let .immediate(words), let .clauseTurn(words), let .finalTurn(words): words.id
         case .deferred, .stop, .finalHandled, .corrected, .takeBack: nil
         }
     }
