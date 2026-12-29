@@ -35,6 +35,17 @@ struct AnswerLayoutTests {
         #expect(AnswerLayout("Oi, Ana!\n\nTudo bem?", isComplete: true).lines == ["Oi, Ana!", "", "Tudo bem?"])
     }
 
+    @Test func visibleLinesKeepTheirOriginalPositionsAfterCorrections() {
+        let text = "  👋🏽 oi\n\n 👋🏽 oi\n4\n5\n6\n7"
+        let layout = AnswerLayout(text, isComplete: false)
+        #expect(layout.rows[0].characters == 2..<6)
+        #expect(layout.rows[2].characters == 9..<13)
+        #expect(layout.visibleRows(at: AnswerLayout.lineHeight / 2) == 0..<6)
+        #expect(layout.visibleRows(at: 2 * AnswerLayout.lineHeight) == 2..<7)
+        let edited = text.replacingOccurrences(of: "4", with: "café")
+        #expect(AnswerLayout(edited, isComplete: true, previous: layout) == AnswerLayout(edited, isComplete: true))
+    }
+
     @Test func itGrowsToFiveLinesAndThenScrolls() {
         let short = AnswerLayout("Camberra.", isComplete: true)
         #expect(short.size.height == 56 && !short.scrolls)
@@ -90,6 +101,31 @@ struct AnswerMotionTests {
         #expect(pieces.flatMap(\.range) == Array(0..<600))
         answer.write("Outro", isComplete: true, at: 6)
         #expect(answer.pieces(at: 6).map(\.range) == [0..<5])
+    }
+
+    @MainActor @Test func moreTextBelowTheFoldDoesNotRestartTheSpring() {
+        let answer = AnswerPresentation(from: .thinking, size: CGSize(width: 190, height: 56), fadesIn: false, reduced: false, at: 0)
+        let text = "A very wide first line\n2\n3\n4\n5\n6"
+        answer.write(text, isComplete: false, at: 0)
+        let deadline = answer.movingUntil
+        answer.settled = true
+        answer.write(text + "7", isComplete: false, at: 1)
+        #expect(answer.settled)
+        #expect(answer.movingUntil == deadline)
+        answer.scroll = answer.scrollLimit
+        answer.write(text + "78", isComplete: false, at: 2)
+        #expect(!answer.settled)
+        #expect(answer.movingUntil == 2 + AnswerPresentation.wordFade)
+    }
+
+    @MainActor @Test func writingTheSameTextAgainLeavesTheAnswerStill() {
+        let answer = AnswerPresentation(from: .thinking, size: CGSize(width: 190, height: 56), fadesIn: false, reduced: false, at: 0)
+        answer.write("Pronto", isComplete: false, at: 0)
+        answer.settled = true
+        answer.write("Pronto", isComplete: false, at: 1)
+        #expect(answer.settled)
+        answer.write("Pronto", isComplete: true, at: 2)
+        #expect(answer.isComplete && answer.settled)
     }
 
     @MainActor @Test func reducedMotionOnlyFades() {
