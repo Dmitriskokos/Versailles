@@ -175,4 +175,27 @@ struct AppWindowReturningTests {
         try await Self.returning(record).ensureWindow(of: Self.app, named: "Terminal")
         #expect(record.seen.isEmpty)
     }
+
+    @Test("A real window on another Space prevents treating an empty AX list as no window")
+    func windowOnAnotherSpaceCountsAsShown() {
+        let otherSpace: [[String: Any]] = [[
+            kCGWindowOwnerPID as String: pid_t(42),
+            kCGWindowLayer as String: 0,
+            kCGWindowBounds as String: ["X": 0, "Y": 0, "Width": 1280, "Height": 800],
+        ]]
+        let ignored: [[String: Any]] = [
+            [kCGWindowOwnerPID as String: pid_t(42), kCGWindowLayer as String: 25, kCGWindowBounds as String: ["X": 0, "Y": 0, "Width": 200, "Height": 24]],
+            [kCGWindowOwnerPID as String: pid_t(42), kCGWindowLayer as String: 0, kCGWindowBounds as String: ["X": 0, "Y": 0, "Width": 10, "Height": 10]],
+            [kCGWindowOwnerPID as String: pid_t(99), kCGWindowLayer as String: 0, kCGWindowBounds as String: ["X": 0, "Y": 0, "Width": 1280, "Height": 800]],
+        ]
+        #expect(AXAppWindows.interpret(axStatus: .success, minimizedFlags: [], otherSpaceWindow: {
+            AXAppWindows.hasRealWindow(for: 42, in: otherSpace)
+        }) == .shown)
+        #expect(AXAppWindows.interpret(axStatus: .success, minimizedFlags: [], otherSpaceWindow: {
+            AXAppWindows.hasRealWindow(for: 42, in: ignored)
+        }) == .none)
+        #expect(AXAppWindows.interpret(axStatus: .success, minimizedFlags: [], otherSpaceWindow: {
+            AXAppWindows.hasRealWindow(for: 42, in: nil)
+        }) == .unknown)
+    }
 }

@@ -29,13 +29,34 @@ enum AXAppWindows {
             AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized)
             return (minimized as? Bool) == true
         }
-        return interpret(axStatus: status, minimizedFlags: minimizedFlags)
+        return interpret(axStatus: status, minimizedFlags: minimizedFlags) {
+            hasRealWindow(for: pid, in: WindowList.allSpaces())
+        }
     }
 
-    static func interpret(axStatus: AXError, minimizedFlags: [Bool]?) -> Windows {
+    static func interpret(axStatus: AXError, minimizedFlags: [Bool]?, otherSpaceWindow: () -> Bool? = { false }) -> Windows {
         guard axStatus == .success, let minimizedFlags else { return .unknown }
-        guard !minimizedFlags.isEmpty else { return .none }
+        guard !minimizedFlags.isEmpty else {
+            return switch otherSpaceWindow() {
+            case true: .shown
+            case false: .none
+            case nil: .unknown
+            }
+        }
         return minimizedFlags.contains(false) ? .shown : .minimized
+    }
+
+    /// Whether `list` (from `CGWindowListCopyWindowInfo(.optionAll)`) holds a real layer-0 window of `pid` on any Space (e.g. full screen
+    /// on another Space, which Accessibility omits). Nil when `list` could not be read.
+    static func hasRealWindow(for pid: pid_t, in list: [[String: Any]]?) -> Bool? {
+        guard let list else { return nil }
+        return list.contains { info in
+            guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
+            return rect.width >= 50 && rect.height >= 50
+        }
     }
 
     /// The same window back from the Dock: a minimized window is unminimized (`kAXMinimizedAttribute`).
