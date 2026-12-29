@@ -34,12 +34,15 @@ enum RepeatedStepGuard {
     /// run and no more, even with other steps in between; when they ask for one, only the repetition right away is refused.
     static func refuses(
         _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
-        request: String, on system: HostSystem = .current
+        request: String, fieldShowsError: Bool = false, on system: HostSystem = .current
     ) -> Bool {
         guard let last, let kind = kind(of: action, scene: scene, focusTakesText: focusTakesText, on: system),
               let asked = timesAsked(request) else { return false }
         // "Marca o arroz e o feijão": the second box may come to stand where the first one was.
         if isBox(scene), clauses(of: request).count > 1 { return false }
+        if asked == 1, isDifferentValueInSameField(
+            action, scene: scene, after: last, before: before, round: round, request: request, fieldShowsError: fieldShowsError
+        ) { return true }
         let repeatsLast = isSame(action, scene, last)
         // "Apagar" in the dialog that "Apagar" opened answers it: it is still the first one.
         if repeatsLast, scene.isInDialog, !last.scene.isInDialog { return false }
@@ -54,6 +57,66 @@ enum RepeatedStepGuard {
         }
         return done >= asked
     }
+
+    /// True when the planner tries a different value in the same single-line field right after a value that worked
+    /// (with nothing else in between except bare Return), and the request asks for one value without a correction
+    /// or a visible validation error on screen.
+    static func isDifferentValueInSameField(
+        _ action: Action, scene: StepScene, after last: Worked?, before: [Worked], round: Int,
+        request: String, fieldShowsError: Bool
+    ) -> Bool {
+        guard let last, !fieldShowsError, case let .typeText(text, _) = action,
+              scene.targetRole != .textArea, scene.targetRole != .cell,
+              scene.targetRole != nil || scene.targetFrame != nil,
+              !hasCorrection(request),
+              !isListRequest(request),
+              let previous = (before + [last]).reversed().first(where: { !isBareReturn($0.action) }),
+              previous.round < round, previous.changedScreen,
+              case let .typeText(typed, _) = previous.action,
+              text != typed,
+              scene.targetRole == previous.scene.targetRole,
+              scene.targetName == previous.scene.targetName,
+              PlannerRoundPolicy.isSameCorner(scene.targetFrame, previous.scene.targetFrame)
+        else { return false }
+        return true
+    }
+
+    /// Whether the current screen visibly reports a validation error or alert after a rejected value.
+    static func screenShowsError(_ snapshot: AccessibilitySnapshot?) -> Bool {
+        guard let snapshot else { return false }
+        return snapshot.elements.contains { element in
+            let raw = element.rawRole.lowercased(), sub = (element.subrole ?? "").lowercased()
+            if raw.contains("alert") || sub.contains("error") || sub.contains("invalid") || sub.contains("alert") { return true }
+            guard element.role == .staticText else { return false }
+            let text = (element.value ?? element.label ?? element.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.count <= 120 else { return false }
+            let normalized = TextNormalizer.normalize(text)
+            return validationErrorPhrases.contains(where: normalized.contains)
+        }
+    }
+
+    private static func isBareReturn(_ action: Action) -> Bool {
+        if case let .press(combo) = action { return combo.key == "return" && combo.modifiers.isEmpty }
+        return false
+    }
+
+    private static func hasCorrection(_ request: String) -> Bool {
+        let normalized = " \(TextNormalizer.words(TextNormalizer.normalize(request)).joined(separator: " ")) "
+        if correctionPhrases.contains(where: { normalized.contains(" \($0) ") }) { return true }
+        return request.contains(",") && (normalized.contains(" nao ") || normalized.contains(" no "))
+    }
+
+    private static func isListRequest(_ request: String) -> Bool {
+        let parsed = clauses(of: request)
+        guard parsed.count > 1, let first = parsed.first?.words.first else { return false }
+        return listAddingVerbs.contains(first)
+    }
+
+    private static let listAddingVerbs: Set<String> = [
+        "adiciona", "adicione", "adicionar", "acrescenta", "acrescente", "insere", "insira",
+        "lista", "liste", "preenche", "preencha", "anota", "anote", "coloca", "coloque",
+        "poe", "ponha", "escreve", "escreva", "add", "append", "insert", "list", "fill", "write", "put", "note",
+    ]
 
     /// Whether `action` would send, pay for or delete, in a later answer, what an earlier one already did, whatever ran in between.
     static func repeatsForGood(
@@ -205,8 +268,8 @@ enum RepeatedStepGuard {
     private static func withoutWrittenMeasures(_ request: String) -> String {
         let number = #"\d+(?:[.,]\d+)*"#
         var text = request.replacingOccurrences(of: "e-mail", with: "email", options: .caseInsensitive)
-        for measure in [#"(?:\bR|\bUS)?[$€£]\s*"# + number, number + #"\s*%"#, #"\b\d+\s*h(?:\s*\d+)?(?:\s*min)?\b"#,
-                        #"\b"# + number + #"\s*(?:s|seg|min|ms)\b"#] {
+        for measure in [#"(?:\bR|\bUS)?[$€£]\s*"# + number, number + #"\s*%"#, #"\b\d{1,2}:\d{2}\b"#,
+                        #"\b\d+\s*h(?:\s*\d+)?(?:\s*min)?\b"#, #"\b"# + number + #"\s*(?:s|seg|min|ms)\b"#] {
             text = text.replacingOccurrences(of: measure, with: " ", options: [.regularExpression, .caseInsensitive])
         }
         // "1,5 hora": the comma parts no clause.
@@ -277,15 +340,29 @@ enum RepeatedStepGuard {
     }
 
     /// The round after a refused step is told what happened. The line carries sizes, never typed text.
-    static func note(for action: Action, request: String) -> String {
+    static func note(for action: Action, request: String, differentValue: Bool = false) -> String {
         let line = ActionJournal.sanitizedActionLine(for: action) ?? LoopDiagnostics.verb(of: action)
         let asked = timesAsked(request) ?? 1
-        let why = asked > 1
-            ? "it already ran \(asked) times in <history>, which is how many the request asks for."
-            : "it repeats the last step of <history>, which worked, and the request asks for it once."
+        let why = if differentValue {
+            "it writes a different value into the same field right after a value that worked, and the request asks for one."
+        } else if asked > 1 {
+            "it already ran \(asked) times in <history>, which is how many the request asks for."
+        } else {
+            "it repeats the last step of <history>, which worked, and the request asks for it once."
+        }
         return "Your step \(line) did not run: \(why) Write only what is left, from this screen; if nothing is left, "
             + "write only done."
     }
+
+    private static let correctionPhrases: [String] = [
+        "na verdade", "quer dizer", "ou melhor", "em vez de", "ao inves de", "desculpa", "desculpe",
+        "actually", "i mean", "instead", "sorry", "or rather",
+    ]
+    private static let validationErrorPhrases: [String] = [
+        "invalido", "invalida", "invalid", "erro", "error", "obrigatorio", "obrigatoria", "required",
+        "formato incorreto", "formato invalido", "invalid format", "must be", "deve ser", "nao pode",
+        "cannot be", "out of range", "fora do", "tente novamente", "try again", "valor incorreto", "wrong value",
+    ]
 
     private static func words(_ text: String) -> [String] { TextNormalizer.words(TextNormalizer.normalize(text)) }
 

@@ -316,4 +316,84 @@ struct RepeatedStepGuardTests {
         let run = await TimedPlannerModel(rounds: rounds + [["done"]], screen: Self.anotherWindow).run("arruma isso")
         #expect(run.executedVerbs.count == rounds.flatMap { $0 }.count)
     }
+
+    /// Trying different values in the same wrong field, directly or with Return between them, is refused on all three systems.
+    @Test(arguments: [HostSystem.mac, .windows, .linux], [false, true])
+    func differentValuesInTheSameFieldAreRefused(system: HostSystem, withReturn: Bool) {
+        let field = box("Hora", y: 100, .textField)
+        let first = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: field, changedScreen: true, round: 0)
+        let before = withReturn ? [first] : []
+        let last = withReturn
+            ? RepeatedStepGuard.Worked(action: press("return", []), scene: field, changedScreen: true, round: 0)
+            : first
+        #expect(RepeatedStepGuard.refuses(
+            type("17:30", "e2"), scene: field, focusTakesText: true, after: last, before: before, round: 1,
+            request: "marca a reunião às 17:30", on: system), "\(system) withReturn=\(withReturn)")
+    }
+
+    /// A list/table filled line by line, another action in between, or a correction said by the person still runs.
+    @Test func differentValuesThatMustStillRun() {
+        let textField = box("Item", y: 100, .textField)
+        let textArea = box("Nota", y: 100, .textArea)
+        let cell = box("B2", y: 100, .cell)
+        let first = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: textField, changedScreen: true, round: 0)
+        let enter = RepeatedStepGuard.Worked(action: press("return", []), scene: textField, changedScreen: true, round: 0)
+        let tab = RepeatedStepGuard.Worked(action: press("tab", []), scene: textField, changedScreen: true, round: 0)
+        // List requested with several items.
+        #expect(!RepeatedStepGuard.refuses(
+            type("pão", "e2"), scene: textField, focusTakesText: true, after: enter, before: [first], round: 1,
+            request: "adiciona leite e pão"))
+        // Multi-line area and table cell.
+        let areaFirst = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: textArea, changedScreen: true, round: 0)
+        let cellFirst = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: cell, changedScreen: true, round: 0)
+        let areaRefused = RepeatedStepGuard.refuses(
+            type("17:30", "e2"), scene: textArea, focusTakesText: true, after: areaFirst, before: [], round: 1, request: "escreve 17:30")
+        let cellRefused = RepeatedStepGuard.refuses(
+            type("17:30", "e2"), scene: cell, focusTakesText: true, after: cellFirst, before: [], round: 1, request: "coloca 17:30")
+        #expect(!areaRefused)
+        #expect(!cellRefused)
+        // Another step between them (Tab moves to another field).
+        let tabRefused = RepeatedStepGuard.refuses(
+            type("17:30", "e2"), scene: textField, focusTakesText: true, after: tab, before: [first], round: 1,
+            request: "marca a reunião às 17:30")
+        #expect(!tabRefused)
+        // A correction said by the person.
+        let correctionRefused = RepeatedStepGuard.refuses(
+            type("17:30", "e2"), scene: textField, focusTakesText: true, after: enter, before: [first], round: 1,
+            request: "coloca 16:30, não, 17:30")
+        #expect(!correctionRefused)
+        // A field that refused the first value and shows an error.
+        let errorRefused = RepeatedStepGuard.refuses(
+            type("17:30", "e2"), scene: textField, focusTakesText: true, after: enter, before: [first], round: 1,
+            request: "marca a reunião às 17:30", fieldShowsError: true)
+        #expect(!errorRefused)
+        // A first typing that never changed the screen.
+        let unchanged = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: textField, changedScreen: false, round: 0)
+        let retryRefused = RepeatedStepGuard.refuses(
+            type("17:30", "e2"), scene: textField, focusTakesText: true, after: unchanged, before: [], round: 1,
+            request: "marca a reunião às 17:30")
+        #expect(!retryRefused)
+        let errorScreen = AccessibilitySnapshot(
+            app: LoopTestFixtures.sampleApp,
+            elements: [ScreenElement(id: ElementID(rawValue: "err"), role: .staticText, rawRole: "AXStaticText", value: "Horário inválido", depth: 1)],
+            capturedAt: Date())
+        #expect(RepeatedStepGuard.screenShowsError(errorScreen))
+        #expect(!RepeatedStepGuard.screenShowsError(LoopTestFixtures.snapshot()))
+    }
+
+    @Test func differentValuesInTheSameFieldInTheLoop() async {
+        let screen: @Sendable (Int?) -> AccessibilitySnapshot = { index in
+            var snapshot = Self.anotherWindow(index)
+            snapshot.elements = snapshot.elements.filter { $0.id.rawValue != "e2" } + [ScreenElement(
+                id: ElementID(rawValue: "e2"), role: .textField, rawRole: "AXTextField", label: "Hora", value: "16:30",
+                frame: Rect(x: 40, y: 100, width: 120, height: 24), isFocused: true, app: snapshot.app)]
+            return snapshot
+        }
+        let model = TimedPlannerModel(
+            rounds: [["type \"16:30\" @e2", "press return"], ["type \"17:30\" @e2", "press return"], ["done"]],
+            screen: screen)
+        let run = await model.run("muda o horário para 17:30")
+        #expect(run.typedTexts == ["16:30"])
+        #expect(model.plannerNotes.compactMap { $0 }.contains { $0.contains("did not run") && !$0.contains("17:30") })
+    }
 }

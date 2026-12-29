@@ -6720,11 +6720,13 @@ public actor SessionCoordinator {
                             shouldReplan = true
                             return .goesOn
                         }
+                        let currentScene = step.origin == .planner ? scene(of: step.action, on: currentObservation) : StepScene()
+                        let fieldShowsError = step.origin == .planner && RepeatedStepGuard.screenShowsError(currentObservation?.snapshot)
                         if step.origin == .planner, !keptStepIDs.contains(step.id), RepeatedStepGuard.refuses(
-                            step.action, scene: scene(of: step.action, on: currentObservation),
+                            step.action, scene: currentScene,
                             focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
-                            request: transcript.text
-                        ) || ends.repeats(step.action, scene: scene(of: step.action, on: currentObservation),
+                            request: transcript.text, fieldShowsError: fieldShowsError
+                        ) || ends.repeats(step.action, scene: currentScene,
                                           element: Self.elementReferences(in: step.action).first,
                                           focusTakesText: focusTakesText, after: worked, round: iteration) {
                             // Never run and never in the journal: the history already has the step, as done.
@@ -6737,9 +6739,12 @@ public actor SessionCoordinator {
                                 return .goesOn
                             }
                             repeatRefused = true
-                            diagnose("step refused action=\(verb) reason=repeated; one new round")
+                            let differentValue = RepeatedStepGuard.isDifferentValueInSameField(
+                                step.action, scene: currentScene, after: worked.last, before: worked.dropLast(), round: iteration,
+                                request: transcript.text, fieldShowsError: fieldShowsError)
+                            diagnose("step refused action=\(verb) reason=\(differentValue ? "differentValue" : "repeated"); one new round")
                             pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
-                                pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text)
+                                pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text, differentValue: differentValue)
                             )
                             shouldReplan = true
                             return .goesOn
