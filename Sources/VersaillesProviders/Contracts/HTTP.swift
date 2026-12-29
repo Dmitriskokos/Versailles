@@ -188,7 +188,6 @@ package enum HTTPRedirectPolicy {
         }
         return otherOrigin
     }
-
 }
 
 /// Thrown by a transport that refuses to send: no network or model failed, so providers hand it on as it is.
