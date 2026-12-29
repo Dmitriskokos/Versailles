@@ -265,7 +265,7 @@ struct WhereThePartsMeetTests {
         init(posts: [PostScreens.Post] = PostScreens.posts, other: AccessibilitySnapshot? = nil, isCut: Bool = false,
              answers: LoopFakeOverlay.ConfirmationBehavior = .approve(), clock: TextModelWaitClock? = nil, model: String? = nil,
              way: LocalRouter.Way = .presses, isCheckout: Bool = false, hears: Bool = false, voice: MeasuredVoice? = nil,
-             gate: any StepGate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())) {
+             gate: any StepGate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())) {
             let page = ThreePosts(posts, other: other, isCut: isCut)
             self.page = page
             router = LocalRouter(model: model, way: way)

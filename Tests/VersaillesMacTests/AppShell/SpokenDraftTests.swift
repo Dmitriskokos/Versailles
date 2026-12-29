@@ -449,7 +449,7 @@ private actor RecordingExecutor: StepExecutor {
 
 /// The app's own gate, with what it was asked and how often it wanted the person's word.
 private actor RecordingGate: StepGate {
-    private let base = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+    private let base = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
     private(set) var steps: [String] = []
     private(set) var confirmations = 0
 

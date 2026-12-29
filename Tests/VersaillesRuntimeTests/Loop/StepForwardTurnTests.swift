@@ -90,7 +90,7 @@ struct StepForwardTurnTests {
         let engine = TurnRouterEngine(decisionProvider: decision, generator: model)
         let taint = TaintTracker()
         if afterTheModelReadAScreen { _ = await taint.record(.externalInstructionsUsed(source: .webPage)) }
-        let real = SafetyStepGate(taintTracker: taint, preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: asksBefore)))
+        let real = SafetyStepGate.forTests(taintTracker: taint, preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: asksBefore)))
         let answers = Box<[StepGateDecision]>([])
         let observer = FakeObserver()
         let update = ObservationUpdate(snapshot: screen.snapshot(button: button), generation: 1,

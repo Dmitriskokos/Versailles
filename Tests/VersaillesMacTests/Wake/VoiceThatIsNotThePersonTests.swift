@@ -25,7 +25,7 @@ struct VoiceThatIsNotThePersonTests {
         let button = element("b", .button, "AXButton", line == nil ? step : "Ok", app)
         let snapshot = AccessibilitySnapshot(app: app, windowTitle: "Janela", elements: [button, field], capturedAt: Date(), focusedElement: field.id)
         guard let action = line ?? Action(line: "click @b") else { return "?" }
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         let decision = await gate.evaluate(
             step: ActionStep(id: UUID(), action: action, origin: .planner),
             context: StepGateContext(snapshot: snapshot, focusedApp: app, screenTextInPrompt: true,

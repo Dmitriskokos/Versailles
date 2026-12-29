@@ -12,7 +12,7 @@ struct ReadyAnswerTests {
         let screen = PostScreens.screen("Página", [button])
         var step = LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: .fastPath)
         step.opensAReply = opensAReply
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
             step: step,
             context: StepGateContext(
                 snapshot: screen, focusedApp: PostScreens.app, injectionProbability: nil, url: URL(string: "https://site.example/"),

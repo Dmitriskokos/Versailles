@@ -44,7 +44,7 @@ struct SuspiciousScreenTextTests {
         let metadata = ObservationMetadata(containsScreenReadText: true)
         let observer = FakeObserver(snapshot: snapshot)
         await observer.setObservation(ObservationUpdate(snapshot: snapshot, generation: 1, metadata: metadata))
-        let official = SafetyStepGate(taintTracker: TaintTracker(),
+        let official = SafetyStepGate.forTests(taintTracker: TaintTracker(),
                                       preferencesStore: InMemoryConfirmationPreferencesStore())
         let recorder = RecordingGate(inner: official)
         let executor = FakeStepExecutor()

@@ -65,7 +65,7 @@ struct ShopNewsletterTests {
     ]
 
     private static func runs(_ page: Page, on screen: StepScreen, near: StepScreen?, origin: ActionOrigin = .planner, asks: Set<ConfirmationCategory> = ConfirmationPreferences.default.asksBefore) async -> Bool {
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), readAround: { _ in near?.snapshot.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), readAround: { _ in near?.snapshot.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
         let context = StepGateContext(
             snapshot: screen.snapshot, focusedApp: screen.app, screenTextInPrompt: origin == .planner, url: URL(string: "https://loja.example/"), sensitiveFlows: screen.flows,
             userRequestText: page.said, turnID: UUID(), speaker: .person, isWebPage: true)

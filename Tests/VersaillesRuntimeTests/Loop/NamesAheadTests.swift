@@ -13,7 +13,7 @@ struct NamesAheadTests {
 
     /// The real gate, with what the person chooses by default. Nobody answers here: what it asks about is refused, and no test waits for a yes.
     private struct Gate: StepGate {
-        let real = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .mac)
+        let real = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .mac)
         func evaluate(step: ActionStep, context: StepGateContext) async -> StepGateDecision {
             let decision = await real.evaluate(step: step, context: context)
             if case .confirm = decision { return .block(reason: "asked") }

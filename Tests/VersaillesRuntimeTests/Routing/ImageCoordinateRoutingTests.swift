@@ -135,7 +135,7 @@ struct ImageCoordinateRoutingTests {
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: TurnRouterEngine(generator: Self.generator(line), plannerSpeculationEnabled: false),
-                gate: SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore()),
+                gate: SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                 journal: ActionJournal(), eventBus: EventBus()
             ),

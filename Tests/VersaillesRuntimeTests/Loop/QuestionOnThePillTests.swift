@@ -46,8 +46,7 @@ struct QuestionOnThePillTests {
             coordinator = SessionCoordinator(
                 dependencies: .init(
                     router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream(actions.map { .action(LoopTestFixtures.step($0)) } + [.control(.done)])) },
-                    gate: SafetyStepGate(ownProcessIdentity: AgentProcessIdentity(pids: []),
-                                         preferencesStore: InMemoryConfirmationPreferencesStore(), system: screen.system), executor: executor, observer: observer, voice: voice,
+                    gate: SafetyStepGate.forTests(system: screen.system), executor: executor, observer: observer, voice: voice,
                     overlay: overlay, journal: journal, eventBus: bus, gateContextEnrichmentProvider: Enrichment(flows: screen.flows, again: screen.again),
                     stopListener: listener, mediaPlayback: SilentMac(), hostTime: { [time] in time.host }),
                 configuration: SessionCoordinatorConfiguration(speakReplies: true), timeSource: time.source)

@@ -13,7 +13,7 @@ struct ConversationSpeakerTurnTests {
         let send = LoopTestFixtures.step(.click(target: .element(LoopTestFixtures.buttonE1.id), button: .left, count: 1), origin: .planner)
         let router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.action(send), .control(.done)])) }
         let coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
-            router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+            router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
             executor: executor, observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay,
             journal: ActionJournal(), eventBus: EventBus()))
         var transcript = LoopTestFixtures.transcript("manda oi pra Ana")

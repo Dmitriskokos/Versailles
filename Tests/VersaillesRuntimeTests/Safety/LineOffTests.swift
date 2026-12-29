@@ -23,7 +23,7 @@ struct LineOffTests {
         _ said: String, on screen: StepScreen, lines: Set<ConfirmationCategory>, action: Action = .on("go"), by speaker: RequestSpeaker = .person,
         origin: ActionOrigin = .planner, injection: Double? = nil
     ) async -> StepGateDecision {
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: lines)),
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: lines)),
                                   readAround: { _ in screen.snapshot.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
         let context = StepGateContext(
             snapshot: screen.snapshot, focusedApp: screen.app, screenTextInPrompt: true, injectionProbability: injection,

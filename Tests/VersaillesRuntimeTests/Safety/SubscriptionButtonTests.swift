@@ -55,7 +55,7 @@ struct SubscriptionButtonTests {
             screen.elements[index].value = page.value
         }
         let preferences = InMemoryConfirmationPreferencesStore(page.asksBefore.map { ConfirmationPreferences(asksBefore: $0) } ?? .default)
-        let decision = await SafetyStepGate(preferencesStore: preferences).evaluate(
+        let decision = await SafetyStepGate.forTests(preferencesStore: preferences).evaluate(
             step: LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: origin),
             context: StepGateContext(
                 snapshot: screen, focusedApp: PostScreens.app, screenTextInPrompt: page.wasRead, injectionProbability: nil, url: page.url.flatMap(URL.init(string:)),

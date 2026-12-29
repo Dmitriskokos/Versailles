@@ -22,13 +22,13 @@ struct PaymentOnThePageTests {
             url: URL(string: cart ? "https://loja.example/cart" : "https://loja.example/item"),
             sensitiveFlows: place == .checkout ? [.checkout] : place == .bank ? [.banking] : [],
             userRequestText: said ?? "clica em \(name)", turnID: UUID(), speaker: speaker, isWebPage: true)
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(off ? .init(asksBefore: Shop.off) : .default))
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(off ? .init(asksBefore: Shop.off) : .default))
         return Answer(await gate.evaluate(step: LoopTestFixtures.step(.on("1/b"), origin: origin), context: context))
     }
 
     @Test func aReadingIsSharedUntilThePageChanges() async {
         let screen = PostScreens.screen("Loja", [PostScreens.text("t", total, at: 10, 550), PostScreens.button("b", "Concluir", at: 10, 700), PostScreens.button("coupon", "Aplicar cupom", at: 10, 760)])
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         let context = StepGateContext(snapshot: screen, focusedApp: PostScreens.app, userRequestText: "clica em Concluir", turnID: UUID(), speaker: .person, isWebPage: true)
         let step = LoopTestFixtures.step(.on("1/b"), origin: .fastPath)
         _ = await gate.evaluate(step: LoopTestFixtures.step(.on("1/coupon"), origin: .fastPath), context: context)

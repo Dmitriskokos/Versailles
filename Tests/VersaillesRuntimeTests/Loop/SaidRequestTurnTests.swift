@@ -11,7 +11,7 @@ struct SaidRequestTurnTests {
     private func routed(_ text: String, _ origin: RequestOrigin, sound: Bool? = false, claude: Bool = false) async -> String? {
         let router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.control(.done)])) }
         var dependencies = SessionCoordinator.Dependencies(
-            router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
+            router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
             observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .hang), journal: ActionJournal(),
             eventBus: EventBus(), stopListener: FakeStopListener())
         dependencies.claudeIsHere = { claude }
@@ -64,7 +64,7 @@ struct SaidRequestTurnTests {
         // A resolver that has a Cloud application: cloud is its name.
         let router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.control(.done)])) }
         var dependencies = SessionCoordinator.Dependencies(
-            router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
+            router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
             observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .hang), journal: ActionJournal(),
             eventBus: EventBus(), stopListener: FakeStopListener())
         dependencies.claudeIsHere = { true }
@@ -83,7 +83,7 @@ struct SaidRequestTurnTests {
         let claude = AppRef(bundleID: "com.anthropic.claudefordesktop", name: "Claude", pid: 5)
         let router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.control(.done)])) }
         var dependencies = SessionCoordinator.Dependencies(
-            router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
+            router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
             observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .hang), journal: ActionJournal(),
             eventBus: EventBus(), stopListener: FakeStopListener())
         dependencies.applications = FakeApplicationController(runningApplications: [claude])
@@ -119,7 +119,7 @@ struct SaidRequestTurnTests {
         let apps = CountingApplications()
         let router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.control(.done)])) }
         var dependencies = SessionCoordinator.Dependencies(
-            router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
+            router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
             observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .hang), journal: ActionJournal(),
             eventBus: EventBus(), stopListener: FakeStopListener())
         dependencies.applications = apps
@@ -155,7 +155,7 @@ struct TerminalStopTurnTests {
         let observer = FakeObserver(snapshot: AccessibilitySnapshot(
             app: app, windowTitle: "w", elements: [area], capturedAt: Date(), truncated: false, focusedElement: area.id))
         let engine = TurnRouterEngine(fastPath: FastPathEngine(system: .mac))
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), system: .mac)
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), system: .mac)
         let harness = LoopTestHarness(
             observer: observer,
             router: FakeTurnRouter(routeHandler: { try await engine.route(transcript: $0, context: $1) },

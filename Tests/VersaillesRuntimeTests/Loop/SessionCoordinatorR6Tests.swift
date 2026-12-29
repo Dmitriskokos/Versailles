@@ -393,7 +393,7 @@ struct SessionCoordinatorR6Tests {
         #expect(evaluated)
         let context = try #require(await gate.evaluatedContexts.first)
         #expect(context.dragDestination?.label == "Lixo")
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, context: context)
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, context: context)
         guard case let .confirm(request, _, _, _) = decision else {
             Issue.record("expected confirmation for drag, got \(decision)")
             await harness.coordinator.stop()

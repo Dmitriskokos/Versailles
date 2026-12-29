@@ -419,7 +419,7 @@ struct WindowRequestTests {
         let said = Self.asSaid[index], generator = FakeGeneratorProvider(events: [.textDelta("done\n")]), executor = FakeStepExecutor()
         let coordinator = SessionCoordinator(
             dependencies: .init(router: InvokedRouter(engine: Self.engine(Self.pieces, front: said.front, generator: generator, on: .mac),
-                                                      agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                                                      agent: .withoutProcessID, isOfOnePress: false, log: { _ in }),
                                 gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: Self.screen(front: said.front)),
                                 voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus()),
             applicationResolver: Self.pieces, system: .mac)
@@ -462,7 +462,7 @@ struct WindowRequestTests {
         }
         var engine = Self.engine(Self.pieces, front: Self.front, generator: generator, on: .mac)
         engine.menuCommand = menu
-        let router = InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in })
+        let router = InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { _ in })
         func session() -> SessionCoordinator {
             SessionCoordinator(
                 dependencies: .init(router: router, gate: FakeStepGate(), executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: FakeOverlay(),
@@ -538,7 +538,7 @@ struct WindowRequestTests {
         (engine.citedApplications, engine.menuCommand) = (Self.finder, Menu(outcome))
         let executor = FakeStepExecutor()
         let coordinator = SessionCoordinator(
-            dependencies: .init(router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: FakeStepGate(), executor: executor,
+            dependencies: .init(router: InvokedRouter(engine: engine, agent: .withoutProcessID, isOfOnePress: false, log: { _ in }), gate: FakeStepGate(), executor: executor,
                                 observer: FakeObserver(snapshot: Self.screen()), voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus()),
             applicationResolver: Self.installed, system: .mac)
         var transcript = RoutingFixtures.transcript(request)
@@ -575,7 +575,7 @@ struct WindowRequestTests {
         let steps = [Action.openApplication(name: "Lumora"), .press(try #require(WindowPlace.right.keys(on: .mac)))].map { WaysBack.Step(action: $0, context: context) }
         let ways = WaysBack(steps: steps, opening: .init(app: Self.front, launchedSince: isStarted ? Date() : nil))
         let isBack = await ways.takeBack(with: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: .withoutProcessID, isOfOnePress: false, log: { _ in }),
             gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: Self.screen()), voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus(),
             applications: applications))
         #expect(isBack == isStarted)
@@ -589,7 +589,7 @@ struct WindowRequestTests {
         let applications = FakeApplicationController(runningApplications: [previous, Self.front, mail])
         let ways = WaysBack(opening: .init(app: Self.front, launchedSince: isStarted ? Date() : nil, frontBefore: previous))
         let isBack = await ways.takeBack(with: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: .withoutProcessID, isOfOnePress: false, log: { _ in }),
             gate: FakeStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(snapshot: AccessibilitySnapshot(app: mail, windowTitle: "", elements: [], capturedAt: Date())),
             voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), applications: applications))
         #expect(isBack)
@@ -603,7 +603,7 @@ struct WindowRequestTests {
         let applications = FakeApplicationController(runningApplications: [previous, Self.front])
         let ways = WaysBack(opening: .init(app: Self.front, launchedSince: isStarted ? Date() : nil, frontBefore: previous))
         let isBack = await ways.takeBack(with: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: .withoutProcessID, isOfOnePress: false, log: { _ in }),
             gate: FakeStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(snapshot: AccessibilitySnapshot(app: Self.front, windowTitle: "", elements: [], capturedAt: Date())),
             voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), applications: applications))
         #expect(isBack)
@@ -745,9 +745,9 @@ struct WindowRequestTests {
             await observer.setSnapshot(screen)
             let coordinator = SessionCoordinator(
                 dependencies: .init(
-                    router: InvokedRouter(engine: Self.engine(Self.machine, front: request.front, generator: generator), agent: AgentProcessIdentity(),
+                    router: InvokedRouter(engine: Self.engine(Self.machine, front: request.front, generator: generator), agent: .withoutProcessID,
                                           isOfOnePress: false, log: { _ in }),
-                    gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: .mac),
+                    gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: .mac),
                     executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                     mediaPlayback: SilentMac(), recentRequest: recent),
                 applicationResolver: Self.machine, system: .mac)

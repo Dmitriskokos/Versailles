@@ -159,7 +159,7 @@ struct FieldTypingLoopTests {
         var step = LoopTestFixtures.step(Self.type("500", "f"), origin: .fastPath)
         step.replacesFieldText = true
         for speaker in [RequestSpeaker.person, .caller, .anyone, .loudspeaker] {
-            let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+            let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
                 step: step, context: StepGateContext(snapshot: Self.screen([field]).snapshot, focusedApp: Self.app, screenTextInPrompt: false,
                                                      userRequestText: "digita 500 no campo \(label)", turnID: UUID(), speaker: speaker, isWebPage: true))
             #expect((decision == .allow) == (!waits || [.person, .caller].contains(speaker)), "\(speaker)")
@@ -270,7 +270,7 @@ struct FieldTypingLoopTests {
         "digita 4111 1111 1111 1111 no campo de busca", "digita 529.982.247-25 no campo Nome",
     ])
     func blockedValues(_ text: String) async {
-        let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore())
         let run = await Self.run(text, on: [Self.search, Self.name], gate: gate)
         #expect(run.actions.isEmpty, "\(text)")
     }
@@ -288,7 +288,7 @@ struct FieldTypingLoopTests {
     @Test("over the sound of the Mac, the same as a search typed today", arguments: [RequestOrigin.shortcut, .openMicrophone, .wakePhrase])
     func soundFromTheMac(_ origin: RequestOrigin) async {
         func run(_ text: String) async -> Run {
-            await Self.run(text, on: [Self.search], gate: SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore()), origin: origin)
+            await Self.run(text, on: [Self.search], gate: SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore()), origin: origin)
         }
         let today = await run("pesquisa bolo de cenoura")
         let field = await run("digita bolo de cenoura no campo de busca e pesquisa")

@@ -79,7 +79,7 @@ struct InvocationPanelControllerTests {
         let pipeline = VoicePipeline(dependencies: .init(audioInput: microphone, speechToText: speech))
         let session = SessionCoordinator(dependencies: .init(
             router: await RoutingServices(registry: ProviderRegistry()).makeRouter(),
-            gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: ActionExecutor(
+            gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: ActionExecutor(
                 input: FakeInputDriver(), applications: FakeApplicationController(),
                 accessibility: FakeAccessibilityReader()),
             observer: InvocationObserverFake(), voice: pipeline, overlay: FakeOverlay(),
@@ -128,7 +128,7 @@ struct InvocationPanelControllerTests {
         }
         let session = SessionCoordinator(dependencies: .init(
             router: await RoutingServices(registry: ProviderRegistry(), applications: catalog).makeRouter(),
-            gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: ActionExecutor(
+            gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: ActionExecutor(
                 input: FakeInputDriver(), applications: apps,
                 accessibility: FakeAccessibilityReader(), applicationResolver: catalog, clock: RecordingClock()),
             observer: ScreenObserver(accessibilityReader: FakeAccessibilityReader(snapshots: [
@@ -176,7 +176,7 @@ struct InvocationPanelControllerTests {
         ])
         let session = SessionCoordinator(dependencies: .init(
             router: await RoutingServices(registry: ProviderRegistry(), applications: catalog).makeRouter(),
-            gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: ActionExecutor(
+            gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: ActionExecutor(
                 input: FakeInputDriver(), applications: apps,
                 accessibility: FakeAccessibilityReader(), applicationResolver: catalog, clock: RecordingClock()),
             observer: ScreenObserver(accessibilityReader: FakeAccessibilityReader(snapshots: [

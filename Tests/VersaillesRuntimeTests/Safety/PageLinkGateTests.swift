@@ -15,7 +15,7 @@ struct PageLinkGateTests {
         before: Set<ConfirmationCategory>? = nil, taint: TaintTracker = TaintTracker()
     ) async -> Bool {
         let link = PostScreens.Node(id: "l", role: role, raw: role == .link ? "AXLink" : "AXButton", label: label, frame: Rect(x: 20, y: 300, width: 200, height: 40))
-        let gate = SafetyStepGate(taintTracker: taint, preferencesStore: InMemoryConfirmationPreferencesStore(before.map { .init(asksBefore: $0) } ?? .default))
+        let gate = SafetyStepGate.forTests(taintTracker: taint, preferencesStore: InMemoryConfirmationPreferencesStore(before.map { .init(asksBefore: $0) } ?? .default))
         let nodes = inAFrame ? [PostScreens.group("s", Rect(x: 0, y: 280, width: 400, height: 90), raw: "AXWebArea", [link])] : [link]
         var context = StepGateContext(
             snapshot: PostScreens.screen("Início", nodes), focusedApp: PostScreens.app, screenTextInPrompt: origin == .planner, injectionProbability: injection,
@@ -103,7 +103,7 @@ struct PageLinkGateTests {
 
     /// Opening the page to write on and publishing are one request: only the second is a sending.
     @Test func openingThePageIsNotTheSending() async {
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), turn = UUID()
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), turn = UUID()
         func runs(_ node: PostScreens.Node, to address: String? = nil) async -> Bool {
             var context = StepGateContext(
                 snapshot: PostScreens.screen("Início", [node]), focusedApp: PostScreens.app, screenTextInPrompt: true, url: URL(string: Self.page),

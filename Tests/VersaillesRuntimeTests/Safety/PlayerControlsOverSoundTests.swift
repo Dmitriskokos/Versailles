@@ -40,7 +40,7 @@ struct PlayerControlsOverSoundTests {
     }
 
     private static func runs(_ action: Action, on screen: AccessibilitySnapshot, askedBy speaker: RequestSpeaker) async -> Bool {
-        await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+        await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
             step: LoopTestFixtures.step(action, origin: .fastPath),
             context: StepGateContext(snapshot: screen, focusedApp: app, url: URL(string: "https://site.example/"), userRequestText: "coloque em tela cheia",
                                      turnID: UUID(), speaker: speaker, isWebPage: true)) == .allow
@@ -116,7 +116,7 @@ struct PlayerControlsOverSoundTests {
     private static func runs(_ step: ActionStep, on screen: AccessibilitySnapshot, hit: ScreenElement? = nil, askedBy speaker: RequestSpeaker, words: String) async -> Bool {
         var resolved = hit
         if hit == nil, case let .click(.point(point), _, _) = step.action { resolved = screen.elements.last { $0.frame?.contains(point) == true } }
-        return await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+        return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
             step: step, context: StepGateContext(snapshot: screen, focusedApp: app, resolvedElement: resolved, url: URL(string: "https://site.example/"),
                                                  userRequestText: words, turnID: UUID(), speaker: speaker, isWebPage: true)) == .allow
     }
