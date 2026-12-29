@@ -477,17 +477,66 @@ public enum OpenMicrophoneFilter {
     /// A "you" the order or the statement is said to. "você" also opens a polite request to the assistant ("você pode…"),
     /// and "que você acabou de fazer" is what the assistant did.
     private static func addressesSomebody(_ words: [String]) -> Bool {
-        words.indices.contains { index in
+        let aboutItself = asksAboutItself(words)
+        return words.indices.contains { index in
             let word = words[index], next = index + 1 < words.count ? words[index + 1] : ""
             if ["te", "contigo", "yourself", "you're", "you've", "you'll"].contains(word) { return true }
             if ["seu", "sua", "seus", "suas", "teu", "tua", "teus", "tuas", "your", "yours"].contains(word) { return !screenThings.contains(next) }
             guard ["voce", "vc", "ce", "tu", "voces", "you"].contains(word) else { return false }
+            if aboutItself { return false }
             if index <= 1, ["pode", "consegue", "poderia", "sabe", "podia"].contains(next) || (index == 1 && ["can", "could", "would", "will"].contains(words[0])) {
                 return !words.dropFirst(index + 1).contains(where: CalledByName.imperatives.contains)
             }
             return !["acabou", "fez", "escreveu", "abriu", "fechou", "mudou", "apagou", "did", "just", "wrote", "made", "changed"].contains(next)
         }
     }
+
+    /// Questions addressed to the assistant about what it sees or whether it can stop ("você enxerga o que eu estou vendo?",
+    /// "e se eu quiser que você pare?", "can you see my screen?").
+    private static func asksAboutItself(_ words: [String]) -> Bool {
+        guard house.isDisjoint(with: words), family.isDisjoint(with: words), outside.isDisjoint(with: words) else { return false }
+        var rest = words[...]
+        while let first = rest.first, ["e", "mas", "agora", "entao", "and", "but", "so", "now", "what"].contains(first) { rest = rest.dropFirst() }
+        // Hypothetical about stopping, cancelling or pausing the assistant itself.
+        let stopIfPrefixes: [[String]] = [
+            ["se", "eu", "quiser", "que", "voce"], ["se", "eu", "precisar", "que", "voce"], ["se", "quiser", "que", "voce"],
+            ["if", "i", "want", "you", "to"], ["if", "i", "need", "you", "to"],
+        ]
+        if let prefix = stopIfPrefixes.first(where: { rest.starts(with: $0) }) {
+            let tail = rest.dropFirst(prefix.count)
+            let stopActions: Set<String> = ["pare", "parar", "para", "cancela", "cancelar", "cancele", "pausa", "pausar", "espera", "esperar", "stop", "cancel", "pause", "wait"]
+            let softTail: Set<String> = ["agora", "ai", "now", "please", "por", "favor"]
+            if let verb = tail.first, stopActions.contains(verb), tail.dropFirst().allSatisfy(softTail.contains) { return true }
+        }
+        // Asking whether the assistant can see or read the user's screen.
+        let softEnd: Set<String> = ["agora", "ai", "aqui", "now", "here"]
+        while let last = rest.last, softEnd.contains(last) { rest = rest.dropLast() }
+        var pt = rest
+        if let first = pt.first, ["voce", "vc", "ce", "tu"].contains(first) {
+            pt = pt.dropFirst()
+            if let aux = pt.first, ["consegue", "pode"].contains(aux) { pt = pt.dropFirst() }
+            if let verb = pt.first, ["enxerga", "enxergar", "ve", "ver", "le", "ler"].contains(verb) {
+                let target = Array(pt.dropFirst())
+                if [["o", "que", "eu", "estou", "vendo"], ["o", "que", "eu", "to", "vendo"], ["o", "que", "estou", "vendo"], ["o", "que", "to", "vendo"],
+                    ["tela"], ["a", "tela"], ["minha", "tela"], ["a", "minha", "tela"], ["essa", "tela"], ["esta", "tela"]].contains(target) {
+                    return true
+                }
+            }
+        }
+        var en = rest
+        if [["can", "you"], ["could", "you"], ["do", "you"]].contains(where: { en.starts(with: $0) }) {
+            en = en.dropFirst(2)
+            if let verb = en.first, ["see", "read"].contains(verb) {
+                let target = Array(en.dropFirst())
+                if [["what", "i'm", "seeing"], ["what", "i", "am", "seeing"], ["what", "i", "see"],
+                    ["screen"], ["my", "screen"], ["the", "screen"], ["this", "screen"]].contains(target) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
 
     // MARK: - Words
 
