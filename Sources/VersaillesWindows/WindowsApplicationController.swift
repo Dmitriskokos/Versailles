@@ -116,9 +116,10 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
                 throw VersaillesError.providerUnavailable(
                     ApplicationOpenFailure.launchFailedReason(resolved.displayName, detail: "\(operation) \(code)"))
             }
-            guard let shown = await Self.awaitWindow(of: resolved, launched: running, besides: before) else {
-                throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(resolved.displayName))
-            }
+            let shown = try Self.openedPID(
+                wasRunning: true, launched: running,
+                awaited: await Self.awaitWindow(of: resolved, launched: running, besides: before),
+                displayName: resolved.displayName)
             return Self.reference(to: resolved, pid: shown)
         }
         let pid: Int32
@@ -128,10 +129,19 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
             throw VersaillesError.providerUnavailable(
                 ApplicationOpenFailure.launchFailedReason(resolved.displayName, detail: "\(operation) \(code)"))
         }
-        guard let shown = await Self.awaitWindow(of: resolved, launched: pid, besides: before) else {
-            throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(resolved.displayName))
-        }
+        let shown = try Self.openedPID(
+            wasRunning: false, launched: pid,
+            awaited: await Self.awaitWindow(of: resolved, launched: pid, besides: before),
+            displayName: resolved.displayName)
         return Self.reference(to: resolved, pid: shown)
+    }
+
+    /// The process id to return from `open`: a newly launched program that is still starting after the ceiling falls back to `launched`
+    /// (the executor waits for its window), whereas one that was already running with no window fails with `noWindowReason`.
+    static func openedPID(wasRunning: Bool, launched: Int32, awaited: Int32?, displayName: String) throws -> Int32 {
+        if let awaited { return awaited }
+        if wasRunning { throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(displayName)) }
+        return launched
     }
 
     /// The process of `app` running now with no window open: one that lives in the tray, or has not shown one. Nil when it is not running,

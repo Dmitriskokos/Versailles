@@ -281,6 +281,14 @@ struct WindowsOpenWindowTests {
         #expect(WindowsApplicationController.runningProgram(of: tray, windows: [], programs: [:]) == nil)
     }
 
+    @Test func aSlowNewlyLaunchedProgramReturnsItsPidInsteadOfNoWindow() throws {
+        #expect(try WindowsApplicationController.openedPID(wasRunning: false, launched: 4242, awaited: nil, displayName: "Word") == 4242)
+        #expect(try WindowsApplicationController.openedPID(wasRunning: true, launched: 700, awaited: 700, displayName: "Toast") == 700)
+        #expect(throws: VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason("Toast"))) {
+            _ = try WindowsApplicationController.openedPID(wasRunning: true, launched: 700, awaited: nil, displayName: "Toast")
+        }
+    }
+
     /// The desktop and the taskbar belong to the Explorer, which was open for as long as the computer was on.
     @Test func theDesktopIsNoWindowOfAnApplication() {
         #expect(!applicationWindows().contains { ["Progman", "WorkerW", "Shell_TrayWnd"].contains(windowClass($0.handle)) })

@@ -12,10 +12,12 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
     private let entries: DesktopEntries
     /// How long a program opened here gets to show its window: the shell tells of it by event, and this is only the ceiling.
     private let windowWait: Duration
+    private let isRunning: @Sendable (DesktopEntry) -> Bool
 
     public convenience init() { self.init(entries: .shared) }
-    init(entries: DesktopEntries, shell: GnomeShell = GnomeShell(), windowWait: Duration = .seconds(5)) {
-        (self.entries, self.shell, self.windowWait) = (entries, shell, windowWait)
+    init(entries: DesktopEntries, shell: GnomeShell = GnomeShell(), windowWait: Duration = .seconds(5),
+         isRunning: @escaping @Sendable (DesktopEntry) -> Bool = LinuxApplicationController.isProcessRunning) {
+        (self.entries, self.shell, self.windowWait, self.isRunning) = (entries, shell, windowWait, isRunning)
     }
 
     /// The spoken names that are the same here; the Mac's own apps are known by the names in `otherNames`.
@@ -112,11 +114,56 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
             throw VersaillesError.invalidInput("Application is not a plain catalogued name")
         }
         let before = try await shell.state()
+        let isWanted: (ShellWindow) -> Bool = { DesktopEntry.identifier(of: $0.app ?? "").lowercased() == entry.identifier.lowercased() }
+        let wasRunning = before.windows.contains(where: { $0.isMain && isWanted($0) }) || isRunning(entry)
         try await shell.call("Open", Program(app: entry.id))
-        guard let window = try await window(besides: before, { DesktopEntry.identifier(of: $0.app ?? "").lowercased() == entry.identifier.lowercased() }) else {
-            throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(entry.name(in: Locale.preferredLanguages)))
+        let name = entry.name(in: Locale.preferredLanguages)
+        if let window = try await window(besides: before, isWanted) { return window.appRef }
+        if wasRunning {
+            throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(name))
         }
-        return window.appRef
+        return AppRef(bundleID: entry.identifier, name: name, pid: 0)
+    }
+
+    /// The executable basename of a desktop entry's `Exec=` line, skipping `env`, variable assignments and shared launchers.
+    static func executableName(in command: String?) -> String? {
+        guard let command else { return nil }
+        var tokens: [String] = []
+        var current = "", quote: Character?
+        for character in command {
+            if let q = quote {
+                if character == q { quote = nil } else { current.append(character) }
+            } else if character == "\"" || character == "'" {
+                quote = character
+            } else if character.isWhitespace {
+                if !current.isEmpty { tokens.append(current); current = "" }
+            } else {
+                current.append(character)
+            }
+        }
+        if !current.isEmpty { tokens.append(current) }
+        var index = 0
+        while index < tokens.count {
+            let token = tokens[index]
+            if token == "env" || token.contains("=") && !token.hasPrefix("/") { index += 1; continue }
+            let name = URL(fileURLWithPath: token).lastPathComponent.lowercased()
+            let shared: Set<String> = ["sh", "bash", "dash", "flatpak", "snap", "python", "python3", "xdg-open", "gio"]
+            return name.isEmpty || shared.contains(name) ? nil : name
+        }
+        return nil
+    }
+
+    /// Whether a process matching `entry`'s executable is already running (for programs without any open window).
+    static func isProcessRunning(_ entry: DesktopEntry) -> Bool {
+        guard let target = executableName(in: entry.command),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: "/proc") else { return false }
+        let short = String(target.prefix(15))
+        return names.contains { name in
+            guard let pid = Int32(name) else { return false }
+            if let path = processExecutablePath(pid: pid),
+               URL(fileURLWithPath: path).lastPathComponent.lowercased() == target { return true }
+            return processName(pid)?.lowercased() == short
+        }
     }
 
     /// The window of what was just opened: a program takes from tenths to several seconds. A new window comes to the front a

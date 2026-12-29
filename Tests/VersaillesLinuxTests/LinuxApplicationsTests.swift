@@ -325,10 +325,29 @@ struct LinuxApplicationsTests {
             method == "Windows" ? #"{"windows":[],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"# : "null"
         }
         let entries = DesktopEntries(folders: [root.path])
-        let controller = LinuxApplicationController(entries: entries, shell: GnomeShell(bus: gnome.way), windowWait: .milliseconds(30))
+        let controller = LinuxApplicationController(entries: entries, shell: GnomeShell(bus: gnome.way), windowWait: .milliseconds(30), isRunning: { _ in true })
         await #expect(throws: VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason("Somente Bandeja"))) {
             _ = try await controller.open(application: "Somente Bandeja")
         }
         #expect(gnome.everythingAsked.contains { $0.method == "Open" && $0.arguments.contains("org.example.tray") })
+    }
+
+    @Test("A newly launched program that is slow to open returns pid 0 instead of failing with no window")
+    func aSlowNewlyLaunchedProgram() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-slow-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "[Desktop Entry]\nType=Application\nName=Editor Lento\nExec=editor-lento\n"
+            .write(to: root.appendingPathComponent("org.example.slow.desktop"), atomically: true, encoding: .utf8)
+        let gnome = FakeShell { method in
+            method == "Windows" ? #"{"windows":[],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"# : "null"
+        }
+        let entries = DesktopEntries(folders: [root.path])
+        let controller = LinuxApplicationController(entries: entries, shell: GnomeShell(bus: gnome.way), windowWait: .milliseconds(30), isRunning: { _ in false })
+        let opened = try await controller.open(application: "Editor Lento")
+        #expect(opened.bundleID == "org.example.slow")
+        #expect(opened.pid == 0)
+        #expect(LinuxApplicationController.executableName(in: #"env FOO=1 "/usr/bin/libreoffice" --writer %U"#) == "libreoffice")
+        #expect(LinuxApplicationController.executableName(in: "flatpak run org.gnome.Calculator") == nil)
     }
 }
