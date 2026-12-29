@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
 # The reviewer finds what breaks and stays out of the way of everything else: it writes in Brazilian Portuguese,
-# does not edit a pull request, commit, approve or block. To talk to it: `@coderabbitai` in a comment.
+# does not edit a pull request, commit, approve or block. Nobody has to call it: it reviews every pull request by itself.
 
 language: pt-BR
 tone_instructions: >-
@@ -39,8 +39,11 @@ reviews:
     enabled: true
     # A draft is still being written: the review comes when it is marked ready.
     drafts: false
+    # Every push after that too, without a pause that somebody would have to lift by calling it.
     auto_incremental_review: true
-    auto_pause_after_reviewed_commits: 3
+    auto_pause_after_reviewed_commits: 0
+    # Also a pull request on top of another one, not only on main.
+    base_branches: [".*"]
     ignore_title_keywords: ["WIP", "NÃO JUNTAR"]
 
   # People write the commits here.
@@ -175,8 +178,8 @@ reviews:
 
 chat:
   art: false
-  # It answers when it is called, and does not join a conversation between people.
-  auto_reply: false
+  # Answering one of its comments is enough: no need to mention it.
+  auto_reply: true
 
 issue_enrichment:
   auto_enrich:
