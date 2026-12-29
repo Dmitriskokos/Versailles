@@ -255,3 +255,108 @@ struct TerminalStopTests {
         #expect(actions(said, in: "com.apple.Terminal") == [Self.typing(typed), .press(try KeyCombo(key: "return", modifiers: []))])
     }
 }
+
+/// Spoken "ponto"/"dot" and misheard command names at the start of a terminal command, across macOS, Windows, and Linux.
+@Suite("Spoken dot and misheard command names in a terminal")
+struct TerminalDictationTests {
+    private func terminalID(on system: HostSystem) -> String {
+        switch system {
+        case .mac: "com.apple.Terminal"
+        case .windows: "windowsterminal"
+        case .linux: "org.gnome.Terminal"
+        }
+    }
+
+    private func nonTerminalID(on system: HostSystem) -> String {
+        switch system {
+        case .mac: "com.apple.TextEdit"
+        case .windows: "notepad"
+        case .linux: "org.gnome.TextEditor"
+        }
+    }
+
+    private func actions(_ said: String, in application: String, on system: HostSystem, locale: String = "pt-BR") -> [Action] {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let app = AppRef(bundleID: application, name: "Front", pid: 3)
+        return FastPathEngine(system: system).evaluate(
+            transcript: Transcript(id: UUID(), text: said, isFinal: true, locale: locale, startedAt: now, updatedAt: now, providerID: "test"),
+            sessionOpen: true, snapshot: AccessibilitySnapshot(app: app, windowTitle: "w", elements: [], capturedAt: now),
+            lastActionLine: nil).actions
+    }
+
+    private static func typing(_ text: String) -> Action { .typeText(text: text, into: nil) }
+
+    /// Criterion for ambiguous dot positions: "ponto"/"dot" right after a known file/shell command
+    /// (e.g. `cat ponto env`, `sudo cat ponto env`, `git add ponto gitignore`) attaches to the next
+    /// word as a dotfile (`.env`, `.gitignore`); otherwise it joins adjacent tokens (`index.html`).
+    @Test(arguments: [HostSystem.mac, .windows, .linux], [
+        ("digita git add ponto", "git add ."),
+        ("digita code ponto", "code ."),
+        ("digita open ponto", "open ."),
+        ("digita rm -rf ponto", "rm -rf ."),
+        ("digita cd ponto ponto", "cd .."),
+        ("digita cat index ponto html", "cat index.html"),
+        ("digita index ponto html", "index.html"),
+        ("digita cat ponto env", "cat .env"),
+        ("digita sudo cat ponto env", "sudo cat .env"),
+        ("digita git add ponto gitignore", "git add .gitignore"),
+        ("digita touch ponto env ponto local", "touch .env.local"),
+        ("digita ponto env", ".env"),
+        ("digita ls ponto final", "ls."),
+        ("Digita ls ponto final.", "ls."),
+        ("digita \"git add ponto\"", "git add ponto"),
+        ("digita echo \"git add ponto\"", "echo \"git add ponto\""),
+        ("digita echo abre aspas git add ponto fecha aspas", "echo \"git add ponto\""),
+        ("Embaixo: git add ponto", "git add ."),
+    ] as [(String, String)])
+    func portugueseDot(on system: HostSystem, pair: (said: String, typed: String)) {
+        #expect(actions(pair.said, in: terminalID(on: system), on: system) == [Self.typing(pair.typed)])
+    }
+
+    @Test(arguments: [HostSystem.mac, .windows, .linux], [
+        ("type git add dot", "git add ."),
+        ("type cd dot dot", "cd .."),
+        ("type cat index dot html", "cat index.html"),
+        ("type cat dot env", "cat .env"),
+    ] as [(String, String)])
+    func englishDot(on system: HostSystem, pair: (said: String, typed: String)) {
+        #expect(actions(pair.said, in: terminalID(on: system), on: system, locale: "en-US") == [Self.typing(pair.typed)])
+    }
+
+    @Test(arguments: [HostSystem.mac, .windows, .linux])
+    func dotAndEnter(on system: HostSystem) throws {
+        let enter = Action.press(try KeyCombo(key: "return", modifiers: []))
+        #expect(actions("Digita git add ponto e dá Enter", in: terminalID(on: system), on: system)
+            == [Self.typing("git add ."), enter])
+        #expect(actions("type git add dot and press enter", in: terminalID(on: system), on: system, locale: "en-US")
+            == [Self.typing("git add ."), enter])
+    }
+
+    @Test(arguments: [HostSystem.mac, .windows, .linux], [
+        ("digita clod.", "claude"),
+        ("digita clode", "claude"),
+        ("digita klaud", "claude"),
+        ("digita sul do ls", "sudo ls"),
+        ("digita a sul do ls", "sudo ls"),
+        ("digita a sul do LS", "sudo LS"),
+        ("digita su do ls", "sudo ls"),
+        ("digita pseudo ls", "sudo ls"),
+        ("digita sudô ls", "sudo ls"),
+        ("digita echo clod", "echo clod"),
+        ("digita echo pseudo", "echo pseudo"),
+    ] as [(String, String)])
+    func misheardFirstCommandOnly(on system: HostSystem, pair: (said: String, typed: String)) {
+        #expect(actions(pair.said, in: terminalID(on: system), on: system) == [Self.typing(pair.typed)])
+    }
+
+    @Test(arguments: [HostSystem.mac, .windows, .linux], [
+        ("digita git add ponto", "git add ponto"),
+        ("digita cd ponto ponto", "cd ponto ponto"),
+        ("digita cat index ponto html", "cat index ponto html"),
+        ("digita clod", "clod"),
+        ("digita a sul do ls", "a sul do ls"),
+    ] as [(String, String)])
+    func outsideATerminalNothingChanges(on system: HostSystem, pair: (said: String, typed: String)) {
+        #expect(actions(pair.said, in: nonTerminalID(on: system), on: system) == [Self.typing(pair.typed)])
+    }
+}
