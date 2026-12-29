@@ -25,10 +25,11 @@ extension KeyCombo {
     /// The same for one written on Linux. There ⌘M and ⌘H put the window away, and in an application Ctrl+M and Ctrl+H are other commands.
     package var fromLinux: KeyCombo { modifiers == [.control] && ["m", "h"].contains(key) ? self : fromWindows }
 
-    /// Whether it may delete the item it lands on, for who does not know yet where that is: the delete keys and, off the Mac, Ctrl+D.
+    /// Whether it may delete the item it lands on, for who does not know yet where that is: the delete keys and, off the Mac, Ctrl+D and Ctrl+-.
     package func mayDelete(on system: HostSystem = .current) -> Bool {
         if ["delete", "forward-delete"].contains(key) { return true }
-        return system != .mac && key == "d" && !modifiers.isDisjoint(with: [.command, .control])
+        guard system != .mac else { return false }
+        return ["d", "minus"].contains(key) && !modifiers.isDisjoint(with: [.command, .control])
     }
 
     /// The key of the Mac that does what this one does at `target`; this one itself on the Mac.
