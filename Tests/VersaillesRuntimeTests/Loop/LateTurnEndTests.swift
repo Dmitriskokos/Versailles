@@ -67,7 +67,8 @@ struct LateTurnEndTests {
         let ends = await ends(timing, 2)
         #expect(ends.map(\.detail) == ["interrupted:voice", "done"])
         #expect(Set(ends.map(\.turnID)).count == 2)
-        #expect(remembered == ["pedido novo"])
+        #expect(remembered == ["pedido antigo", "pedido novo"])
+        #expect(recent.conversation.exchanges(now: session.time.source.now()).map(\.wasStopped) == [true, false])
         await session.coordinator.stop()
     }
 

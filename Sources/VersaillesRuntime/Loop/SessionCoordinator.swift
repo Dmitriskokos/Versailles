@@ -1438,6 +1438,7 @@ public actor SessionCoordinator {
         warmUpTask?.cancel()
         warmUpTask = nil
 
+        let interruptedGeneration = activeTurnGeneration
         activeTurnGeneration &+= 1
         endVerification()
         lastInterruptedGeneration = activeTurnGeneration
@@ -1466,7 +1467,12 @@ public actor SessionCoordinator {
         // Emit the terminal timing marker before the first teardown await. The cancelled child
         // may otherwise finish first and clear the active clock, which would drop turnFinished.
         if let capturedTurnID {
-            await emitTiming(stage: .turnFinished, turnID: capturedTurnID, detail: "interrupted:\(source.rawValue)")
+            await emitTiming(
+                stage: .turnFinished,
+                turnID: capturedTurnID,
+                detail: "interrupted:\(source.rawValue)",
+                stopped: Self.isPersonStop(source) ? interruptedGeneration : nil
+            )
         }
 
         diagnose("interrupted source=\(source.rawValue) reason=\(wasActive ? "duringTurn" : "idle")")
@@ -4217,15 +4223,23 @@ public actor SessionCoordinator {
         return true
     }
 
+    /// Whether the person stopped the turn directly (as opposed to safety, text, or UI cancellation).
+    private static func isPersonStop(_ source: InterruptSource) -> Bool {
+        switch source {
+        case .shortcut, .voice, .escapeKey, .userMouse, .userKeyboard: true
+        case .text, .ui, .safety: false
+        }
+    }
+
     /// Keeps what this turn was for the next one to lean on, as it ends (`RecentConversation`).
-    private func rememberTurn(ending detail: String?) async {
-        guard !turnIsSmallTalk, let said = turnRequest?.transcript, turnRequest?.generation == activeTurnGeneration else { return }
+    private func rememberTurn(ending detail: String?, stopped: UInt64? = nil) async {
+        guard !turnIsSmallTalk, let said = turnRequest?.transcript, turnRequest?.generation == (stopped ?? activeTurnGeneration) else { return }
         let conversation = dependencies.recentRequest.conversation, now = timeSource.now()
         // With a local last step the screen after it is still to come: the place is the one it acted on, or the app it opened.
         let screen = currentObservation ?? turnActedOn, app = screen?.snapshot.app ?? turnOpenedApplication
         let isPrivate = screen.map(Self.isPrivate) ?? Self.isPrivate(app)
-        // Talk nobody asked for, and what the person took back, say nothing about what comes next.
-        if ["ignored", "declined"].contains(detail) || detail?.hasPrefix("interrupted") == true {
+        // Talk nobody asked for, non-person stops, and stopped turns that already replied say nothing about what comes next.
+        if ["ignored", "declined"].contains(detail) || detail?.hasPrefix("interrupted") == true && stopped == nil || stopped != nil && turnReply != nil {
             if let screen { forgetWhereItIsPrivate(screen) }
             if turnChange != nil { conversation.forgetChanges() }
             return
@@ -4237,13 +4251,13 @@ public actor SessionCoordinator {
         }
         let wakeWords = Set(FastPathEngine().config.wakeWordVariants)
         let outcome: RecentConversation.Exchange.Outcome
-        var thread = turnThread
-        if thread == nil, case let .answered(text)? = turnReply {
+        var thread = stopped == nil ? turnThread : nil
+        if stopped == nil, thread == nil, case let .answered(text)? = turnReply {
             thread = conversation.thread(of: said.text, answered: text, locale: said.locale, wakeWords: wakeWords)
         }
         // A sum or the time comes from no page.
         if thread == nil, isPrivate { return conversation.forgetExchanges() }
-        if thread == nil, await isAboutMoney() {
+        if thread == nil, await isAboutMoney(stopped: stopped != nil) {
             conversation.forgetWhatWasSaid()
             return
         }
@@ -4257,19 +4271,27 @@ public actor SessionCoordinator {
             let steps = await currentTurnHistory().filter { $0.outcome == .success }.compactMap(shortLine)
             outcome = steps.isEmpty ? .notDone : .did(Array(steps.prefix(4)))
         }
-        turnText?.keepOwner(from: turnEarlier.compactMap(\.text))
-        let earlier = turnText.flatMap { textBefore($0, asked: said.text) }
-        if var typed = turnText, let left = await textLeft(of: typed, with: earlier?.whole, typedIn: turnTextPlace) {
-            (typed.whole, typed.start, typed.isMoreOfTheLast) = (left.whole, left.start, left.isMoreOfAnother)
-            if left.isMoreOfAnother, let earlier {
-                // A line more in a text of the person's leaves it theirs, and the title above it is still its title.
-                (typed.isOfThePerson, typed.hasTitle) = (typed.isOfThePerson || earlier.isOfThePerson, earlier.hasTitle)
+        if stopped == nil {
+            turnText?.keepOwner(from: turnEarlier.compactMap(\.text))
+            let earlier = turnText.flatMap { textBefore($0, asked: said.text) }
+            if var typed = turnText, let left = await textLeft(of: typed, with: earlier?.whole, typedIn: turnTextPlace) {
+                (typed.whole, typed.start, typed.isMoreOfTheLast) = (left.whole, left.start, left.isMoreOfAnother)
+                if left.isMoreOfAnother, let earlier {
+                    // A line more in a text of the person's leaves it theirs, and the title above it is still its title.
+                    (typed.isOfThePerson, typed.hasTitle) = (typed.isOfThePerson || earlier.isOfThePerson, earlier.hasTitle)
+                }
+                turnText = typed
             }
-            turnText = typed
+            if turnText?.isAPieceOfAnother == true { turnText = nil }
         }
-        if turnText?.isAPieceOfAnother == true { turnText = nil }
-        let exchange = RecentConversation.Exchange(said: said.text, outcome: outcome, thread: thread, text: turnText)
-        if outcome == .notDone, turnPageLookedAt == nil, let snapshot = currentObservation?.snapshot, let provider = dependencies.gateContextEnrichmentProvider {
+        let exchange = RecentConversation.Exchange(
+            said: said.text,
+            outcome: outcome,
+            thread: thread,
+            text: stopped == nil ? turnText : nil,
+            wasStopped: stopped != nil
+        )
+        if stopped == nil, outcome == .notDone, turnPageLookedAt == nil, let snapshot = currentObservation?.snapshot, let provider = dependencies.gateContextEnrichmentProvider {
             // No step made the gate look at the page, and what was asked there may be about money. It is kept once that is known.
             lateLook = Task.detached(priority: .utility) { [begun = turnTimesForgotten, cleared = conversation.timesCleared] in
                 if await Self.isOfMoney(snapshot, provider) { return conversation.forgetWhatWasSaid() }
@@ -4277,10 +4299,16 @@ public actor SessionCoordinator {
             }
             return
         }
-        conversation.note(exchange, at: now, begun: turnTimesForgotten, changes: turnChangesLeft ?? changesOfTheText(after: conversation.changes(now: now)))
+        if stopped != nil, turnChange != nil { conversation.forgetChanges() }
+        conversation.note(
+            exchange,
+            at: now,
+            begun: turnTimesForgotten,
+            changes: stopped == nil ? (turnChangesLeft ?? changesOfTheText(after: conversation.changes(now: now))) : nil
+        )
         turnChange = nil
         diagnose("conversation exchanges=\(conversation.exchanges(now: now).count)")
-        if turnReply == nil, turnText == nil, let screen { forgetWhereItIsPrivate(screen) }
+        if stopped == nil, turnReply == nil, turnText == nil, let screen { forgetWhereItIsPrivate(screen) }
         if case let .clock(_, language)? = thread {
             // The next words may bring a place: its name has to be known before they are judged.
             let places = conversation.clock.places
@@ -4289,10 +4317,10 @@ public actor SessionCoordinator {
     }
 
     /// Whether this turn may be about a bank's page or a checkout. The gate looked at the page under each step: only what was told
-    /// or typed from a later reading needs another look, which takes a moment on a long page.
-    private func isAboutMoney() async -> Bool {
+    /// or typed from a later reading needs another look, which takes a moment on a long page. Stopped turns check right away too.
+    private func isAboutMoney(stopped: Bool = false) async -> Bool {
         if turnWasOnMoney { return true }
-        guard turnReply != nil || turnText != nil, let observation = currentObservation, observation.generation != turnPageLookedAt,
+        guard turnReply != nil || turnText != nil || stopped, let observation = currentObservation, observation.generation != turnPageLookedAt,
               let provider = dependencies.gateContextEnrichmentProvider else { return false }
         return await Self.isOfMoney(observation.snapshot, provider)
     }
@@ -12681,6 +12709,10 @@ public actor SessionCoordinator {
         endVerification()
         interruptedResetTask?.cancel()
         interruptedResetTask = nil
+        if Self.isPersonStop(source) {
+            if let clock = ownClock() { finishedTurnIDs.insert(clock.turnID) }
+            await rememberTurn(ending: "interrupted:\(source.rawValue)", stopped: generation)
+        }
         diagnose("interrupted source=\(source.rawValue) reason=duringAction")
         await dependencies.eventBus.publish(.interrupted(source))
         await transition(to: .interrupted, detail: Self.interruptDetail(for: source))
@@ -13031,14 +13063,14 @@ public actor SessionCoordinator {
         return clock
     }
 
-    private func emitTiming(stage: LoopTimingStage, turnID: UUID? = nil, detail: String? = nil) async {
+    private func emitTiming(stage: LoopTimingStage, turnID: UUID? = nil, detail: String? = nil, stopped: UInt64? = nil) async {
         // Timing markers are emitted only while their real turn clock exists. Dropping late or
         // orphaned markers is better than fabricating a zero elapsed measurement.
         guard let clock = ownClock(turnID) else { return }
         if stage == .turnFinished {
             guard !finishedTurnIDs.contains(clock.turnID) else { return }
             finishedTurnIDs.insert(clock.turnID)
-            await rememberTurn(ending: detail)
+            await rememberTurn(ending: detail, stopped: stopped)
         }
         await timingBus.publish(clock.makeEvent(stage: stage, detail: detail))
     }
