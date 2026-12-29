@@ -17,7 +17,7 @@ public enum MacUserInputEvent: Hashable, Sendable {
     /// itself, in points (top-left origin, y down — the `CGEvent.location` convention).
     case mouseClicked(point: Point)
     case keyPressed
-    case scrollWheel
+    case scrollWheel(point: Point)
 
     /// The portable equivalent event, for bridges that only need the interruption signal.
     public var portable: UserInputEvent {
@@ -122,6 +122,13 @@ public final class CGEventInputDriver: InputDriver, @unchecked Sendable {
     /// The buttons the agent holds down (a `.mouseDown` with no `.mouseUp` yet). While one is held, a move is
     /// sent as that button's drag event, as a hand on the mouse would produce, not as a plain move.
     private let heldButtons = OSAllocatedUnfairLock<Set<MouseButton>>(initialState: [])
+    /// Configured global shortcut ignored by the keyboard tap so pressing it to answer does not interrupt.
+    private let ignoredShortcut = OSAllocatedUnfairLock<CGUserInputClassifier.Shortcut?>(initialState: nil)
+
+    /// Sets (or clears with `nil`) the global shortcut key combination filtered out of real user key events.
+    public func setIgnoredShortcut(_ shortcut: CGUserInputClassifier.Shortcut?) {
+        ignoredShortcut.withLock { $0 = shortcut }
+    }
 
     public convenience init(agentTag: Int64 = CGInputMapping.defaultAgentEventTag,
                             beforeVolumeKey: @escaping @Sendable () async -> Void = {}) {
@@ -690,10 +697,12 @@ public final class CGEventInputDriver: InputDriver, @unchecked Sendable {
     private func handleTapEvent(type: CGEventType, event: CGEvent) {
         let userData = event.getIntegerValueField(.eventSourceUserData)
         let keyCode = (type == .keyDown) ? event.getIntegerValueField(.keyboardEventKeycode) : 0
+        let flags: CGEventFlags = (type == .keyDown) ? event.flags : []
         let isAutoRepeat = (type == .keyDown) ? (event.getIntegerValueField(.keyboardEventAutorepeat) != 0) : false
         let now = Date()
         let sourceStateID = event.getIntegerValueField(.eventSourceStateID)
         let sourceUnixProcessID = event.getIntegerValueField(.eventSourceUnixProcessID)
+        let shortcut = ignoredShortcut.withLock { $0 }
 
         // One classification per event, with the full synthetic filter (agent tag, non-HID
         // source, own PID) on every signal: mouse-downs, moves and keys alike. Both the
@@ -701,10 +710,12 @@ public final class CGEventInputDriver: InputDriver, @unchecked Sendable {
         guard let classified = classifier.classify(
             type: type,
             keyCode: keyCode,
+            flags: flags,
             isAutoRepeat: isAutoRepeat,
             userData: userData,
             sourceStateID: sourceStateID,
             sourceUnixProcessID: sourceUnixProcessID,
+            shortcut: shortcut,
             timestamp: now
         ) else { return }
 
@@ -719,7 +730,7 @@ public final class CGEventInputDriver: InputDriver, @unchecked Sendable {
         case .keyPressed:
             macActivityHub.yield(.keyPressed)
         case .scrollWheel:
-            macActivityHub.yield(.scrollWheel)
+            macActivityHub.yield(.scrollWheel(point: Point(x: event.location.x, y: event.location.y)))
         }
     }
 }

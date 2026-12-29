@@ -37,10 +37,43 @@ constexpr int kModifiers[] = {VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK
 // Written on the hook threads: what the keyboard said last, and how many of them are listening.
 std::atomic<int> g_heldModifiers{0};
 std::atomic<int> g_keyboardHooks{0};
+std::atomic<uint32_t> g_shortcutModifiers{0};
+std::atomic<uint32_t> g_shortcutVk{0};
 
 int modifierBit(DWORD vkCode) {
     for (int index = 0; index < 8; ++index) {
         if (kModifiers[index] == static_cast<int>(vkCode)) return 1 << index;
+    }
+    return 0;
+}
+
+uint32_t shortcutModifierForVk(uint32_t vk) {
+    switch (vk) {
+        case VK_LSHIFT: case VK_RSHIFT: return MOD_SHIFT;
+        case VK_LCONTROL: case VK_RCONTROL: return MOD_CONTROL;
+        case VK_LMENU: case VK_RMENU: return MOD_ALT;
+        case VK_LWIN: case VK_RWIN: return MOD_WIN;
+        default: return 0;
+    }
+}
+
+uint32_t shortcutModifiersFromHeld(int held) {
+    uint32_t mask = 0;
+    if (held & ((1 << 0) | (1 << 1))) mask |= MOD_SHIFT;
+    if (held & ((1 << 2) | (1 << 3))) mask |= MOD_CONTROL;
+    if (held & ((1 << 4) | (1 << 5))) mask |= MOD_ALT;
+    if (held & ((1 << 6) | (1 << 7))) mask |= MOD_WIN;
+    return mask;
+}
+
+int isShortcutKey(uint32_t vk, int held_modifiers, uint32_t shortcut_modifiers, uint32_t shortcut_vk) {
+    if (shortcut_modifiers == 0 && shortcut_vk == 0) return 0;
+    if (vk == VK_ESCAPE) return 0;
+    if (const uint32_t vkMod = shortcutModifierForVk(vk)) {
+        return (shortcut_modifiers & vkMod) != 0 ? 1 : 0;
+    }
+    if (shortcut_vk != 0 && vk == shortcut_vk) {
+        return shortcutModifiersFromHeld(held_modifiers) == shortcut_modifiers ? 1 : 0;
     }
     return 0;
 }
@@ -158,6 +191,10 @@ LRESULT CALLBACK keyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
             else g_heldModifiers.fetch_and(~bit);
         }
         if (isTheirs && isDown) {
+            if (isShortcutKey(static_cast<uint32_t>(kb->vkCode), g_heldModifiers.load(),
+                              g_shortcutModifiers.load(), g_shortcutVk.load())) {
+                return CallNextHookEx(nullptr, nCode, wParam, lParam);
+            }
             if (watcher->includeMouse) {
                 POINT point{};
                 GetCursorPos(&point);
@@ -532,6 +569,20 @@ void versailles_win_hooks_stop(void* handle) {
         delete watcher;
     } catch (...) {
     }
+}
+
+void versailles_win_hooks_set_shortcut(uint32_t modifiers, uint32_t vk) {
+    g_shortcutModifiers.store(modifiers);
+    g_shortcutVk.store(vk);
+}
+
+int versailles_win_hooks_is_shortcut_key(
+    uint32_t vk,
+    int held_modifiers,
+    uint32_t shortcut_modifiers,
+    uint32_t shortcut_vk
+) {
+    return isShortcutKey(vk, held_modifiers, shortcut_modifiers, shortcut_vk);
 }
 
 int versailles_win_hooks_held_modifiers(void) {

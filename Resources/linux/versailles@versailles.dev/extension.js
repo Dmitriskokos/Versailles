@@ -305,6 +305,7 @@ export default class Versailles extends Extension {
         if (kind === 'key' && this._ui?.isOfTheShortcut(event)) return;
         if (kind === 'key' && event.get_key_symbol() === Clutter.KEY_Escape) kind = 'escape';
         if (kind === 'escape') this._ui?.escaped();
+        if (kind === 'key' && this._ui?.holdsQuestionFocus) return;
         const [x, y] = kind === 'click' || kind === 'scroll' ? event.get_coords() : global.get_pointer();
         // What is done on the pill or in the bar is said by them.
         if (this._ui?.holds(x, y)) return;

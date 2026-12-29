@@ -55,11 +55,11 @@ function watched(moves = true) {
         _pointer: {notify_absolute_motion() {}},
     });
     shell.call(program, 'Watch', {on: true, moves});
-    const event = (type, x, y, isOfAProgram) => ({type: () => type, get_coords: () => [x, y], get_key_symbol: () => 65, isOfAProgram});
+    const event = (type, x, y, isOfAProgram, keySymbol = 65) => ({type: () => type, get_coords: () => [x, y], get_key_symbol: () => keySymbol, isOfAProgram});
     return {shell, program, told,
         move: (x, y, isOfAProgram = false) => shell._sawEvent(event(3, x, y, isOfAProgram)),
         click: (x, y) => shell._sawEvent(event(2, x, y, false)),
-        key: () => shell._sawEvent(event(1, 0, 0, false)),
+        key: (symbol = 65) => shell._sawEvent(event(1, 0, 0, false, symbol)),
         scroll: (x, y, isOfAProgram = false) => shell._sawEvent(event(4, x, y, isOfAProgram))};
 }
 
@@ -139,4 +139,27 @@ const wait = ms => GLib.usleep(ms * 1000);
     check(`${told}` === 'scroll', `Own scroll: ${told}`);
 }
 
-print('linux-mouse: all 7 cases passed');
+// 8. Pressing the configured shortcut key does not tell a key intervention; ordinary keys still do.
+{
+    const {shell, told, key} = watched();
+    shell._ui = {holds: () => false, holdsQuestionFocus: false, isOfTheShortcut: ev => ev.get_key_symbol() === 32, joinShortcut() {}, escaped() {}};
+    key(32);
+    check(told.length === 0, `Shortcut key told: ${told}`);
+    key(65);
+    check(`${told}` === 'key', `Ordinary key: ${told}`);
+}
+
+// 9. Keys pressed while an open question pill holds keyboard focus do not count as intervention; Escape still does.
+{
+    const {shell, told, key} = watched();
+    shell._ui = {holds: () => false, holdsQuestionFocus: true, isOfTheShortcut: () => false, joinShortcut() {}, escaped() {}};
+    key(65);
+    check(told.length === 0, `Question pill key told: ${told}`);
+    key(27);
+    check(`${told}` === 'escape', `Escape with question focus: ${told}`);
+    shell._ui.holdsQuestionFocus = false;
+    key(65);
+    check(`${told}` === 'escape,key', `Key after focus left pill: ${told}`);
+}
+
+print('linux-mouse: all 9 cases passed');

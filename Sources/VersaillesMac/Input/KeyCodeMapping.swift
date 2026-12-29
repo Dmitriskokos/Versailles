@@ -160,6 +160,25 @@ public enum CGInputMapping: Sendable {
 
 /// Classifies raw `CGEvent` metadata into real `UserInputEvent` values while filtering agent events.
 public struct CGUserInputClassifier: Sendable {
+    public struct Shortcut: Equatable, Sendable {
+        public static let relevantModifiers: CGEventFlags = [
+            .maskShift, .maskControl, .maskAlternate, .maskCommand,
+        ]
+
+        public let keyCode: CGKeyCode
+        public let modifiers: CGEventFlags
+
+        public init(keyCode: CGKeyCode, modifiers: CGEventFlags) {
+            self.keyCode = keyCode
+            self.modifiers = modifiers.intersection(Self.relevantModifiers)
+        }
+
+        public func matches(keyCode: Int64, flags: CGEventFlags) -> Bool {
+            keyCode == Int64(self.keyCode)
+                && flags.intersection(Self.relevantModifiers) == modifiers
+        }
+    }
+
     public static let escapeKeyCode: Int64 = Int64(CGInputMapping.keyCode(for: .escape))
 
     public let agentTag: Int64
@@ -193,10 +212,12 @@ public struct CGUserInputClassifier: Sendable {
     public func classify(
         type: CGEventType,
         keyCode: Int64 = 0,
+        flags: CGEventFlags = [],
         isAutoRepeat: Bool = false,
         userData: Int64,
         sourceStateID: Int64? = nil,
         sourceUnixProcessID: Int64? = nil,
+        shortcut: Shortcut? = nil,
         timestamp: Date = Date()
     ) -> UserInputEvent? {
         if let sourceStateID, let sourceUnixProcessID {
@@ -219,6 +240,9 @@ public struct CGUserInputClassifier: Sendable {
         case .keyDown:
             if keyCode == Self.escapeKeyCode {
                 return isAutoRepeat ? nil : .escapePressed(timestamp)
+            }
+            if let shortcut, shortcut.matches(keyCode: keyCode, flags: flags) {
+                return nil
             }
             return .keyPressed
         default:
