@@ -420,4 +420,41 @@ struct WaitingAnswersTests {
         #expect(PlannerRoundPolicy.waitedForNothingNote(after: .openURL(URL(string: "https://example.com")!)) == nil, "a page may still be on its way")
         #expect(PlannerRoundPolicy.waitedForNothingNote(after: .openApplication(name: "Mail")) == nil)
     }
+
+    @Test("after a worked step, two waits report what was done and that completion was unconfirmed")
+    func afterWorkedStepTwoWaitsSayUnconfirmed() async throws {
+        let mute = item("m", .button, "Mudo")
+        let click = LoopTestFixtures.step(.click(target: .element(mute.id), button: .left, count: 1), origin: .planner)
+        let wait = LoopTestFixtures.step(.wait(milliseconds: 500), origin: .planner)
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in .planner(stream: makePlannedStream([.action(click)])) },
+            continueHandler: { _, _ in makePlannedStream([.action(wait)]) })
+        let harness = LoopTestHarness(observer: FakeObserver(snapshot: screen([mute])), router: router)
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("bota o som de volta"))
+        let errors = await harness.overlay.states.filter { $0.0 == .error }.compactMap(\.1)
+        #expect(errors.count == 1)
+        let message = try #require(errors.first)
+        #expect(message.contains("Mudo"), "\(message)")
+        #expect(!message.contains("Parei sem terminar o pedido"), "\(message)")
+        #expect(!message.contains("stopped without finishing"), "\(message)")
+        #expect(message.contains("confirmar") || message.contains("confirm"), "\(message)")
+    }
+
+    @Test("waitedForNothingMessage summarizes the last worked step without leaking typed text")
+    func waitedForNothingMessageByAction() {
+        let nonePT = PlannerRoundPolicy.waitedForNothingMessage(after: nil, preferredLanguages: ["pt-BR"])
+        let noneEN = PlannerRoundPolicy.waitedForNothingMessage(after: nil, preferredLanguages: ["en-US"])
+        #expect(nonePT == "Esperei, mas a tela não mudou. Parei sem terminar o pedido.")
+        #expect(noneEN == "I waited, but the screen did not change. I stopped without finishing the request.")
+
+        let open = RepeatedStepGuard.Worked(action: .openApplication(name: "Safari"), scene: StepScene(), changedScreen: true, round: 0)
+        #expect(PlannerRoundPolicy.waitedForNothingMessage(after: open, preferredLanguages: ["pt-BR"]).contains("Safari"))
+        #expect(PlannerRoundPolicy.waitedForNothingMessage(after: open, preferredLanguages: ["en-US"]).contains("Safari"))
+
+        let typed = RepeatedStepGuard.Worked(action: .typeText(text: "segredo-123", into: nil), scene: StepScene(), changedScreen: true, round: 0)
+        let ptTyped = PlannerRoundPolicy.waitedForNothingMessage(after: typed, preferredLanguages: ["pt-BR"])
+        let enTyped = PlannerRoundPolicy.waitedForNothingMessage(after: typed, preferredLanguages: ["en-US"])
+        #expect(!ptTyped.contains("segredo-123") && !ptTyped.contains("Parei sem terminar"))
+        #expect(!enTyped.contains("segredo-123") && !enTyped.contains("stopped without finishing"))
+    }
 }

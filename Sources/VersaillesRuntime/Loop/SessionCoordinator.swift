@@ -7624,11 +7624,11 @@ public actor SessionCoordinator {
                 }
                 await presentFailure(
                     asked ? PlaybackRequest.notPlayingMessage(opened: !opened.isEmpty)
-                        : PlannerRoundPolicy.waitedForNothingMessage(),
+                        : PlannerRoundPolicy.waitedForNothingMessage(after: worked.last),
                     generation: generation
                 )
                 guard canContinueGeneration(generation) else { return }
-                await emitTiming(stage: .turnFinished, detail: "nothing-done")
+                await emitTiming(stage: .turnFinished, detail: worked.isEmpty ? "nothing-done" : "unconfirmed")
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return
             }
