@@ -198,4 +198,12 @@ struct AppWindowReturningTests {
             AXAppWindows.hasRealWindow(for: 42, in: nil)
         }) == .unknown)
     }
+
+    @Test("An application that is still launching is not treated as already running with no window")
+    func stillLaunchingIsNotAlreadyRunning() {
+        #expect(!WorkspaceApplicationController.isAlreadyRunning([]))
+        #expect(!WorkspaceApplicationController.isAlreadyRunning([(isTerminated: false, isFinishedLaunching: false)]))
+        #expect(!WorkspaceApplicationController.isAlreadyRunning([(isTerminated: true, isFinishedLaunching: true)]))
+        #expect(WorkspaceApplicationController.isAlreadyRunning([(isTerminated: false, isFinishedLaunching: true)]))
+    }
 }

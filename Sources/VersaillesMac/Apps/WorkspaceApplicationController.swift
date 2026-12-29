@@ -99,9 +99,13 @@ public final class WorkspaceApplicationController: ApplicationController, @unche
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
 
-        // Whether it was running before: a newly launched one gets its window by itself, and is only waited for by the executor.
+        // Whether it had already finished launching before: one still starting up gets its window by itself, like a newly launched one.
         let bundleID = Bundle(url: appURL)?.bundleIdentifier
-        let wasRunning = bundleID.map { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).filter { !$0.isTerminated }.isEmpty } ?? false
+        let wasRunning = bundleID.map {
+            Self.isAlreadyRunning(NSRunningApplication.runningApplications(withBundleIdentifier: $0).map {
+                ($0.isTerminated, $0.isFinishedLaunching)
+            })
+        } ?? false
         let opened: NSRunningApplication
         do {
             opened = try await workspace.openApplication(at: appURL, configuration: config)
@@ -116,6 +120,11 @@ public final class WorkspaceApplicationController: ApplicationController, @unche
         // gets the window it has back. A window that was there already is left exactly as it is.
         if wasRunning { try await windows.ensureWindow(of: Self.makeAppRef(from: opened, fallbackName: trimmed), named: trimmed) }
         return Self.makeAppRef(from: opened, fallbackName: trimmed)
+    }
+
+    /// Whether any instance was already running and finished launching (one still launching must not be reopened or asked for a second window).
+    static func isAlreadyRunning(_ instances: [(isTerminated: Bool, isFinishedLaunching: Bool)]) -> Bool {
+        instances.contains { !$0.isTerminated && $0.isFinishedLaunching }
     }
 
     /// Opens a URL in its default macOS handler.
