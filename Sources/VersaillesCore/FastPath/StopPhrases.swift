@@ -160,6 +160,31 @@ public enum StopPhrases: Sendable {
         "on", "up", "a", "just", "sec", "second", "minute", "moment", "bit", "little", "now", "there",
     ]
 
+    /// Whether `words` are a stop/cancel prefix before a pause that can be followed by a new wish ("Cancela, eu queria o Safari").
+    static func isWorkStopPrefix(_ words: [String]) -> Bool {
+        guard let first = words.first, takingBack.contains(first) || assistantStopWords.contains(first) else { return false }
+        let prefixTail: Set<String> = ["isso", "isto", "tudo", "ai", "aqui", "agora", "ja", "it", "that", "this", "everything", "now", "please", "por", "favor"]
+        return words.dropFirst().allSatisfy(prefixTail.contains)
+    }
+
+    /// Whether `words` after a stop comma open a positive wish for something else ("eu queria o Safari", "I want Safari").
+    /// Refusals and reasons to stop ("eu queria que parasse", "não quero mais", "I don't want it") return false.
+    static func opensWithAWish(_ words: [String]) -> Bool {
+        let openings: [[String]] = [
+            ["eu", "quero"], ["eu", "queria"], ["eu", "preciso"], ["eu", "gostaria", "de"], ["quero"], ["queria"], ["preciso"], ["gostaria", "de"],
+            ["i", "want"], ["i", "wanted"], ["i'd", "like"], ["i", "would", "like"], ["i", "need"],
+        ]
+        guard let opening = openings.first(where: { words.starts(with: $0) }) else { return false }
+        let rest = words.dropFirst(opening.count)
+        guard let next = rest.first else { return false }
+        let stopOrRefusal: Set<String> = ["que", "mais", "nada", "nao", "not", "mesmo", "parar", "cancelar", "pausar", "stop", "cancel", "pause", "to"]
+        if stopOrRefusal.contains(next) {
+            if next == "to", let after = rest.dropFirst().first { return !["stop", "cancel", "pause"].contains(after) }
+            return false
+        }
+        return !(rest.count == 1 && ["isso", "isto", "it", "this", "that"].contains(next))
+    }
+
     /// Whether `text` only stops, however politely: "chega", "cancela isso", "can you stop, please". With nothing running there is
     /// nothing to stop, and no model is asked about it. "Pode cancelar esse" and "chega mais pra cá" say something else too.
     public static func onlyStops(_ text: String) -> Bool {

@@ -262,6 +262,12 @@ public struct LiveSpeechSegmenter: Sendable {
                !Self.isObject(words, at: index, clauseStart: clauseStart), !protected.contains(index) {
                 return (index, index)
             }
+            if tokens[index - 1].punctuationAfter,
+               StopPhrases.isWorkStopPrefix(Array(words[clauseStart..<index])),
+               StopPhrases.opensWithAWish(Array(words[index...])),
+               !protected.contains(index) {
+                return (index, index)
+            }
             // "abre o Safari e não rola pra baixo": after a "não" the verb starts nothing of its own.
             if DeniedOrder.opens(transcript.tokens, at: index - 1) {
                 index += 1
