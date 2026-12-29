@@ -95,15 +95,14 @@ export async function swap(items, {taken = () => false, isLeft = () => false, sc
         if (window.get_maximize_flags() === BOTH_MAXIMIZED) return {blocked: i, why: 'maximized'};
         if (!window.allows_move()) return {blocked: i, why: 'system'};
     }
-    const originals = items.map(({window}) => ({window, frame: {...window.get_frame_rect()}, flags: window.get_maximize_flags()}));
+    const originals = items.map(({window}) => ({window, frame: {...window.get_frame_rect()}}));
     // A window the person took in hand is theirs: put back only the others.
     const held = () => items.map((_, index) => taken(index));
     const restore = (grabbed = []) => {
         for (let i = 0; i < originals.length; i++) {
             if (grabbed[i]) continue;
-            const {window, frame, flags} = originals[i];
-            if (flags && flags !== BOTH_MAXIMIZED) window.set_maximize_flags(flags);
-            else window.move_resize_frame(true, frame.x, frame.y, frame.width, frame.height);
+            const {window, frame} = originals[i];
+            window.move_resize_frame(true, frame.x, frame.y, frame.width, frame.height);
         }
     };
     // One direction maximized (Super+Arrow) is a half, not a maximized window: clear it as `place` does and go on.

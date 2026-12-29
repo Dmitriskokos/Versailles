@@ -25,7 +25,7 @@ public enum WindowSwapPlanner {
             return named(first, swap.firstBundleID, second, swap.secondBundleID, among: ordered)
         }
         if let first = swap.first, swap.second == nil {
-            guard let window = ordered.first(where: { matches($0, first, id: swap.firstBundleID) }) else { return .missing(first) }
+            guard let window = matching(first, id: swap.firstBundleID, among: ordered).first else { return .missing(first) }
             return unnamed(among: ordered, recent: recent, front: window)
         }
         return unnamed(among: ordered, recent: recent)
@@ -63,18 +63,29 @@ public enum WindowSwapPlanner {
         abs(lhs.minX - rhs.minX) + abs(lhs.maxX - rhs.maxX) + abs(lhs.minY - rhs.minY) + abs(lhs.maxY - rhs.maxY)
     }
 
-    private static func matches(_ window: SwappableWindow, _ name: String, id: String? = nil) -> Bool {
-        if let id {
-            if let bundle = window.app.bundleID { return bundle.caseInsensitiveCompare(id) == .orderedSame }
-        }
+    private static func matches(_ window: SwappableWindow, _ name: String) -> Bool {
         if let bundle = window.app.bundleID, bundle.caseInsensitiveCompare(name) == .orderedSame { return true }
         return TextNormalizer.normalize(window.app.name) == TextNormalizer.normalize(name)
     }
 
+    private static func matches(_ window: SwappableWindow, id: String) -> Bool {
+        window.app.bundleID?.caseInsensitiveCompare(id) == .orderedSame
+    }
+
+    /// Windows of `name`: those whose identifier `id` is first; with none, those of the same name (a shortcut or a
+    /// launcher may give the running program another identifier).
+    private static func matching(_ name: String, id: String?, among windows: [SwappableWindow]) -> [SwappableWindow] {
+        if let id {
+            let byID = windows.filter { matches($0, id: id) }
+            if !byID.isEmpty { return byID }
+        }
+        return windows.filter { matches($0, name) }
+    }
+
     private static func named(_ first: String, _ firstID: String?, _ second: String, _ secondID: String?,
                               among windows: [SwappableWindow]) -> WindowSwapPlan {
-        let firstWindows = windows.filter { matches($0, first, id: firstID) }
-        let secondWindows = windows.filter { matches($0, second, id: secondID) }
+        let firstWindows = matching(first, id: firstID, among: windows)
+        let secondWindows = matching(second, id: secondID, among: windows)
         guard let a = firstWindows.first else { return .missing(first) }
         guard let b = secondWindows.first(where: { $0.id != a.id }) else { return .missing(second) }
         return pair(a, b)

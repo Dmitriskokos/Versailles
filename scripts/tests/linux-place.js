@@ -277,4 +277,36 @@ async function describeWindow() {
     }
 }
 
-print('linux-place: all 16 cases passed');
+// 17. A half snapped with Super+Arrow goes back exactly where it was when the swap is refused; the mark is not put back.
+{
+    const leftFrame = {x: 0, y: 32, width: 960, height: 1048};
+    const snapped = fakeWindow({frame: leftFrame, flags: 2, restored: {x: 300, y: 200, width: 700, height: 500}});
+    const stuck = fakeWindow({frame: {x: 960, y: 32, width: 960, height: 1048}, onMove: () => false});
+    const answer = await swap([
+        {window: snapped, to: [960, 32, 960, 1048], place: [0.5, 0, 0.5, 1]},
+        {window: stuck, to: [0, 32, 960, 1048], place: [0, 0, 0.5, 1]},
+    ], {now: fakeClock(), scale: () => 1});
+    check(answer === 'refused', `Refused: ${answer}`);
+    check(snapped.frame.x === leftFrame.x && snapped.frame.y === leftFrame.y
+        && snapped.frame.width === leftFrame.width && snapped.frame.height === leftFrame.height,
+        `The snapped window goes back exactly where it was: ${JSON.stringify(snapped.frame)}`);
+    check(!snapped.calls.includes('set_maximize_flags:2'), `The one-way mark is not put back: ${snapped.calls}`);
+}
+
+// 18. A snapped window is also put back after unmaximize when the person grabs the other window.
+{
+    const leftFrame = {x: 0, y: 32, width: 960, height: 1048};
+    const snapped = fakeWindow({frame: leftFrame, flags: 2, restored: {x: 300, y: 200, width: 700, height: 500}});
+    const other = fakeWindow({frame: {x: 960, y: 32, width: 960, height: 1048}});
+    const answer = await swap([
+        {window: snapped, to: [960, 32, 960, 1048], place: [0.5, 0, 0.5, 1]},
+        {window: other, to: [0, 32, 960, 1048], place: [0, 0, 0.5, 1]},
+    ], {taken: index => index === 1, now: fakeClock(), scale: () => 1});
+    check(answer === 'taken', `Taken by the person: ${answer}`);
+    check(snapped.frame.x === leftFrame.x && snapped.frame.y === leftFrame.y
+        && snapped.frame.width === leftFrame.width && snapped.frame.height === leftFrame.height,
+        `The snapped window goes back exactly where it was: ${JSON.stringify(snapped.frame)}`);
+    check(other.calls.length === 0, `The held window is not moved: ${other.calls}`);
+}
+
+print('linux-place: all 18 cases passed');

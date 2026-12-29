@@ -179,6 +179,26 @@ struct WindowSwapTests {
         #expect(Set(moves.map(\.id)) == [notes.id, safari.id])
     }
 
+    @Test("When the resolved identifier does not match a window, the same name is taken; when both exist, the identifier wins")
+    func identifierThenName() throws {
+        let chrome = Self.window(3, AppRef(bundleID: "com.google.Chrome", name: "Chrome", pid: 23),
+                                 Rect(x: 0, y: 25, width: 1440, height: 437))
+        let proxy = Self.window(1, AppRef(bundleID: "com.example.proxy", name: "Discord", pid: 21), Self.leftHalf)
+        let swap = WindowSwap(first: "Discord", second: "Chrome", firstBundleID: "com.example.discord", secondBundleID: "com.google.Chrome")
+        guard case let .swaps(moves) = WindowSwapPlanner.plan(swap, windows: [proxy, chrome]) else {
+            Issue.record("not a swap"); return
+        }
+        #expect(Set(moves.map(\.id)) == [proxy.id, chrome.id])
+
+        let byID = Self.window(4, AppRef(bundleID: "com.example.discord", name: "Discord Proxy", pid: 24), Self.leftHalf)
+        let byName = Self.window(5, AppRef(bundleID: "com.example.other", name: "Discord", pid: 25), Self.rightHalf)
+        guard case let .swaps(chosen) = WindowSwapPlanner.plan(swap, windows: [byName, byID, chrome]) else {
+            Issue.record("not a swap"); return
+        }
+        #expect(Set(chosen.map(\.id)) == [byID.id, chrome.id])
+        _ = try #require(chosen.first { $0.id == chrome.id })
+    }
+
     @Test("The planner is told the one swap-windows line only when the request swaps windows")
     func plannerHint() {
         let now = Date(timeIntervalSince1970: 0), calendar = Calendar(identifier: .gregorian)
