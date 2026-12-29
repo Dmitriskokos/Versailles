@@ -6945,7 +6945,8 @@ public actor SessionCoordinator {
                                 turnOnlyChecks = !isTheEnd
                             }
                             // Also after a wait: the page asked for may have been still loading.
-                            if isTheEnd || OnePressRequest.isDone(transcript.text, by: worked.last, on: screenBeforeLastActed,
+                            if canContinueGeneration(generation),
+                               isTheEnd || OnePressRequest.isDone(transcript.text, by: worked.last, on: screenBeforeLastActed,
                                                                   leaving: currentObservation?.snapshot, system: system) {
                                 diagnose("planner round=\(iteration) the one press asked for is done; turn finished")
                                 launchDetachedTeardownIfActive(generation: generation)
@@ -7166,7 +7167,7 @@ public actor SessionCoordinator {
             }
 
             // The model wrote no `done`, and none is needed: it ends as if it had.
-            if !sawTerminal, !shouldReplan, unreadableLines.isEmpty, actedThisAnswer, untoldRefusal == nil, unrecoveredFailure == nil,
+            if !sawTerminal, !shouldReplan, canContinueGeneration(generation), unreadableLines.isEmpty, actedThisAnswer || waitedThisAnswer, untoldRefusal == nil, unrecoveredFailure == nil,
                pendingPlannerNote == nil, isSeenDone(parts, worked, before: screenBeforeLastActed), doubt(.done, ends, worked: worked) == nil {
                 diagnose("planner round=\(iteration) every part of the request was seen done; turn finished")
                 sawTerminal = true
@@ -8886,8 +8887,8 @@ public actor SessionCoordinator {
         let observationBefore = currentObservation
         turnScenes[step.id] = scene(of: step.action, element: resolvedElement, on: observationBefore)
         lastStepChangedScreen = true
-        lastStepWrittenField = executionResult.writtenField
         if case .wait = step.action {} else {
+            lastStepWrittenField = executionResult.writtenField
             lastStepOpened = executionResult.openedApplication
             if executionResult.outcome == .success, activeTurnGeneration == generation { turnActionsDone += 1 }
         }
