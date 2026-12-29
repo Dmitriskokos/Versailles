@@ -147,7 +147,33 @@ extension WindowsSettings {
         }
     }
 
-    func text(_ portuguese: String, _ english: String) -> String { appText(portuguese, english, preferredLanguages: languages) }
+    private static let localLabels = [
+        "Welcome to Versailles": "Versailles · Basalt", "Welcome to Versailles.": "Добро пожаловать!",
+        "Say or type a request. Versailles sees your screen and acts for you.": "Скажите или напишите команду. Помощник видит экран и управляет компьютером.",
+        "Settings": "Настройки", "General": "Основные", "Voice": "Голос", "Shortcut": "Горячая клавиша",
+        "Providers": "Модели", "Providers and keys": "Модели и ключи", "Privacy": "Конфиденциальность",
+        "Your voice.": "Ваш голос", "Test Microphone": "Проверить микрофон", "Microphone": "Микрофон",
+        "Silent mode": "Без звука", "Silent mode · turn off spoken replies": "Без звука · отключить голосовые ответы",
+        "Use": "Выбрать", "In use": "Выбрано", "Do not use": "Отключить", "Remove": "Удалить",
+        "Download": "Загрузить", "Cancel": "Отмена", "Close": "Закрыть", "Save": "Сохранить",
+        "Test connection": "Проверить связь", "Configure": "Настроить", "Key saved": "Ключ сохранён",
+        "Key missing": "Нужен ключ", "New API key": "Новый ключ API", "Enabled": "Включено",
+        "Disabled": "Отключено", "List Models": "Список моделей", "List": "Назад",
+        "Add provider": "Добавить модель", "API address": "Адрес API", "Model": "Модель",
+        "Provider name": "Название", "Save Provider": "Сохранить", "Back to list": "К списку",
+        "Final test": "Проверка", "All set": "Готово", "Continue": "Далее", "Go to Test": "К проверке",
+        "Open Calculator": "Открыть калькулятор", "Try again": "Повторить", "Done": "Готово",
+        "Use only local mode": "Только простые команды без модели",
+        "Simple commands, like opening an app or scrolling the page, work. Requests that need a model don't. Transcription and voice are chosen separately.": "Этот режим отключает и локальную Qwen4. Распознавание и голос настраиваются отдельно.",
+        "Open Calculator with Versailles. The test runs on this PC and needs no microphone or network.": "Проверьте запуск калькулятора. Для этой проверки не нужны микрофон и интернет.",
+        "That was you asking.": "Голосовая команда распознана.",
+        "Calculator opened with your voice. Every request works like this: hold, speak and let go.": "Калькулятор открыт. Для следующей команды зажмите клавиши, говорите и отпустите."
+    ]
+
+    func text(_ portuguese: String, _ english: String) -> String {
+        if ConfiguredProvider.basaltSession, let value = Self.localLabels[english] { return value }
+        return appText(portuguese, english, preferredLanguages: languages)
+    }
 
     /// Windows shows only how loud its microphone hears.
     var ownMicrophoneLines: [SettingsLine] { [] }

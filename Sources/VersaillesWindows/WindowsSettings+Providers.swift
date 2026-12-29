@@ -296,7 +296,7 @@ extension WindowsSettings {
 
     private func readDecisionKey(in configuration: ProvidersConfiguration) async -> (present: Bool, problem: SecretAccessProblem?) {
         let decisionRefs = configuration.providers
-            .filter { $0.enabled && $0.effectiveKind == .decision }
+            .filter { $0.suppliesDecisionKey }
             .compactMap(\.secretRef)
         var problem: SecretAccessProblem?
         for ref in decisionRefs {
@@ -1057,7 +1057,7 @@ extension WindowsSettings {
 
         // A decision key just saved takes the person out of local-only mode, like the welcome does.
         let keySavedForDecision = proposed.providers.contains { entry in
-            entry.enabled && entry.effectiveKind == .decision && entry.secretRef.map { secretRefs.contains($0) } == true
+            entry.suppliesDecisionKey && entry.secretRef.map { secretRefs.contains($0) } == true
         }
         if key != nil, keySavedForDecision { try? LocalOnlyChoice.set(false, in: onboardingStore) }
 
@@ -1111,7 +1111,7 @@ extension WindowsSettings {
 
         lines += [
             .tabs("provider.tab", value: provider.tab.rawValue, ProviderFunctionGroup.displayOrder.map {
-                .init(value: $0.rawValue, title: $0.title(preferredLanguages: languages))
+                .init(value: $0.rawValue, title: ConfiguredProvider.basaltSession ? [.decision: "Действия", .text: "Текст", .voice: "Голос"][$0] ?? $0.rawValue : $0.title(preferredLanguages: languages))
             }),
             .icon("provider.add", text("Adicionar provedor", "Add provider"), .add),
         ]
@@ -1153,6 +1153,23 @@ extension WindowsSettings {
     }
 
     private var listLines: [SettingsLine] {
+        if ConfiguredProvider.basaltSession && provider.tab == .decision {
+            let ready = provider.hasDecisionKey && !provider.localOnly
+            return [
+                .row("Basalt · Qwen4", BasaltDecisionProvider.base),
+                .status(ready ? .plain : .bad, ready
+                    ? "Ключ найден. Решения и анализ экрана выполняются на ноутбуке."
+                    : "Проверьте ключ Basalt во вкладке «Текст» и отключите режим простых команд."),
+            ] + localOnlyLines
+        }
+        if ConfiguredProvider.basaltSession && provider.tab == .voice {
+            return [.row("Supertonic 3", "Мужской голос M2 · русский язык. Распознавание настраивается в разделе голоса.")]
+        }
+        if ConfiguredProvider.basaltSession && provider.tab == .text,
+           let entry = provider.configuration.providers.first(where: { $0.isBasaltText }) {
+            return [.row("Basalt Qwen4", "Основная модель · basalt"), badge(for: entry),
+                    .button("provider.edit:\(entry.id.rawValue)", "Настроить")]
+        }
         var lines = [explanation(of: provider.tab)]
 
         if let problem = provider.decisionKeyProblem {

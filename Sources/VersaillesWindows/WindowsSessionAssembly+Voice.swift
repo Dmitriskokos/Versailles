@@ -236,7 +236,10 @@ extension WindowsSessionAssembly {
         let withWindowsBehind: (any TextToSpeechProvider)? = chosenVoice.map {
             OfflineTextToSpeech($0, here: WindowsTextToSpeechProvider(), network: voice.network)
         }
-        let textToSpeech = test.textToSpeech ?? withWindowsBehind ?? WindowsTextToSpeechProvider()
+        var textToSpeech: any TextToSpeechProvider = test.textToSpeech ?? withWindowsBehind ?? WindowsTextToSpeechProvider()
+        if test.textToSpeech == nil, let localVoice = Self.basaltVoice(transport: transport) {
+            textToSpeech = localVoice
+        }
         let memory = voiceMemory ?? MicrophoneVoiceMemory()
         let called = CalledVoiceIO(VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
@@ -560,6 +563,7 @@ extension WindowsSessionAssembly {
     /// The language of recognition and of the voice, from Windows itself: Foundation answers `en-001` here whatever
     /// the person's language, and Portuguese speech would be recognized as English.
     static func speechLocale() -> String {
+        if ConfiguredProvider.basaltSession { return "ru-RU" }
         var format = [WCHAR](repeating: 0, count: Int(LOCALE_NAME_MAX_LENGTH)), region = format
         _ = GetUserDefaultLocaleName(&format, Int32(format.count))
         _ = GetUserDefaultGeoName(&region, Int32(region.count))
@@ -779,5 +783,18 @@ extension WindowsSessionAssembly {
     func setSilentMode(_ on: Bool) async {
         stateLock.withLock { voiceState.silentMode = on }
         await currentSession()?.setSilentMode(on)
+    }
+}
+
+extension WindowsSessionAssembly {
+    public static func basaltVoice(transport: any HTTPTransport) -> (any TextToSpeechProvider)? {
+        guard ConfiguredProvider.basaltSession,
+              let port = UInt16(ProcessInfo.processInfo.environment["VERSAILLES_VOICE_PORT"] ?? ""), port > 0,
+              let token = ProcessInfo.processInfo.environment["VERSAILLES_VOICE_TOKEN"], !token.isEmpty,
+              let root = URL(string: "http://127.0.0.1:\(port)") else { return nil }
+        return OpenAISpeechTextToSpeechProvider(
+            id: ProviderID(rawValue: "local-ru"), displayName: "Supertonic 3",
+            configuration: .init(baseURL: root, apiKey: Secret(token), ttsModel: "supertonic-3",
+                                 defaultVoice: "M2", ttsSampleRate: 44100), transport: transport)
     }
 }

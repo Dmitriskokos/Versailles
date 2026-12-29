@@ -729,6 +729,9 @@ extension WindowsSettings {
                 welcomeState.recommendation?.hardwareSummary ?? ""
             )
         case .providers:
+            if ConfiguredProvider.basaltSession {
+                return ("Локальная модель", "Basalt и Qwen4 выбирают действия по вашей команде и изображению экрана. Для смены ключа откройте вкладку «Текст».", "Для работы запустите API в Basalt Studio и включите Vision.")
+            }
             return (
                 descriptor?.title ?? OnboardingStrings.stepTitle(.providers, locale: locale),
                 OnboardingStrings.stepBody(.providers, locale: locale, on: .current),
@@ -736,6 +739,9 @@ extension WindowsSettings {
                      "Decision and text providers may receive your command, text, and screen images.")
             )
         case .shortcutAndDemo where !welcomeState.showingDemo:
+            if ConfiguredProvider.basaltSession {
+                return ("Горячая клавиша", "Зажмите клавиши, произнесите команду и отпустите. Короткое нажатие открывает поле ввода. Esc отменяет команду.", "")
+            }
             return (
                 text("Atalho", "Shortcut"),
                 text("Segure o atalho e fale: soltar envia o pedido. Um toque rápido abre o campo para digitar, e Esc cancela. Para trocá-lo, clique no gravador e pressione a nova combinação.",
@@ -911,9 +917,16 @@ extension WindowsSettings {
         }
 
         // Skip button (steps 3, 4 and 6).
+        func localLabel(_ name: String) -> String {
+            guard ConfiguredProvider.basaltSession else { return name }
+            return ["Get Started": "Начать", "Continue": "Далее", "Save Voice": "Сохранить",
+                    "Use Local-Only Mode": "Без модели", "Skip for Now": "Пропустить",
+                    "Go to Test": "К проверке", "Skip Test": "Пропустить", "Finish": "Готово",
+                    "Close": "Закрыть"][name] ?? name
+        }
         if let skip = OnboardingStrings.skipActionLabel(step, locale: locale),
            step != .shortcutAndDemo || welcomeState.showingDemo {
-            lines.append(.footerButton("welcome.skip", skip, .plain, side: .right))
+            lines.append(.footerButton("welcome.skip", localLabel(skip), .plain, side: .right))
         }
 
         let primaryLabel: String
@@ -941,7 +954,7 @@ extension WindowsSettings {
             primaryLabel = text("Fechar", "Close")
             primaryEnabled = true
         }
-        lines.append(.footerButton("welcome.next", primaryLabel, .main, side: .right, enabled: primaryEnabled))
+        lines.append(.footerButton("welcome.next", localLabel(primaryLabel), .main, side: .right, enabled: primaryEnabled))
         return lines
     }
 }
