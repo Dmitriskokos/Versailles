@@ -11,6 +11,11 @@ enum WindowRequest {
     static func actions(for request: String, front: AppRef?, applications: CitedApplicationFinder, on system: HostSystem = .current) -> [Action]? {
         guard !FastPathEngine.isQuoted(request) else { return nil }
         let words = Reader(request, system, front)
+        if let (head, swap) = words.trailingSwap(applications) {
+            guard let head else { return [.swapWindows(swap)] }
+            guard let first = actions(for: head, front: front, applications: applications, on: system) else { return nil }
+            return first + [.swapWindows(swap)]
+        }
         guard words.mayBeAboutWindows,
               let orders = words.hides(applications) ?? words.standsSideBySide(applications) ?? words.places(applications) else { return nil }
         var front = front?.bundleID
@@ -87,6 +92,97 @@ enum WindowRequest {
         var mayBeAboutWindows: Bool {
             WindowPlace.mayBeSaid(in: plain) || plain.contains(where: hiding.contains) || sideBySideEnding != nil || theOtherSide != nil || asksToSplit
         }
+
+        /// A swap said alone, or at the end of a request that already placed or opened windows. `head`: what comes before
+        /// it, as written; nil when the whole request is only the swap.
+        func trailingSwap(_ applications: CitedApplicationFinder) -> (head: String?, swap: WindowSwap)? {
+            let trimmed = Self.trimmedCourtesy(plain, written: written, marked: isMarked)
+            if let swap = swapClause(trimmed.words, trimmed.written, applications) { return (nil, swap) }
+            guard plain.count > 1 else { return nil }
+            for start in 1..<plain.count {
+                let before = plain[start - 1]
+                let marked = isMarked[start - 1]
+                guard courtesy.contains(before) || marked || [",", "e", "and"].contains(written[start - 1].lowercased()) else { continue }
+                let tail = Self.trimmedCourtesy(Array(plain[start...]), written: Array(written[start...]), marked: Array(isMarked[start...]))
+                guard let swap = swapClause(tail.words, tail.written, applications) else { continue }
+                // The marks of the words before it are kept, so the orders before the swap read apart as they were said.
+                var headWords = (0..<start).map { written[$0] + (isMarked[$0] ? "," : "") }
+                while let last = headWords.last {
+                    let bare = TextNormalizer.normalize(last.trimmingCharacters(in: CharacterSet.punctuationCharacters))
+                    guard courtesy.contains(bare) || last.allSatisfy(\.isPunctuation) else { break }
+                    headWords.removeLast()
+                }
+                guard !headWords.isEmpty else { continue }
+                return (headWords.joined(separator: " "), swap)
+            }
+            return nil
+        }
+
+        private static func trimmedCourtesy(_ words: [String], written: [String], marked: [Bool]) -> (words: [String], written: [String]) {
+            var from = 0, to = words.count
+            while from < to, courtesy.contains(words[from]) { from += 1 }
+            while to > from, courtesy.contains(words[to - 1]) || marked[to - 1] && written[to - 1].allSatisfy(\.isPunctuation) { to -= 1 }
+            return (Array(words[from..<to]), Array(written[from..<to]))
+        }
+
+        /// Whether the words say to swap two windows, and which two. Nil for anything else ("troca de aba", "troca a música").
+        private func swapClause(_ words: [String], _ written: [String], _ applications: CitedApplicationFinder) -> WindowSwap? {
+            guard !words.isEmpty else { return nil }
+            // "Põe um no lugar do outro": the placing verb with the pair said whole.
+            if WindowRequest.placing.contains(words[0]) || moves(words[0]) {
+                let rest = Array(words.dropFirst())
+                if Self.pairEndings.contains(rest) { return WindowSwap() }
+            }
+            guard Self.swapVerbs.contains(words[0]) else { return nil }
+            let verb = words[0]
+            let rest = Array(words.dropFirst())
+            // "Switch to Safari" goes somewhere; "troca de aba" swaps something else.
+            if ["switch", "swap", "troca", "troque", "trocar", "inverte", "inverta", "inverter", "invert"].contains(verb), let first = rest.first {
+                if ["to", "para", "pra", "pro", "a", "ao"].contains(first) && verb != "swap" && verb != "switch" { return nil }
+                if first == "de", rest.count >= 2, !Self.swapEndings.flatMap({ $0 }).contains(rest[1]) { return nil }
+                if verb == "switch", ["to", "para", "pra"].contains(first) { return nil }
+            }
+            if rest.isEmpty { return nil }
+            // Pair said whole: "um com o outro", "um no lugar do outro".
+            for ending in Self.pairEndings where rest.count >= ending.count && rest.suffix(ending.count).elementsEqual(ending) {
+                let before = Array(rest.dropLast(ending.count))
+                if before.allSatisfy({ articles.contains($0) || Self.pronouns.contains($0) || Self.windowObjects.contains($0) }) { return WindowSwap() }
+            }
+            // Ending of a place: "de lugar", "de posição", "de lado".
+            var endingLength: Int?
+            for ending in Self.swapEndings where rest.count >= ending.count && rest.suffix(ending.count).elementsEqual(ending) {
+                endingLength = ending.count
+                break
+            }
+            let head = endingLength.map { Array(rest.dropLast($0)) } ?? rest
+            // English words alone: "switch sides", "switch places", "swap positions", "invert them".
+            if head.count == 1, let word = head.first, Self.soloSwapObjects.contains(word) { return WindowSwap() }
+            let stripped = head.drop { articles.contains($0) || ["two", "duas", "dois", "2"].contains($0) }
+            if stripped.isEmpty || stripped.allSatisfy({ Self.pronouns.contains($0) || Self.windowObjects.contains($0) }) { return WindowSwap() }
+            if stripped.count == 1, let word = stripped.first, Self.soloSwapObjects.contains(word) { return WindowSwap() }
+            // Two applications: "o terminal com o navegador", "o Notas e o Safari", "Terminal and Safari".
+            let headArray = Array(stripped)
+            guard let middle = headArray.firstIndex(where: { Self.swapConnectors.contains($0) }) else { return nil }
+            let left = Array(headArray[..<middle]), right = Array(headArray[(middle + 1)...])
+            guard let first = applicationSide(left, applications), let second = applicationSide(right, applications)
+            else { return nil }
+            guard first.bundleID != second.bundleID || !right.isEmpty else { return nil }
+            return WindowSwap(first: first.displayName, second: second.displayName)
+        }
+
+        /// The application of one side of "troca o terminal com o navegador".
+        private func applicationSide(_ words: [String], _ applications: CitedApplicationFinder) -> CitedApplication? {
+            var rest = words
+            while let first = rest.first, articles.contains(first) || ["um", "uma", "meu", "minha", "my", "do", "da", "de", "the"].contains(first) { rest.removeFirst() }
+            while let first = rest.first, Self.windowObjects.contains(first) || ["do", "da", "de", "of", "the"].contains(first) { rest.removeFirst() }
+            guard !rest.isEmpty else { return nil }
+            let name = rest.joined(separator: " ")
+            if CommandGrammar.browserObjects.contains(name),
+               let browser = applications.browser(front: CommandGrammar.defaultBrowserObjects.contains(name) ? nil : front) {
+                return browser
+            }
+            return applications.application(named: name, isAskedToOpen: true)
+        }
         private var theOtherSide: [String]? { WindowRequest.theOtherSide.first { plain.suffix($0.count).elementsEqual($0) } }
         /// "Divide a tela entre", wherever the courtesies before it end.
         private var splitting: [String]? { WindowRequest.splitting.first { plain[start...].starts(with: $0) } }
@@ -115,6 +211,22 @@ enum WindowRequest {
             }
             return (start > from, saw)
         }
+
+        /// The words that swap two windows: "troca", "inverte", "swap", "switch" (only with a swap object).
+        private static let swapVerbs: Set<String> = ["troca", "troque", "trocar", "inverte", "inverta", "inverter", "invert", "swap", "switch"]
+        private static let pronouns: Set<String> = ["eles", "elas", "ele", "ela", "them", "it", "both", "isso", "isto"]
+        private static let windowObjects: Set<String> = ["janela", "janelas", "window", "windows", "app", "apps", "aplicativo", "aplicativos"]
+        /// Said after the verb alone: "inverte as posições", "switch sides", "switch places".
+        private static let soloSwapObjects: Set<String> = ["posicao", "posicoes", "lugar", "lugares", "lado", "lados", "sides", "places", "positions"]
+        private static let swapEndings: [[String]] = [
+            ["de", "posicao"], ["de", "posicoes"], ["de", "lugar"], ["de", "lados"], ["de", "lado"],
+            ["de", "um", "pro", "outro"], ["de", "uma", "pra", "outra"],
+        ]
+        private static let pairEndings: [[String]] = [
+            ["um", "com", "o", "outro"], ["uma", "com", "a", "outra"], ["um", "no", "lugar", "do", "outro"], ["uma", "no", "lugar", "da", "outra"],
+            ["um", "pelo", "outro"], ["uma", "pela", "outra"], ["one", "with", "the", "other"], ["each", "other"],
+        ]
+        private static let swapConnectors: Set<String> = ["e", "com", "and", "with"]
 
         /// The order of a verb heard as the first person ("coloco", "boto"), next to a place of the window.
         private static let misheardPlacing: [String: String] = [

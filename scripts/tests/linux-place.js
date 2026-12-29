@@ -2,7 +2,7 @@
 // `gjs -m scripts/tests/linux-place.js`.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {F11, place} from '../../Resources/linux/versailles@versailles.dev/place.js';
+import {F11, place, swap} from '../../Resources/linux/versailles@versailles.dev/place.js';
 
 const check = (is, said) => { if (!is) throw new Error(said); };
 
@@ -133,7 +133,7 @@ async function extension() {
         Main: {overview: {visible: false}, layoutManager: {modalDialogGroup: {get_children: () => []}}},
     };
     const source = `const {${Object.keys(globalThis.standIns)}} = globalThis.standIns;\n`
-        + `import {isOn, place, spot} from '${folder.get_child('place.js').get_uri()}';\n`
+        + `import {isOn, place, spot, swap} from '${folder.get_child('place.js').get_uri()}';\n`
         + new TextDecoder().decode(bytes).replace(/^import .*$/gm, '');
     const file = `${GLib.dir_make_tmp('versailles-place-XXXXXX')}/extension.js`;
     GLib.file_set_contents(file, source);
@@ -155,4 +155,60 @@ async function extension() {
     }
 }
 
-print('linux-place: all 9 cases passed');
+// 10. Two windows swap frames together, each to the size and place the other had.
+{
+    const first = fakeWindow({frame: {x: 0, y: 32, width: 960, height: 1048}});
+    const second = fakeWindow({frame: {x: 960, y: 32, width: 960, height: 1048}});
+    const answer = await swap([
+        {window: first, to: [960, 32, 960, 1048], place: [0.5, 0, 0.5, 1]},
+        {window: second, to: [0, 32, 960, 1048], place: [0, 0, 0.5, 1]},
+    ], {now: fakeClock(), scale: () => 1});
+    check(answer === true, `The swap goes: ${answer}`);
+    check(first.frame.x === 960 && first.frame.width === 960, `First goes right: ${JSON.stringify(first.frame)}`);
+    check(second.frame.x === 0 && second.frame.width === 960, `Second goes left: ${JSON.stringify(second.frame)}`);
+    const moves = first.calls.filter(c => c.startsWith('move:'));
+    check(moves.length >= 1 && moves[0] === 'move:960,32,960,1048', `It is told the frame at once: ${moves}`);
+}
+
+// 11. A window that refuses that size keeps its own and leans on the right edge of the place.
+{
+    const fixed = fakeWindow({frame: {x: 0, y: 32, width: 600, height: 800},
+        onMove: (x, y, width, height) => {
+            if (width !== 600 || height !== 800) return false;
+            fixed.frame = {x, y, width, height};
+        }});
+    const flexible = fakeWindow({frame: {x: 1000, y: 32, width: 900, height: 800}});
+    const answer = await swap([
+        {window: fixed, to: [1000, 32, 900, 800], place: [0.5, 0, 0.5, 1]},
+        {window: flexible, to: [0, 32, 600, 800], place: [0, 0, 0.5, 1]},
+    ], {now: fakeClock(), scale: () => 1});
+    check(answer === true, `Kept its size and went: ${answer}`);
+    check(fixed.frame.width === 600 && fixed.frame.x === 1320, `It leans on the right edge of the right half: ${JSON.stringify(fixed.frame)}`);
+}
+
+// 12. A window in full screen is named before anything moves, and none is touched.
+{
+    const full = fakeWindow({full: true});
+    const other = fakeWindow();
+    const before = {...other.frame};
+    const answer = await swap([
+        {window: full, to: [960, 32, 960, 1048], place: [0.5, 0, 0.5, 1]},
+        {window: other, to: [0, 32, 960, 1048], place: [0, 0, 0.5, 1]},
+    ], {now: fakeClock(), scale: () => 1});
+    check(answer && answer.why === 'fullScreen' && answer.blocked === 0, `Full screen is named: ${JSON.stringify(answer)}`);
+    check(other.frame.x === before.x && !other.calls.some(c => c.startsWith('move:')), 'Nothing moved');
+}
+
+// 13. A window that never takes the place is put back as it was.
+{
+    const stuck = fakeWindow({frame: {x: 0, y: 32, width: 960, height: 1048}, onMove: () => false});
+    const other = fakeWindow({frame: {x: 960, y: 32, width: 960, height: 1048}});
+    const answer = await swap([
+        {window: stuck, to: [960, 32, 960, 1048], place: [0.5, 0, 0.5, 1]},
+        {window: other, to: [0, 32, 960, 1048], place: [0, 0, 0.5, 1]},
+    ], {now: fakeClock(), scale: () => 1});
+    check(answer === 'refused', `Refused: ${answer}`);
+    check(stuck.frame.x === 0 && other.frame.x === 960, `Both put back: ${JSON.stringify(stuck.frame)} ${JSON.stringify(other.frame)}`);
+}
+
+print('linux-place: all 13 cases passed');
