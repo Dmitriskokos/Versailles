@@ -4372,6 +4372,13 @@ public actor SessionCoordinator {
         routingContext.pictureCheck = pictureCheck(for: pictured)
         if PlayerControls.playsOrPauses(transcript) {
             routingContext.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
+            if routingContext.audioPlaying == true {
+                if await dependencies.players?.openPlayer() == .playing {
+                    routingContext.otherAppMayPlay = true
+                } else if let open = await openPrograms() {
+                    routingContext.otherAppMayPlay = open.contains { $0 != observation.snapshot.app.pid }
+                }
+            }
         }
         if FastPathEngine().saysResumeAlone(transcript) {
             routingContext.openPlayer = await openPlayer()

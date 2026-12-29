@@ -200,6 +200,8 @@ public struct RoutingContext: Sendable {
     public var openedByThisRequest: AppRef? = nil
     /// Whether another process is sending sound out, read for a play or pause only; nil when not asked or unknown.
     public var audioPlaying: Bool? = nil
+    /// Whether another player or browser program may be the source of `audioPlaying`.
+    var otherAppMayPlay = false
     /// The speech a partial belongs to, however many requests are said in it: paid drafts are counted by it. Nil when
     /// nobody says; each final then ends one.
     public var speech: UUID? = nil
