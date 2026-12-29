@@ -48,3 +48,40 @@ struct SaidRequestTurnTests {
         #expect(await routed(heard, .openMicrophone, sound: true, claude: true) == heard)
     }
 }
+
+/// The whole turn: what reaches the keyboard when the recognizer ends the words with a stop.
+@Suite("A turn types into a terminal without the recognizer's stop", .timeLimit(.minutes(5)))
+struct TerminalStopTurnTests {
+    private func turn(_ said: String, in bundle: String) async -> (steps: [Action], asked: Int) {
+        let app = AppRef(bundleID: bundle, name: "Front", pid: 3)
+        let area = ScreenElement(id: ElementID(rawValue: "t"), role: .textArea, rawRole: "AXTextArea",
+                                 frame: Rect(x: 0, y: 40, width: 600, height: 400), isFocused: true, app: app)
+        let observer = FakeObserver(snapshot: AccessibilitySnapshot(
+            app: app, windowTitle: "w", elements: [area], capturedAt: Date(), truncated: false, focusedElement: area.id))
+        let engine = TurnRouterEngine(fastPath: FastPathEngine(system: .mac))
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), system: .mac)
+        let harness = LoopTestHarness(
+            observer: observer,
+            router: FakeTurnRouter(routeHandler: { try await engine.route(transcript: $0, context: $1) },
+                                   need: { engine.screenNeed($0, context: $1) }),
+            gate: FakeStepGate { await gate.evaluate(step: $0, context: $1) }, executor: FakeStepExecutor(),
+            overlay: LoopFakeOverlay(confirmationBehavior: .deny()))
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked(said))
+        let result = (await harness.executor.executedSteps.map(\.action), await harness.overlay.confirmationRequests.count)
+        await harness.coordinator.stop()
+        return result
+    }
+
+    @Test func theStopGoesOnlyInATerminal() async {
+        let inTerminal = await turn("Digita Claude.", in: "com.apple.Terminal")
+        #expect(inTerminal.steps == [.typeText(text: "Claude", into: nil)])
+        #expect(inTerminal.asked == 0)
+        #expect(await turn("Digita Claude.", in: "com.apple.TextEdit").steps == [.typeText(text: "Claude.", into: nil)])
+    }
+
+    @Test func soItDoesWithTheEnterAskedForInTheSameRequest() async throws {
+        let done = await turn("Digita ls. Aperta enter.", in: "com.apple.Terminal")
+        #expect(done.steps == [.typeText(text: "ls", into: nil), .press(try KeyCombo(key: "return", modifiers: []))])
+        #expect(done.asked == 0)
+    }
+}

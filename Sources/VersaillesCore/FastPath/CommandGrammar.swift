@@ -176,7 +176,7 @@ public struct CommandGrammar: Sendable {
         if let result = pressAction(words: words, joined: joined) { return result }
 
         // --- type literal text (original remainder preserves accents)
-        if let result = typeAction(normalized: normalized, words: words, originalRemainder: originalRemainder, front: snapshot?.app.name) {
+        if let result = typeAction(normalized: normalized, words: words, originalRemainder: originalRemainder, front: snapshot?.app) {
             return result
         }
 
@@ -1431,10 +1431,11 @@ public struct CommandGrammar: Sendable {
     /// The most words typed as they are; more may be something to write.
     static let longestDictation = 12
 
-    /// `front`: the name of the application in front, which is one whether or not it is installed.
-    private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: String?) -> CommandMatch? {
+    /// `front`: the application in front, whose name is one of an application whether or not it is installed.
+    private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: AppRef?) -> CommandMatch? {
         guard let first = words.first, FieldTypingRequest.typingVerbs.contains(first) else { return nil }
-        if let originalRemainder, let split = keyAfterDictation(originalRemainder) {
+        let inTerminal = KnownApplications.isTerminal(app: front, on: system)
+        if let originalRemainder, let split = keyAfterDictation(originalRemainder, inTerminal: inTerminal) {
             let head = TextNormalizer.normalize(split.head)
             if case let .local(typed)? = typeAction(normalized: head, words: TextNormalizer.words(head), originalRemainder: split.head, front: front) {
                 return .local(typed + [split.key])
@@ -1445,7 +1446,7 @@ public struct CommandGrammar: Sendable {
         if originalRemainder.map(WritingRequest.isMarkedAsText) != true, WritingRequest.isNoDictation(words, isPlace: isPlace) {
             return .noMatch(.openEndedTask)
         }
-        let dictated = originalRemainder.flatMap { self.dictated($0, front: front) }
+        let dictated = originalRemainder.flatMap { self.dictated($0, front: front?.name) }
         let isPlaced = if case .words(_, _?)? = dictated { true } else { false }
 
         // Named-field targeting ("digita X no campo de busca", "escreve '...' no campo de notas"):
@@ -1493,7 +1494,8 @@ public struct CommandGrammar: Sendable {
                     return .noMatch(.openEndedTask)
                 }
                 if lower.split(separator: " ").count <= Self.longestDictation {
-                    return .local([.typeText(text: WordsToWrite.written(tail), into: nil)])
+                    // Before the signs are written: "ponto final" is a stop the person asked for.
+                    return .local([.typeText(text: WordsToWrite.written(inTerminal ? Self.withoutTheClosingStop(tail) : tail), into: nil)])
                 }
                 return .noMatch(.openEndedTask)
             }
@@ -1503,7 +1505,7 @@ public struct CommandGrammar: Sendable {
 
     /// "Digita bom dia. Aperta enter": a sentence ends what is dictated, and all that follows it is a key to press. Not between quotes, and
     /// not after a comma, which the text itself may have.
-    private func keyAfterDictation(_ said: String) -> (head: String, key: Action)? {
+    private func keyAfterDictation(_ said: String, inTerminal: Bool) -> (head: String, key: Action)? {
         let tokens = LiveSpeechTokens(said), words = tokens.words
         guard let verb = protectedWords(words, said).keyVerb else { return nil }
         var name = words[(verb + 1)...].drop { ["o", "a", "the", "tecla"].contains($0) }
@@ -1512,7 +1514,14 @@ public struct CommandGrammar: Sendable {
               let action = spokenKeyAction(key: key, modifiers: []) else { return nil }
         let head = said[..<tokens.tokens[verb].range.lowerBound].trimmingCharacters(in: .whitespaces)
         // The stop is the recognizer's mark of the end, not a letter of the text.
-        return (head.hasSuffix(".") ? String(head.dropLast()) : head, action)
+        return (inTerminal ? Self.withoutTheClosingStop(head) : head.hasSuffix(".") ? String(head.dropLast()) : head, action)
+    }
+
+    /// `said` without the one stop the recognizer closes it with, which a terminal takes as part of the command. After a space, a slash
+    /// or another stop it is the command's own: "git add .", "cd ..".
+    private static func withoutTheClosingStop(_ said: String) -> String {
+        guard said.hasSuffix("."), said.dropLast().last.map({ $0.isLetter || $0.isNumber }) == true else { return said }
+        return String(said.dropLast())
     }
 
     private func isPlace(_ name: String) -> Bool {
