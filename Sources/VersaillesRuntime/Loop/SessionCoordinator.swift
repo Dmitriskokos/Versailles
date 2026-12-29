@@ -3986,7 +3986,7 @@ public actor SessionCoordinator {
         turnSawItStarted = false
         turnAwaitsItsBar = false
         turnSkip = nil
-        if pausesPlayer { dependencies.recentRequest.pause.spend() }
+        if pausesPlayer { dependencies.recentRequest.pause.invalidateAttempt() }
         noteWhatIsAsked(continuedQuestion == nil && !pausesPlayer ? transcript : nil)
         turnEarlier = whatCameBefore(transcript)
         turnTexts = turnEarlier.compactMap(\.text)
@@ -4377,6 +4377,13 @@ public actor SessionCoordinator {
         routingContext.pictureCheck = pictureCheck(for: pictured)
         if PlayerControls.playsOrPauses(transcript) {
             routingContext.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
+            if routingContext.audioPlaying == true {
+                if await dependencies.players?.openPlayer() == .playing {
+                    routingContext.otherAppMayPlay = true
+                } else if let open = await openPrograms() {
+                    routingContext.otherAppMayPlay = open.contains { $0 != observation.snapshot.app.pid }
+                }
+            }
         }
         if FastPathEngine().saysResumeAlone(transcript) {
             routingContext.openPlayer = await openPlayer()
@@ -6725,13 +6732,40 @@ public actor SessionCoordinator {
                             shouldReplan = true
                             return .goesOn
                         }
-                        if step.origin == .planner, !keptStepIDs.contains(step.id), RepeatedStepGuard.refuses(
-                            step.action, scene: scene(of: step.action, on: currentObservation),
-                            focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
-                            request: transcript.text
-                        ) || ends.repeats(step.action, scene: scene(of: step.action, on: currentObservation),
-                                          element: Self.elementReferences(in: step.action).first,
-                                          focusTakesText: focusTakesText, after: worked, round: iteration) {
+                        let currentScene = step.origin == .planner ? scene(of: step.action, on: currentObservation) : StepScene()
+                        let guardRefusal: RepeatedStepGuard.Refusal?
+                        let repeatsEnd: Bool
+                        if step.origin == .planner, !keptStepIDs.contains(step.id) {
+                            let snapshot = currentObservation?.snapshot
+                            var cachedTarget: ScreenElement??
+                            func guardTarget() -> ScreenElement? {
+                                if let cachedTarget { return cachedTarget }
+                                let found: ScreenElement? = switch step.action {
+                                case let .typeText(_, .element(id)?): snapshot?.elements.first { $0.id == id }
+                                case .typeText: implicitFocusedElement(for: step.action, observation: currentObservation)
+                                default: nil
+                                }
+                                cachedTarget = found
+                                return found
+                            }
+                            guardRefusal = RepeatedStepGuard.refusal(
+                                step.action, scene: currentScene,
+                                focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
+                                request: transcript.text,
+                                fieldValue: guardTarget()?.value,
+                                fieldShowsError: RepeatedStepGuard.screenShowsError(snapshot),
+                                isSearchOrAddressBar: RepeatedStepGuard.isSearchOrAddressBar(
+                                    target: guardTarget(), in: snapshot, on: system)
+                            )
+                            repeatsEnd = guardRefusal == nil && ends.repeats(
+                                step.action, scene: currentScene,
+                                element: Self.elementReferences(in: step.action).first,
+                                focusTakesText: focusTakesText, after: worked, round: iteration)
+                        } else {
+                            guardRefusal = nil
+                            repeatsEnd = false
+                        }
+                        if guardRefusal != nil || repeatsEnd {
                             // Never run and never in the journal: the history already has the step, as done.
                             let verb = LoopDiagnostics.verb(of: step.action)
                             if repeatRefused {
@@ -6742,9 +6776,10 @@ public actor SessionCoordinator {
                                 return .goesOn
                             }
                             repeatRefused = true
-                            diagnose("step refused action=\(verb) reason=repeated; one new round")
+                            let differentValue = guardRefusal == .differentValue
+                            diagnose("step refused action=\(verb) reason=\(differentValue ? "differentValue" : "repeated"); one new round")
                             pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
-                                pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text)
+                                pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text, differentValue: differentValue)
                             )
                             shouldReplan = true
                             return .goesOn
@@ -8331,6 +8366,14 @@ public actor SessionCoordinator {
             return .failure(reason: ExistingTextProtection.lossReason, userMessage: SpokenMessages.newTextLeftSomeOut(), refused: true)
         }
 
+        // 1b'''. A short numeric value in a one-line non-search, non-code/phone field replaces the existing one.
+        if !step.replacesFieldText, step.textPlacement == nil, case let .typeText(text, _) = step.action,
+           let field = resolvedElement,
+           ActionExecutor.replacesShortNumericValue(text: text, in: field),
+           !ActionExecutor.requestAsksToAppend(currentRequestText, value: text, to: field.value) {
+            step.replacesFieldText = true
+        }
+
         // 1b''. The Return after a field of a bar is for that field, and none of the model's takes the place of what is selected in a text.
         if await returnFallsInTheText(step, focused: resolvedElement) {
             guard activeTurnGeneration == generation else { return .stopTurnInterrupted }
@@ -9216,7 +9259,13 @@ public actor SessionCoordinator {
         case .some: false
         case nil: request.map { PlaybackRequest.asks($0.text, opened: []) } ?? false
         }
-        if turnIsMedia, request.map(FastPathEngine().saysResumeAlone) != true { dependencies.recentRequest.pause.spend() }
+        if turnIsMedia, request.map(FastPathEngine().saysResumeAlone) != true {
+            if turnIntent == .media(.pause) {
+                dependencies.recentRequest.pause.invalidateAttempt()
+            } else {
+                dependencies.recentRequest.pause.spend()
+            }
+        }
         turnFollowUpLine = decision.flatMap { FollowUpRequest.line(of: $0, saying: request?.text ?? "") }
     }
 
