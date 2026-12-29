@@ -163,6 +163,30 @@ private actor Silent: Overlay {
     func hide() async {}
 }
 
+/// Parks the final in its `await` while the test stops or closes the speech.
+private final class Pause: @unchecked Sendable {
+    private let entered: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation)
+    private let release: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation)
+
+    init() {
+        entered = AsyncStream.makeStream(of: Void.self)
+        release = AsyncStream.makeStream(of: Void.self)
+    }
+
+    func pause() async {
+        entered.continuation.yield(())
+        var iterator = release.stream.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+
+    func waitUntilEntered() async {
+        var iterator = entered.stream.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+
+    func letGo() { release.continuation.yield(()) }
+}
+
 /// Stops the session actor at a call the test chooses, so an await of `WindowsLiveSpeech` stays waiting.
 private final class Hold: @unchecked Sendable {
     private let lock = NSLock()
@@ -219,7 +243,7 @@ struct WindowsRequestsInLineTests {
         private let hearing: Task<Void, Never>
 
         /// `keepsTheMicrophone`: at a stop in words, as with the conversation open. Without it the stop closes it.
-        init(keepsTheMicrophone: Bool = true, onHostTime: (@Sendable () -> Void)? = nil) async {
+        init(keepsTheMicrophone: Bool = true, onHostTime: (@Sendable () -> Void)? = nil, hears: Bool = true) async {
             let voice = CalledVoiceIO(microphone)
             let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
             let session = SessionCoordinator(
@@ -233,8 +257,7 @@ struct WindowsRequestsInLineTests {
                                            isRequest: { _, _ in true }, frontmostApplication: { nil }, tell: { _ in })
             voice.live = live
             voice.answers(.init(pending: { await session.pendingQuestion }, isAnswer: { await session.isAnswer($0) }))
-            // What the app does with each of them (`WindowsSessionAssembly.hear`).
-            hearing = Task { [events = voice.events] in
+            hearing = hears ? Task { [events = voice.events] in
                 for await event in events {
                     guard case let .transcript(words) = event, words.isFinal else {
                         await session.handleVoiceEvent(event)
@@ -249,7 +272,7 @@ struct WindowsRequestsInLineTests {
                     }
                     await voice.live?.handedOver(words.id)
                 }
-            }
+            } : Task {}
             (self.voice, self.session) = (voice, session)
             await session.start(monitorVoice: false)
             await listens()
@@ -333,6 +356,97 @@ struct WindowsRequestsInLineTests {
         bench.microphone.say(stop)
         bench.microphone.say(Self.last)
         #expect(await bench.ends(with: Self.last) == [Self.last])
+        await bench.end()
+    }
+
+    /// A final said before the stop, still waiting for the session, is stopped with it and never runs.
+    @Test func aFinalSaidBeforeTheStopIsNotTaken() async throws {
+        let pause = Pause()
+        let bench = await LineBench(keepsTheMicrophone: false, hears: false)
+        await MainActor.run { bench.live.endsUtterance = { await pause.pause() } }
+        await bench.requests.hold(Self.first)
+        let now = Date()
+        await bench.session.handleTranscript(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                        providerID: "teste", origin: .typed))
+        await bench.requests.waitUntilAsked(count: 1)
+
+        var events = bench.voice.events.makeAsyncIterator()
+        bench.microphone.say(Self.last)
+        await pause.waitUntilEntered()
+        await bench.session.interrupt(source: .escapeKey, saidAt: Date().addingTimeInterval(1))
+        pause.letGo()
+        let event = try #require(await events.next())
+        guard case let .transcript(words) = event else { Issue.record("not a transcript"); await bench.end(); return }
+        let taken = bench.voice.wasTaken(words)
+        if !taken {
+            await bench.session.handleVoiceEvent(event)
+            await pollWhile { await bench.requests.asked.count < 2 }
+        }
+        #expect(taken, "the stop takes the final said before it")
+        #expect(await bench.requests.asked == [Self.first])
+        await bench.end()
+    }
+
+    /// A final said before the person left, still waiting for the session, goes with the conversation and never runs.
+    @Test func aFinalSaidBeforeLeavingIsNotTaken() async throws {
+        let pause = Pause()
+        let bench = await LineBench(keepsTheMicrophone: false, hears: false)
+        await MainActor.run { bench.live.endsUtterance = { await pause.pause() } }
+        await bench.requests.hold(Self.first)
+        let now = Date()
+        await bench.session.handleTranscript(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                        providerID: "teste", origin: .typed))
+        await bench.requests.waitUntilAsked(count: 1)
+
+        var events = bench.voice.events.makeAsyncIterator()
+        bench.microphone.say(Self.last)
+        await pause.waitUntilEntered()
+        await bench.requests.letGo(Self.first)
+        await bench.requests.waitUntilDone(Self.first)
+        await pollWhile {
+            let state = await bench.session.state
+            return state != .idle && state != .listening
+        }
+        await MainActor.run { bench.voice.endConversation() }
+        await bench.voice.stopListening()
+        pause.letGo()
+        let event = try #require(await events.next())
+        guard case let .transcript(words) = event else { Issue.record("not a transcript"); await bench.end(); return }
+        let taken = bench.voice.wasTaken(words)
+        if !taken {
+            await bench.session.handleVoiceEvent(event)
+            await pollWhile { await bench.requests.asked.count < 2 }
+        }
+        #expect(taken, "leaving takes the final said before it")
+        #expect(await bench.requests.asked == [Self.first])
+        await bench.end()
+    }
+
+    /// A final said after the stop, still waiting for the session, goes whole to the session and runs.
+    @Test func aFinalSaidAfterTheStopStillRuns() async throws {
+        let pause = Pause()
+        let bench = await LineBench(keepsTheMicrophone: false, hears: false)
+        await MainActor.run { bench.live.endsUtterance = { await pause.pause() } }
+        await bench.requests.hold(Self.first)
+        let now = Date()
+        await bench.session.handleTranscript(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                        providerID: "teste", origin: .typed))
+        await bench.requests.waitUntilAsked(count: 1)
+
+        var events = bench.voice.events.makeAsyncIterator()
+        bench.microphone.say(Self.last)
+        await pause.waitUntilEntered()
+        await bench.session.interrupt(source: .escapeKey, saidAt: Date().addingTimeInterval(-1))
+        pause.letGo()
+        let event = try #require(await events.next())
+        guard case let .transcript(words) = event else { Issue.record("not a transcript"); await bench.end(); return }
+        let taken = bench.voice.wasTaken(words)
+        if !taken {
+            await bench.session.handleVoiceEvent(event)
+            await bench.requests.waitUntilAsked(count: 2)
+        }
+        #expect(!taken, "a final said after the stop goes to the session")
+        #expect(await bench.requests.asked == [Self.first, Self.last])
         await bench.end()
     }
 
