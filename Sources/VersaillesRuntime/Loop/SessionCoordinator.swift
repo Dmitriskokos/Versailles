@@ -497,6 +497,8 @@ public actor SessionCoordinator {
     private var turnOnlyChecks = false
     /// The look at the page of a request that came to nothing, which the end of its turn does not wait for.
     private(set) var lateLook: Task<Void, Never>?
+    /// The memory of a request the person stopped that still looks at the page; the stop does not wait for it.
+    private(set) var stoppedMemory: Task<Void, Never>?
     /// This turn only answered a "thank you" or the like, and is no exchange to go on from.
     private var turnIsSmallTalk = false
     /// Where the media was when this turn was routed, if better known than by the bar.
@@ -588,6 +590,8 @@ public actor SessionCoordinator {
     private var heldAnswerSince: ContinuousClock.Instant?
     /// The words the running turn began with.
     private var turnRequest: (transcript: Transcript, generation: UInt64)?
+    /// The generation whose state the turn zeroed; nil before any turn was prepared.
+    private var turnStateGeneration: UInt64?
     /// A panel's own microphone is open for what the person is saying.
     private var isPanelListening = false
     /// The microphone of an answer that already came, on its way to being closed. The step does not wait for it.
@@ -760,6 +764,12 @@ public actor SessionCoordinator {
     /// The last journal entry when the current turn began; nil when the journal was empty. What the planner is
     /// shown as done is only what came after it (`currentTurnHistory`).
     private var turnJournalBaseline: UUID?
+    /// One successful step of this turn, kept as it happens so that a stop does not wait for the journal.
+    private struct DoneStep: Sendable {
+        let stepID: UUID
+        let redactedLine: String?
+    }
+    private var turnDoneSteps: [DoneStep] = []
     /// What the clause this request goes on with already did (`Transcript.continuesLastAction`).
     private var turnStepsDoneWhileSpeaking: [Action] = []
     /// What the beginning of this same speech opened last (`SpokenPart`).
@@ -1463,14 +1473,20 @@ public actor SessionCoordinator {
         warmUpTask?.cancel()
         warmUpTask = nil
 
+        let interruptedGeneration = activeTurnGeneration
+        let interruptedTurnID = activeTurnID
         activeTurnGeneration &+= 1
+        if Self.isPersonStop(source), let interruptedTurnID, !finishedTurnIDs.contains(interruptedTurnID) {
+            rememberStoppedTurn(generation: interruptedGeneration)
+        }
+        let stoppedGeneration = interruptedGeneration &+ 1
         endVerification()
         lastInterruptedGeneration = activeTurnGeneration
         // A plan drafted for a request that stops here is never used; without waiting for its end.
         pendingPreparedRoute = nil
         turnItemText = nil
         Task { [router = dependencies.router] in await router.cancelSpeculation() }
-        let capturedTurnID = activeTurnID
+        let capturedTurnID = interruptedTurnID
         activeTurnClock?.isStopped = true
         let taskToCancel = activeTurnTask
         activeTurnTask = nil
@@ -1491,13 +1507,21 @@ public actor SessionCoordinator {
         // Emit the terminal timing marker before the first teardown await. The cancelled child
         // may otherwise finish first and clear the active clock, which would drop turnFinished.
         if let capturedTurnID {
-            await emitTiming(stage: .turnFinished, turnID: capturedTurnID, detail: "interrupted:\(source.rawValue)")
+            await emitTiming(
+                stage: .turnFinished,
+                turnID: capturedTurnID,
+                detail: "interrupted:\(source.rawValue)",
+                remembersTurn: !Self.isPersonStop(source)
+            )
         }
 
         diagnose("interrupted source=\(source.rawValue) reason=\(wasActive ? "duringTurn" : "idle")")
         // Publish interruption and switch state before awaiting slow teardown so UI reflects it immediately.
-        await dependencies.eventBus.publish(.interrupted(source))
-        await transition(to: .interrupted, detail: detail)
+        // A request that took its place meanwhile is not covered by this stop.
+        if activeTurnGeneration == stoppedGeneration {
+            await dependencies.eventBus.publish(.interrupted(source))
+            await transition(to: .interrupted, detail: detail, expectedGeneration: stoppedGeneration)
+        }
 
         let stopVoiceTask = Task {
             await self.dependencies.voice.stopSpeaking()
@@ -3637,6 +3661,7 @@ public actor SessionCoordinator {
             turnAsked = []
             turnWasOnMoney = false
             turnPageLookedAt = nil
+            turnDoneSteps = []
         }
         turnActionsDone = turnStepsDoneWhileSpeaking.count { action in
             if case .wait = action { return false }
@@ -3644,6 +3669,7 @@ public actor SessionCoordinator {
         }
         typedIntoHiddenFields.reset()
         turnScenes.removeAll()
+        turnStateGeneration = generation
 
         // Nobody said that these are for the assistant: only the model takes them (`executePlannerLoop`), and nothing here answers them.
         // Until it does nothing says that there is a request: an answer being read stays, and the open window is not renewed. For any
@@ -4353,6 +4379,14 @@ public actor SessionCoordinator {
         return true
     }
 
+    /// Whether the person stopped the turn directly (as opposed to safety, text, or UI cancellation).
+    private static func isPersonStop(_ source: InterruptSource) -> Bool {
+        switch source {
+        case .shortcut, .voice, .escapeKey, .userMouse, .userKeyboard: true
+        case .text, .ui, .safety: false
+        }
+    }
+
     /// Keeps what this turn was for the next one to lean on, as it ends (`RecentConversation`).
     private func rememberTurn(ending detail: String?) async {
         guard !turnIsSmallTalk, let said = turnRequest?.transcript, turnRequest?.generation == activeTurnGeneration else { return }
@@ -4424,6 +4458,95 @@ public actor SessionCoordinator {
         }
     }
 
+    /// How long a new request waits for a stopped turn's memory before going on without it.
+    private static let stoppedMemoryWait = Duration.milliseconds(100)
+
+    /// Takes, synchronously, what a stopped request was made of and finishes keeping it off the stop path.
+    private func rememberStoppedTurn(generation: UInt64) {
+        guard let request = turnRequest, request.generation == generation else { return }
+        let conversation = dependencies.recentRequest.conversation, now = timeSource.now()
+        guard turnStateGeneration == generation else {
+            // Nothing was read by this request yet: keep nothing from it and erase no earlier exchange.
+            return
+        }
+        guard !turnIsSmallTalk else { return }
+        // With a local last step the screen after it is still to come: the place is the one it acted on, or the app it opened.
+        let screen = currentObservation ?? turnActedOn, app = screen?.snapshot.app ?? turnOpenedApplication
+        let isPrivate = screen.map(Self.isPrivate) ?? Self.isPrivate(app)
+        if turnChange != nil {
+            conversation.forgetChanges()
+            turnChange = nil
+        }
+        // A stopped turn that already replied says nothing about what comes next.
+        if turnReply != nil {
+            if let screen { forgetWhereItIsPrivate(screen) }
+            return
+        }
+        if suspiciousPage.markedFront != nil || turnScreenInstructionScore >= SafetyPolicy.default.injectionTaintThreshold
+            || SurfaceClassifier.isPasswordManagerSurface(app: app) || !turnWithheldKinds.isEmpty {
+            conversation.forget()
+            return
+        }
+        if isPrivate {
+            conversation.forgetExchanges()
+            return
+        }
+        if turnWasOnMoney {
+            conversation.forgetWhatWasSaid()
+            return
+        }
+        guard let screen else {
+            // No screen was read to tell whether it was about money: keep nothing from it and erase no earlier exchange.
+            return
+        }
+        let provider = dependencies.gateContextEnrichmentProvider
+        let exchange = RecentConversation.Exchange(said: request.transcript.text, outcome: stoppedOutcome(), thread: nil, text: nil, wasStopped: true)
+        // The gate already looked at this very observation, and was not on money: no second look.
+        if screen.generation == turnPageLookedAt || provider == nil {
+            conversation.note(exchange, at: now, begun: turnTimesForgotten)
+            diagnose("conversation exchanges=\(conversation.exchanges(now: now).count)")
+            return
+        }
+        guard let provider else { return }
+        let snapshot = screen.snapshot
+        let begun = turnTimesForgotten, cleared = conversation.timesCleared
+        stoppedMemory = Task.detached(priority: .utility) { [conversation] in
+            if await Self.isOfMoney(snapshot, provider) { return conversation.forgetWhatWasSaid() }
+            conversation.note(exchange, at: now, begun: begun, cleared: cleared)
+        }
+    }
+
+    /// What a stopped turn did, as the planner was told for the next request.
+    private func stoppedOutcome() -> RecentConversation.Exchange.Outcome {
+        let steps = turnDoneSteps.compactMap { shortLine(stepID: $0.stepID, redactedLine: $0.redactedLine) }
+        return steps.isEmpty ? .notDone : .did(Array(steps.prefix(4)))
+    }
+
+    /// Spares a new request the stopped turn's look at the page, for at most `stoppedMemoryWait`.
+    private func waitForStoppedMemory() async {
+        guard let memory = stoppedMemory else { return }
+        stoppedMemory = nil
+        let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+        let clock = timeSource
+        let deadline = clock.now().advanced(by: Self.stoppedMemoryWait)
+        let waiting = Task {
+            await memory.value
+            continuation.yield()
+            continuation.finish()
+        }
+        let timer = Task {
+            do {
+                try await clock.sleep(deadline)
+                continuation.yield()
+                continuation.finish()
+            } catch {}
+        }
+        for await _ in stream { break }
+        waiting.cancel()
+        timer.cancel()
+        continuation.finish()
+    }
+
     /// Whether this turn may be about a bank's page or a checkout. The gate looked at the page under each step: only what was told
     /// or typed from a later reading needs another look, which takes a moment on a long page.
     private func isAboutMoney() async -> Bool {
@@ -4479,12 +4602,22 @@ public actor SessionCoordinator {
 
     /// A step done, with the name of what it acted on in place of a reference that says nothing later.
     private func shortLine(_ entry: JournalEntry) -> String? {
-        guard var line = entry.redactedLine else { return nil }
+        shortLine(stepID: entry.stepID, redactedLine: entry.redactedLine)
+    }
+
+    private func shortLine(stepID: UUID, redactedLine: String?) -> String? {
+        guard var line = redactedLine else { return nil }
         if let reference = line.range(of: #"@[^\s"]+"#, options: .regularExpression) {
-            line.replaceSubrange(reference, with: turnScenes[entry.stepID]?.targetName.map { "\"\($0.prefix(40))\"" } ?? "a control")
+            line.replaceSubrange(reference, with: turnScenes[stepID]?.targetName.map { "\"\($0.prefix(40))\"" } ?? "a control")
         }
         // An address is longer than what it says, and "Cambar%C3%A1+do+" is no place: what was searched for is kept whole.
         return String(line.prefix(line.hasPrefix("open-url ") ? 240 : 80))
+    }
+
+    /// Keeps a successful step of this turn as it happens: a stop reads it without the journal.
+    private func noteDoneStep(_ step: ActionStep, outcome: ActionOutcome, generation: UInt64) {
+        guard outcome == .success, activeTurnGeneration == generation else { return }
+        turnDoneSteps.append(DoneStep(stepID: step.id, redactedLine: ActionJournal.sanitizedActionLine(for: step.action)))
     }
 
     /// Routes the request from `observation` and runs the chosen route.
@@ -4553,6 +4686,14 @@ public actor SessionCoordinator {
         // The picture is of the whole display, and what is beside the window in front was looked at by nobody. For words in doubt the list
         // of that window is enough to tell whom they are for; once they are taken, the next rounds see what those of any request do.
         let pictured = transcript.goesOn == .perhaps ? nil : observation
+        // The next request goes on with the stopped one's memory if it is kept in time (`stoppedMemoryWait`), with the screen
+        // already read so both happen together. The wait is only here, before the first routing.
+        await waitForStoppedMemory()
+        try Task.checkCancellation()
+        guard canContinueGeneration(generation) else { return nil }
+        let stoppedEarlier = dependencies.recentRequest.conversation.exchanges(now: timeSource.now())
+            .filter { $0.wasStopped && !turnEarlier.contains($0) }
+        turnEarlier.append(contentsOf: stoppedEarlier)
         var routingContext = RoutingContext(
             snapshot: typedIntoHiddenFields.annotating(observation.snapshot),
             screenImage: pictured?.image,
@@ -9420,6 +9561,7 @@ public actor SessionCoordinator {
         await emitTiming(stage: .actionFinished, detail: Self.outcomeDetail(for: executionResult.outcome))
 
         // 4. Record in journal regardless of outcome.
+        noteDoneStep(executionResult.step, outcome: executionResult.outcome, generation: generation)
         await dependencies.journal.record(executionResult)
         // What was typed or pressed is now there: the gate keeps what waits in a terminal for the next Enter.
         if executionResult.outcome == .success || executionResult.effectApplied { await dependencies.gate.ran(step) }
@@ -10269,6 +10411,9 @@ public actor SessionCoordinator {
             }
         ) else { return }
         diagnose("scrolled under the question")
+        if let generation = turnRequest?.generation, activeTurnGeneration == generation {
+            noteDoneStep(step, outcome: result.outcome, generation: generation)
+        }
         await dependencies.journal.record(step: step, outcome: result.outcome, duration: result.duration, effectApplied: result.effectApplied)
     }
 
@@ -13162,12 +13307,17 @@ public actor SessionCoordinator {
     private func triggerPostExecutionInterrupt(source: InterruptSource, isHalfway: Bool, generation: UInt64) async {
         guard activeTurnGeneration == generation else { return }
         activeTurnGeneration &+= 1
+        let stoppedGeneration = generation &+ 1
         endVerification()
         interruptedResetTask?.cancel()
         interruptedResetTask = nil
+        if Self.isPersonStop(source) {
+            if let clock = ownClock() { finishedTurnIDs.insert(clock.turnID) }
+            rememberStoppedTurn(generation: generation)
+        }
         diagnose("interrupted source=\(source.rawValue) reason=duringAction")
         await dependencies.eventBus.publish(.interrupted(source))
-        await transition(to: .interrupted, detail: Self.interruptDetail(for: source))
+        await transition(to: .interrupted, detail: Self.interruptDetail(for: source), expectedGeneration: stoppedGeneration)
         if isHalfway { await showStoppedHalfway() }
         await dependencies.voice.stopSpeaking()
         scheduleInterruptedReset()
@@ -13372,6 +13522,7 @@ public actor SessionCoordinator {
         }
         isExecutingStep = false
         let outcome: ActionOutcome = result == .changed || result == .already ? .success : .failed(reason: "system setting")
+        noteDoneStep(step, outcome: outcome, generation: generation)
         await dependencies.eventBus.publish(.stepFinished(step, outcome))
         await emitTiming(stage: .actionFinished, detail: Self.outcomeDetail(for: outcome))
         await dependencies.journal.record(step: step, outcome: outcome, duration: start.duration(to: .now), effectApplied: result == .changed)
@@ -13594,14 +13745,14 @@ public actor SessionCoordinator {
         return clock
     }
 
-    private func emitTiming(stage: LoopTimingStage, turnID: UUID? = nil, detail: String? = nil) async {
+    private func emitTiming(stage: LoopTimingStage, turnID: UUID? = nil, detail: String? = nil, remembersTurn: Bool = true) async {
         // Timing markers are emitted only while their real turn clock exists. Dropping late or
         // orphaned markers is better than fabricating a zero elapsed measurement.
         guard let clock = ownClock(turnID) else { return }
         if stage == .turnFinished {
             guard !finishedTurnIDs.contains(clock.turnID) else { return }
             finishedTurnIDs.insert(clock.turnID)
-            await rememberTurn(ending: detail)
+            if remembersTurn { await rememberTurn(ending: detail) }
         }
         await timingBus.publish(clock.makeEvent(stage: stage, detail: detail))
     }
