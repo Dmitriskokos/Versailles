@@ -210,6 +210,7 @@ struct SpokenAddressTests {
               ("abre o mercado livre ponto com", "abre o mercado livre ponto com ponto br.", "https://mercadolivre.com.br"),
               ("entra no example ponto com", "entra no example ponto com barra docs.", "https://example.com/docs"),
               ("abre example.com", "abre example.com.br.", "https://example.com.br"),
+              ("abre example.com.", "abre example.com.br.", "https://example.com.br"),
               ("abre o mercado livre ponto com.", "abre o mercado livre ponto com ponto br.", "https://mercadolivre.com.br"),
               ("abre o mercado livre ponto com, ponto br", "abre o mercado livre ponto com ponto br.", "https://mercadolivre.com.br"),
               ("entra no example ponto com, barra docs", "entra no example ponto com barra docs.", "https://example.com/docs"),
@@ -249,6 +250,54 @@ struct SpokenAddressTests {
         let decision = engine.evaluate(transcript: whole, sessionOpen: true, snapshot: nil, lastActionLine: nil)
         let urls = decision.actions.compactMap { if case let .openURL(url) = $0 { url.absoluteString } else { nil } }
         #expect(urls == [expectedURL], "\(system) \(finalText): \(decision)")
+    }
+
+    @Test("The recognizer's sentence-ending dot never reaches a clause's text",
+          arguments: [("abre o youtube", "abre o youtube"), ("abre o youtube.", "abre o youtube")])
+    func sentenceEndingDotNeverReachesTheClauseText(said: String, clause: String) {
+        var segmenter = LiveSpeechSegmenter()
+        let first = segmenter.ingest(said)
+        #expect(first.ready.isEmpty)
+        #expect(first.remaining == clause)
+        let split = segmenter.ingest(said + " e rola pra baixo")
+        #expect(split.ready.map(\.text) == [clause])
+    }
+
+    @Test("A known site still runs while the person speaks, with or without a sentence-ending dot",
+          arguments: [HostSystem.mac, .windows, .linux], [
+              ("abre o youtube", "abre o youtube e rola pra baixo"),
+              ("abre o youtube.", "abre o youtube. rola pra baixo"),
+          ])
+    func liveSpeechKnownSiteRunsBeforeTheEnd(system: HostSystem, pair: (String, String)) {
+        let (partialText, continuedPartial) = pair
+        let apps = Self.apps(for: system)
+        let catalog = SpokenAddressCatalog(apps: apps)
+        let engine = FastPathEngine(appResolver: catalog, system: system)
+        let clock = TestClock()
+        var coordinator = LiveSpeechCoordinator(
+            fastPath: engine,
+            applicationNames: { apps.map(\.displayName) },
+            now: { clock.now() }
+        )
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func heard(_ text: String, final: Bool = false) -> Transcript {
+            Transcript(id: UUID(), text: text, isFinal: final, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "apple-speech")
+        }
+        _ = coordinator.ingest(heard(partialText))
+        clock.advance(.milliseconds(300))
+        _ = coordinator.poll()
+        let early = coordinator.ingest(heard(continuedPartial)) + {
+            clock.advance(.milliseconds(300))
+            return coordinator.poll()
+        }()
+        let ranEarly = early.contains {
+            switch $0.kind {
+            case .immediate, .clauseTurn, .finalTurn: true
+            default: false
+            }
+        }
+        #expect(ranEarly, "\(system) \(partialText): \(early)")
+        #expect(!early.contains { if case .deferred = $0.kind { true } else { false } }, "\(system) \(partialText): \(early)")
     }
 
     @Test("Search never carries spoken ponto com / dot com inside")

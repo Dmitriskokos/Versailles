@@ -1396,9 +1396,16 @@ public struct LiveSpeechCoordinator: Sendable {
     private func siteClauseWaits(for next: LiveSpeechSegment?, clause: Reading, segment: LiveSpeechSegment) -> Bool {
         if openedApplication != nil { return true }
         if next == nil, case .openURL? = clause.action,
-           WebAddress.containsSpokenDomain(segment.words) || segment.text.contains(".") { return true }
+           WebAddress.containsSpokenDomain(segment.words) || Self.hasDotInsideWord(segment.text) { return true }
         guard let word = next?.words.first else { return false }
         return SearchSites.playVerbs.contains(word) || SearchSites.searchVerbs.contains(word)
+    }
+
+    /// A dot inside a word (`example.com`), not the sentence-ending one the recognizer adds ("abre o YouTube.").
+    private static func hasDotInsideWord(_ text: String) -> Bool {
+        text.split(whereSeparator: \.isWhitespace).contains { token in
+            String(token).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?…\"'()[]")).contains(".")
+        }
     }
 
     /// The installed app called exactly `object` (the name the grammar settled on, not the words as heard),
