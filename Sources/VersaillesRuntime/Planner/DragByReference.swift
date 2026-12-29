@@ -62,6 +62,21 @@ enum DragByReference {
         return ScreenTree(snapshot).holders(of: hit).contains { $0.id == named.id } ? hit : named
     }
 
+    /// The element a drag drops onto, named for the confirmation question when readable.
+    static func destination(approved: ScreenElement?, named: ScreenElement?, in snapshot: AccessibilitySnapshot?) -> ScreenElement? {
+        if let approved {
+            let read = ListItemName.named(approved, in: snapshot)
+            if ConfirmationQuestion.name(of: read) != nil { return read }
+        }
+        if let named { return ListItemName.named(named, in: snapshot) }
+        guard let approved, let snapshot else { return approved }
+        return ScreenTree(snapshot).holders(of: approved).first {
+            ![.window, .list, .scrollArea, .toolbar, .menu, .menuBar, .group].contains($0.role)
+                && !ScreenTree.isPage($0)
+                && ConfirmationQuestion.name(of: ListItemName.named($0, in: snapshot)) != nil
+        }.map { ListItemName.named($0, in: snapshot) } ?? approved
+    }
+
     /// Whether `element` answers for a small part of it that the reading left out: another one in its place would be noticed
     /// (`ElementIdentity`), and it keeps no secret.
     static func answers(for element: ScreenElement, on observation: ObservationUpdate?) -> Bool {

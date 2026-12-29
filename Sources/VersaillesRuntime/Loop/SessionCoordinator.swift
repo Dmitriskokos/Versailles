@@ -8465,7 +8465,8 @@ public actor SessionCoordinator {
                 .map { ListItemName.named($0, in: currentObservation?.snapshot) },
             screenTextInPrompt: screenTextInPrompt,
             pointHits: pointHits,
-            dragStart: endpointHits.first??.id
+            dragStart: endpointHits.first??.id,
+            dragDestination: DragByReference.destination(approved: approvedDropTarget, named: dragged[1], in: currentObservation?.snapshot)
         )
         let isAnItem = step.rationale == ItemDeletion.rationale
         if isAnItem, let turnChosenName, gateContext.again?.selectedItems == nil {
@@ -9898,7 +9899,8 @@ public actor SessionCoordinator {
         resolvedElement: ScreenElement?,
         screenTextInPrompt: Bool,
         pointHits: [ObservedHit] = [],
-        dragStart: ElementID? = nil
+        dragStart: ElementID? = nil,
+        dragDestination: ScreenElement? = nil
     ) async -> StepGateContext {
         let observation = currentObservation
         let snapshot = observation?.snapshot
@@ -9986,6 +9988,7 @@ public actor SessionCoordinator {
         }
         if case .drag = step.action {
             context.dragStartElementID = dragStart
+            context.dragDestination = dragDestination
             context.screens = await dependencies.executor.pointerSurroundings().screens
         }
         context.linkAddress = enrichment?.linkAddress

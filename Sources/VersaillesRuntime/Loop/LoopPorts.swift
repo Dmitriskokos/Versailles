@@ -384,8 +384,9 @@ public struct StepGateContext: Sendable {
     public var frontApplicationWasCopiedFromByThisRequest = false
     /// The request names it, after a verb that closes, by a name that finds it among the installed applications.
     public var frontApplicationWasNamedToClose = false
-    /// Of a drag: the element that was hit where it starts, and the frame of every screen.
+    /// Of a drag: the element that was hit where it starts, where it ends, and the frame of every screen.
     public var dragStartElementID: ElementID?
+    public var dragDestination: ScreenElement?
     public var screens: [Rect] = []
     /// A password manager or a terminal was in front in the last minute (`TargetContext.followsSensitiveApplication`).
     public var followsSensitiveApplication = false
