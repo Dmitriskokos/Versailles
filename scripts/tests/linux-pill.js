@@ -133,6 +133,23 @@ const load = (name, given) => {
 const St = {Settings: {get: () => ({enable_animations: true})}};
 const Clutter = {EventType: {}};
 const {Pill} = load('pill.js', {St, Pango, CAPSULE, Motion, GLib: {get_monotonic_time: () => 0}});
+// Time still changes the bars between two identical microphone samples.
+let ticking = false;
+const listening = Object.assign(Object.create(Pill.prototype), {
+    _face: {state: 'listening'}, _motion: {reduced: false}, answer: {isOn: false},
+    _mark: {queue_repaint() {}}, _voice: {start() { ticking = true; }, stop() { ticking = false; }},
+});
+listening.setLevel(0.6);
+check(ticking, 'The meter moves between samples');
+listening.setLevel(0);
+check(!ticking, 'Silence stops the meter');
+listening._motion.reduced = true;
+listening.setLevel(0.6);
+check(!ticking, 'Reduced motion only repaints on a new level');
+listening._motion = null;
+listening.setLevel(0.6);
+check(!ticking, 'A late sample cannot restart a hidden meter');
+
 const {Interface} = load('ui.js', {Clutter});
 const button = () => ({reactive: true, isDown: true, fake_release() { this.isDown = false; }});
 const buttons = {deny: button(), approve: button()};

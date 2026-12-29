@@ -175,7 +175,7 @@ struct AnswerPill: View {
         if let instant {
             pill(at: instant)
         } else {
-            TimelineView(.animation(minimumInterval: 1 / 120, paused: answer.settled)) { _ in
+            TimelineView(.animation(paused: answer.settled)) { _ in
                 pill(at: CACurrentMediaTime())
             }
         }

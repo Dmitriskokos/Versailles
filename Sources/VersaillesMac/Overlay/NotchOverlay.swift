@@ -34,7 +34,6 @@ public final class NotchOverlay: Overlay {
     private var actionHoldDeadline: ContinuousClock.Instant?
     private var pendingAfterAction: PendingAfterAction?
     private var finishingSession = false
-    private var flight: Task<Void, Never>?
     private var motion: DobraMotion? {
         didSet {
             if oldValue == nil, motion != nil { appeared() }
@@ -109,7 +108,6 @@ public final class NotchOverlay: Overlay {
         actionHoldTask?.cancel()
         audio?.cancel()
         transition?.cancel()
-        flight?.cancel()
         for task in observers { task.cancel() }
         Task { @MainActor [pill, buttons, target, pointer] in
             for panel in [pill, buttons, target, pointer] { panel.dismiss() }
@@ -760,7 +758,6 @@ public final class NotchOverlay: Overlay {
     }
 
     public func showPointerIntent(at point: Point) async {
-        flight?.cancel()
         pointer.dismiss()
         signals.pointing = false
         guard let top = NSScreen.screens.first?.frame.maxY else { return }
@@ -773,23 +770,38 @@ public final class NotchOverlay: Overlay {
         }
         signals.pointing = true
         let frame = CGRect(x: start.x - 10, y: start.y - 44, width: 48, height: 54)
-        pointer.display(DobraPointer(), in: frame)
-        guard start != end else { return }
-        flight = Task { [weak self] in
-            let began = CACurrentMediaTime()
-            while !Task.isCancelled {
-                let t = DobraMotion.ease((CACurrentMediaTime() - began) / 1.13)
-                let arc = sin(.pi * t)
-                self?.pointer.setFrameOrigin(CGPoint(x: frame.minX + (end.x - start.x) * t + 55 * arc,
-                                                     y: frame.minY + (end.y - start.y) * t + 25 * arc))
-                if t >= 1 { break }
-                try? await Task.sleep(for: .milliseconds(16))
-            }
+        guard start != end else {
+            pointer.display(DobraPointer(), in: frame)
+            return
         }
+
+        // As in AzougueCursor, move the drawing in one stationary panel. The arc bows up and to the right.
+        let dx = end.x - start.x, dy = end.y - start.y
+        var bounds = frame.union(frame.offsetBy(dx: dx, dy: dy))
+        bounds.size.width += 55
+        bounds.size.height += 25
+        let canvas = NSView(frame: CGRect(origin: .zero, size: bounds.size))
+        canvas.wantsLayer = true
+        let arrow = NSHostingView(rootView: DobraPointer())
+        arrow.sizingOptions = []
+        arrow.frame = frame.offsetBy(dx: dx - bounds.minX, dy: dy - bounds.minY)
+        arrow.wantsLayer = true
+        canvas.addSubview(arrow)
+        pointer.display(canvas, in: bounds)
+        let travel = CAKeyframeAnimation(keyPath: "position")
+        travel.isAdditive = true
+        travel.duration = 1.13
+        travel.preferredFrameRateRange = DobraMotion.frameRate
+        let steps = Int(ceil(travel.duration * Double(DobraMotion.frameRate.maximum)))
+        travel.values = (0...steps).map { step in
+            let t = DobraMotion.ease(Double(step) / Double(steps))
+            let arc = sin(.pi * t)
+            return CGPoint(x: dx * (t - 1) + 55 * arc, y: dy * (t - 1) + 25 * arc)
+        }
+        arrow.layer?.add(travel, forKey: "travel")
     }
 
     private func clearMarks() {
-        flight?.cancel()
         signals.pointing = false
         target.dismiss()
         pointer.dismiss()

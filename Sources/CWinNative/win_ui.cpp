@@ -759,13 +759,14 @@ Color drawGlassButton(Graphics& g, const RectF& r, bool primary, bool hovered) {
 void updateLiveWords(LiveWordsState& live, const std::wstring& incoming, double availablePt, REAL s, double now);
 void drawLiveWords(Graphics& g, LiveWordsState& live, const RectF& area, REAL s, double now);
 
-void drawPillFace(UiEngine* e, Graphics& g, const RectF& card, const PillLayout& L, PillFonts& fonts, REAL s, double now) {
+void drawPillFace(UiEngine* e, Graphics& g, const RectF& card, const PillLayout& L, PillFonts& fonts, REAL s, double now, bool reduced) {
     const int state = e->pillState;
+    const double phase = reduced ? 0 : now;
     const dobra::Inks inks = dobra::inks();
     const PointF icon(card.X + L.markX + 16 * s, card.Y + card.Height / 2);
     const REAL markX = card.X + L.markX, markY = icon.Y - 16 * s;
     switch (state) {
-    case 2: dobra::thinkingRing(g, markX, markY, s, now); break;
+    case 2: dobra::thinkingRing(g, markX, markY, s, phase); break;
     case 4:
         dobra::shieldIcon(g, icon, s, dobra::rgb(inks.confirmation));
         break;
@@ -773,10 +774,10 @@ void drawPillFace(UiEngine* e, Graphics& g, const RectF& card, const PillLayout&
     case 7: dobra::errorIcon(g, icon, s, dobra::rgb(inks.error)); break;
     case 1:
         dobra::ribbon(g, markX, markY, 32 * s);
-        dobra::voiceBars(g, markX + 38 * s, icon.Y, s, e->audioLevel.load(), now);
+        dobra::voiceBars(g, markX + 38 * s, icon.Y, s, e->audioLevel.load(), phase);
         break;
     default: {
-        const bool moving = state == 3 || state == 5;
+        const bool moving = !reduced && (state == 3 || state == 5);
         const double sway = moving ? 1.5 * std::sin(5 * std::fmod(now, 2 * 3.14159265358979)) : 0;
         dobra::ribbon(g, markX, markY + static_cast<REAL>(sway) * s, 32 * s);
     }
@@ -1260,7 +1261,8 @@ void renderPill(UiEngine* e) {
         }
         e->pillDrawnState = e->pillState;
     }
-    if (dobra::reducedMotion()) motion.start = motion.asked = now - 10;
+    const bool reduced = dobra::reducedMotion();
+    if (reduced) motion.start = motion.asked = now - 10;
     const dobra::Motion::Frame frame = motion.frame(now);
     if (motion.closing && frame.done) {
         KillTimer(e->pillHwnd, IDT_PILL_ANIM);
@@ -1273,7 +1275,7 @@ void renderPill(UiEngine* e) {
     if (!drawPill(e, s, frame, max(180.0, max(motion.fromWidth, motion.toWidth)), max(motion.fromHeight, motion.toHeight), place,
                   [&](Graphics& g, const RectF& card) {
                       if (e->answerLeaving) drawAnswerFace(e, g, card, s, now);
-                      else drawPillFace(e, g, card, layout, fonts, s, now);
+                      else drawPillFace(e, g, card, layout, fonts, s, now, reduced);
                   })) return;
     if (e->pillState == 4 && !motion.closing && frame.content >= 0.99 && !e->confirmPainted) e->confirmPainted = GetTickCount();
     {
@@ -1293,9 +1295,11 @@ void renderPill(UiEngine* e) {
     }
 
     const int state = e->pillState;
-    const bool fast = !frame.done || (state == 1 && e->liveWords.newest && e->liveWords.animating(now, dobra::reducedMotion()));
+    // The mark keeps moving after the capsule settles. Silence only needs the usual level checks.
+    const bool markMoves = !reduced && (state == 2 || state == 3 || state == 5 || (state == 1 && e->audioLevel.load() > 0));
+    const bool fast = !frame.done || markMoves || (state == 1 && e->liveWords.newest && e->liveWords.animating(now, reduced));
     // At rest, what is behind the glass still moves.
-    SetTimer(e->pillHwnd, IDT_PILL_ANIM, fast ? 15 : state >= 1 && state <= 5 && state != 4 ? 33 : 100, nullptr);
+    SetTimer(e->pillHwnd, IDT_PILL_ANIM, fast ? 15 : state == 1 ? 33 : 100, nullptr);
 }
 
 // The words on the pill, as the name of its window: a drawing says nothing to whoever does not see it.
@@ -1613,7 +1617,7 @@ void renderMicrophone(UiEngine* e) {
         e->microphoneScreenRect = {x, y, x + width, y + height};
     }
     const bool busy = shown < 0.99 || e->audioLevel.load() > 0.02 || (wide && e->micFace == 1 && e->micWords.animating(now, reduced));
-    SetTimer(e->microphoneHwnd, IDT_MICROPHONE, busy ? 33 : (e->micTotal > 0 ? 500 : 100), nullptr);
+    SetTimer(e->microphoneHwnd, IDT_MICROPHONE, busy ? (reduced ? 33 : 15) : (e->micTotal > 0 ? 500 : 100), nullptr);
 }
 
 void showMicrophone(UiEngine* e) {
@@ -2673,14 +2677,15 @@ void drawInvocation(UiEngine* e, HWND hwnd, Graphics& g) {
 void drawInvocationButton(Graphics& g, const RectF& r, int variant, const UiEngine::ControlState& state, REAL s) {
     const PointF middle(r.X + r.Width / 2, r.Y + r.Height / 2);
     const bool listening = variant == kBtnGlassMic && g_engine && g_engine->invocationListening;
+    const double phase = listening && !dobra::reducedMotion() ? dobra::seconds() : 0;
     if (listening && !state.hovered && !liquid::highContrast()) { // only the voice: what a click does is seen under the pointer
-        dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), dobra::seconds());
+        dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), phase);
         return;
     }
     const Color ink = drawGlassButton(g, r, variant == kBtnGlassSend, state.hovered);
     if (variant == kBtnGlassSend) dobra::sendIcon(g, middle, s, ink);
     else if (variant == kBtnGlassClose) dobra::closeIcon(g, middle, s, ink);
-    else if (listening) dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), dobra::seconds(), liquid::highContrast() ? &ink : nullptr);
+    else if (listening) dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), phase, liquid::highContrast() ? &ink : nullptr);
     else if (liquid::highContrast()) dobra::microphoneIcon(g, middle, s, ink);
     else dobra::microphoneMark(g, middle.X - 10 * s, middle.Y - 10 * s, 20 * s);
 }
@@ -2770,8 +2775,13 @@ LRESULT CALLBACK invocationBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         return 0;
     }
     if (msg == WM_TIMER && wParam == IDT_INVOCATION_VOICE) {
+        if (!eng || !eng->invocationListening) return 0;
+        const bool reduced = dobra::reducedMotion();
+        const bool wordsMove = eng->liveWords.newest && eng->liveWords.animating(dobra::seconds(), reduced);
+        const bool fast = !reduced && (eng->audioLevel.load() > 0 || wordsMove);
+        SetTimer(hwnd, IDT_INVOCATION_VOICE, fast ? 15 : 33, nullptr);
         InvalidateRect(GetDlgItem(hwnd, ID_INV_VOICE), nullptr, FALSE);
-        if (eng && eng->liveWords.newest && eng->liveWords.animating(dobra::seconds(), dobra::reducedMotion())) {
+        if (wordsMove) {
             const InvocationLayout L = computeInvocationLayout(eng, hwnd);
             RECT header{S(hwnd, 56), S(hwnd, 12), L.btnVoice.left, L.headerH};
             InvalidateRect(hwnd, &header, FALSE);

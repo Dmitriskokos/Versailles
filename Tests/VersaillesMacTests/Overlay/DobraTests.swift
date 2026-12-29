@@ -93,6 +93,25 @@ struct DobraTests {
                 == VoiceMeter.height(bar: 2, level: 1, time: 1, reduced: true))
     }
 
+    @MainActor @Test func listeningKeepsMovingBetweenSamplesOnlyWhileAudible() {
+        let signals = PillSignals()
+        signals.settled = true
+        func pill(_ state: AgentState, reduced: Bool = false) -> DobraPill {
+            let motion = DobraMotion(start: 0, fromWidth: 230, toWidth: 230, opening: false, closing: false, reduced: reduced)
+            return DobraPill(state: state, detail: nil, controls: .none, motion: motion, signals: signals)
+        }
+        let listening = pill(.listening)
+        #expect(!listening.needsTimeline)
+        signals.level = 0.6
+        #expect(listening.needsTimeline)
+        #expect(!pill(.listening, reduced: true).needsTimeline)
+        #expect(!pill(.thinking).needsTimeline)
+        signals.level = 0
+        #expect(!listening.needsTimeline)
+        signals.settled = false
+        #expect(listening.needsTimeline)
+    }
+
     @Test func rmsFromFakeAudioDrivesTheSevenBars() async throws {
         let format = AudioFormat(sampleRate: 16000, channelCount: 1, encoding: .pcmInt16)
         let input = FakeAudioInput(chunks: [AudioChunk(format: format, data: Data([0, 64]), hostTimeNanos: 0)])

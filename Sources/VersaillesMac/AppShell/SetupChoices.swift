@@ -226,7 +226,7 @@ private struct MareWave: View {
     let live: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !live)) { time in
+        TimelineView(.animation(paused: !live)) { time in
             let t = live ? time.date.timeIntervalSinceReferenceDate : 0
             Canvas { context, size in
                 let ink = GraphicsContext.Shading.linearGradient(Gradient(colors: [.reflection.opacity(0.35),

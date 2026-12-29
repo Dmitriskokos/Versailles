@@ -181,18 +181,17 @@ struct DobraPill: View {
     }
 
     var body: some View {
-        if needsTimeline {
-            TimelineView(.animation(minimumInterval: 1 / 120)) { _ in
+        if !signals.settled {
+            TimelineView(.animation) { _ in
                 pill(at: CACurrentMediaTime())
             }
         } else {
-            // Listening redraws only when a new level arrives through Observation.
             pill(at: CACurrentMediaTime())
         }
     }
 
     var needsTimeline: Bool {
-        !signals.settled
+        !signals.settled || (state == .listening && !motion.reduced && signals.level > 0)
     }
 
     private func pill(at now: TimeInterval) -> some View {
@@ -285,17 +284,13 @@ struct DobraPill: View {
         case .idle:
             DobraRibbon()
         case .listening:
-            let pulse = motion.reduced ? 0 : signals.level * (0.5 + 0.5 * sin(time * 16))
-            HStack(spacing: 6) {
-                DobraRibbon().scaleEffect(x: 1 - 0.09 * pulse, y: 1 + 0.14 * pulse, anchor: .bottom)
-                HStack(spacing: 3) {
-                    ForEach(0..<7, id: \.self) { i in
-                        Capsule().fill(palette.meterGradient)
-                            .frame(width: 3, height: VoiceMeter.height(bar: i, level: signals.level,
-                                                                      time: time, reduced: motion.reduced))
-                    }
+            // The ribbon and bars move between samples. Once the capsule settles, only the mark needs frames.
+            if signals.settled && needsTimeline {
+                TimelineView(.animation) { _ in
+                    listening(time: CACurrentMediaTime() - motion.start, palette: palette)
                 }
-                .opacity(motion.reduced ? 0.25 + 0.75 * signals.level : 1)
+            } else {
+                listening(time: time, palette: palette)
             }
         case .thinking:
             let ring = DobraThinkingRing()
@@ -317,6 +312,21 @@ struct DobraPill: View {
             symbol("pause.fill", color: palette.interruptedIcon)
         case .error:
             symbol("exclamationmark.circle", color: palette.errorIcon)
+        }
+    }
+
+    private func listening(time: Double, palette: DobraPalette) -> some View {
+        let pulse = motion.reduced ? 0 : signals.level * (0.5 + 0.5 * sin(time * 16))
+        return HStack(spacing: 6) {
+            DobraRibbon().scaleEffect(x: 1 - 0.09 * pulse, y: 1 + 0.14 * pulse, anchor: .bottom)
+            HStack(spacing: 3) {
+                ForEach(0..<7, id: \.self) { i in
+                    Capsule().fill(palette.meterGradient)
+                        .frame(width: 3, height: VoiceMeter.height(bar: i, level: signals.level,
+                                                                  time: time, reduced: motion.reduced))
+                }
+            }
+            .opacity(motion.reduced ? 0.25 + 0.75 * signals.level : 1)
         }
     }
 
@@ -363,7 +373,7 @@ private struct MovingMark<Content: View>: NSViewRepresentable {
         animation.repeatCount = .infinity
         // Turned by the clock, not by when it began: the answer's ring goes on from the very same angle.
         if spinning { animation.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: animation.duration) }
-        animation.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+        animation.preferredFrameRateRange = DobraMotion.frameRate
         mark.add(animation, forKey: "motion")
         return view
     }
