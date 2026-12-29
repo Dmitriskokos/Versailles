@@ -59,7 +59,7 @@ enum AXAppWindows {
         }
     }
 
-    /// The same window back from the Dock: a minimized window is unminimized (`kAXMinimizedAttribute`).
+    /// One window back from the Dock, matching the Dock icon: the main minimized window, or the first minimized one in order.
     static func unminimize(_ pid: pid_t) -> Bool {
         guard pid > 0, AXIsProcessTrusted() else { return false }
         let application = AXUIElementCreateApplication(pid)
@@ -67,14 +67,21 @@ enum AXAppWindows {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value) == .success,
               let windows = value as? [AXUIElement] else { return false }
-        var did = false
-        for window in windows {
+        let candidates = windows.map { window -> (isMinimized: Bool, isMain: Bool) in
             var minimized: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized) == .success,
-                  (minimized as? Bool) == true else { continue }
-            if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success { did = true }
+            let isMin = AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized) == .success
+                && (minimized as? Bool) == true
+            var main: CFTypeRef?
+            let isMain = isMin && AXUIElementCopyAttributeValue(window, kAXMainAttribute as CFString, &main) == .success
+                && (main as? Bool) == true
+            return (isMin, isMain)
         }
-        return did
+        guard let index = windowToUnminimize(from: candidates) else { return false }
+        return AXUIElementSetAttributeValue(windows[index], kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success
+    }
+
+    static func windowToUnminimize(from windows: [(isMinimized: Bool, isMain: Bool)]) -> Int? {
+        windows.firstIndex { $0.isMinimized && $0.isMain } ?? windows.firstIndex { $0.isMinimized }
     }
 
     /// Sends the reopen Apple event (`rapp`, `aevt`) to the running process, as a click on its Dock icon does. False when the event could not be

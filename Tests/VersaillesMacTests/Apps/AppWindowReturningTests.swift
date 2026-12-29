@@ -206,4 +206,19 @@ struct AppWindowReturningTests {
         #expect(!WorkspaceApplicationController.isAlreadyRunning([(isTerminated: true, isFinishedLaunching: true)]))
         #expect(WorkspaceApplicationController.isAlreadyRunning([(isTerminated: false, isFinishedLaunching: true)]))
     }
+
+    @Test("Unminimizing picks only one minimized window, preferring the main one")
+    func unminimizePicksOneWindow() {
+        #expect(AXAppWindows.windowToUnminimize(from: [
+            (isMinimized: true, isMain: false),
+            (isMinimized: false, isMain: true),
+            (isMinimized: true, isMain: true),
+        ]) == 2)
+        #expect(AXAppWindows.windowToUnminimize(from: [
+            (isMinimized: false, isMain: false),
+            (isMinimized: true, isMain: false),
+            (isMinimized: true, isMain: false),
+        ]) == 1)
+        #expect(AXAppWindows.windowToUnminimize(from: [(isMinimized: false, isMain: true)]) == nil)
+    }
 }
