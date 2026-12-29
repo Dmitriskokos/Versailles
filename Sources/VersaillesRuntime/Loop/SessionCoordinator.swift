@@ -4898,6 +4898,7 @@ public actor SessionCoordinator {
         let volumeDone = volumeDoneWhileSpeaking(of: steps)
         var steps = steps
         var plannedScreen = currentObservation?.snapshot
+        var completedOffset = 0
         var index = 0
         while index < steps.count {
             let step = steps[index]
@@ -5025,11 +5026,12 @@ public actor SessionCoordinator {
                     await transition(to: .idle, detail: nil, expectedGeneration: generation)
                     return nil
                 }
+                completedOffset += nextIndex
                 steps = carried
                 plannedScreen = fresh.snapshot
                 index = 0
                 continue
-            case let .failure(reason, userMessage, true, _) where (mayRedecide || handsOff) && index == 0:
+            case let .failure(reason, userMessage, true, _) where (mayRedecide || handsOff) && completedOffset + index == 0:
                 turnUntoldFailure = userMessage
                 return reason
             case let .failure(_, userMessage, _, _):
