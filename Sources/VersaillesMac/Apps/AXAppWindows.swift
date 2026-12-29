@@ -264,6 +264,7 @@ public struct AppWindowReturning: Sendable {
     var state: @Sendable (pid_t) -> AppWindowsState
     var reopen: @Sendable (pid_t) -> Bool
     var unminimize: @Sendable (pid_t) -> Bool
+    var waitForOpen: @Sendable (pid_t) async -> Bool
     var waitForWindow: @Sendable (pid_t) async -> Bool
     var newWindow: @Sendable (AppRef) async -> Bool
 
@@ -271,22 +272,25 @@ public struct AppWindowReturning: Sendable {
         state: @escaping @Sendable (pid_t) -> AppWindowsState,
         reopen: @escaping @Sendable (pid_t) -> Bool,
         unminimize: @escaping @Sendable (pid_t) -> Bool,
+        waitForOpen: @escaping @Sendable (pid_t) async -> Bool = { _ in false },
         waitForWindow: @escaping @Sendable (pid_t) async -> Bool,
         newWindow: @escaping @Sendable (AppRef) async -> Bool
     ) {
-        (self.state, self.reopen, self.unminimize, self.waitForWindow, self.newWindow) = (state, reopen, unminimize, waitForWindow, newWindow)
+        (self.state, self.reopen, self.unminimize, self.waitForOpen, self.waitForWindow, self.newWindow) = (
+            state, reopen, unminimize, waitForOpen, waitForWindow, newWindow)
     }
 
     public static let live = AppWindowReturning(
         state: { AXAppWindows.state(of: $0) },
         reopen: { AXAppWindows.reopen($0) },
         unminimize: { AXAppWindows.unminimize($0) },
+        waitForOpen: { await AXAppWindows.waitForWindow(of: $0, timeout: .milliseconds(500)) },
         waitForWindow: { await AXAppWindows.waitForWindow(of: $0) },
         newWindow: { await AXMenuCommand().pressMenuItem(titledAnyOf: ["New Window", "Nova Janela"], in: $0, timeout: .milliseconds(400)) != .notPressed }
     )
 
-    /// Makes sure a running application with no window in sight gets one: the one kept minimized comes back, one with none gets it from the
-    /// reopen event, or from its "New Window" item when that brings none. Throws the one sentence of no window when it has none after that.
+    /// Makes sure a running application with no window in sight gets one: the one kept minimized comes back, one with none waits first for
+    /// `openApplication`'s own reopen, then sends the reopen event, and finally presses "New Window" when still none comes.
     func ensureWindow(of app: AppRef, named name: String) async throws {
         switch state(app.pid) {
         case .shown, .unknown: return
@@ -297,7 +301,9 @@ public struct AppWindowReturning: Sendable {
                 throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(name))
             }
         case .none:
-            // The reopen event first (a click on the Dock icon), and its "New Window" item only when no window comes.
+            // `openApplication` itself reopens Terminal, TextEdit, Notes, and Safari in 55-227 ms; wait for that first to avoid reopening twice.
+            if await waitForOpen(app.pid) { return }
+            try Task.checkCancellation()
             _ = reopen(app.pid)
             guard await waitForWindow(app.pid) else {
                 try Task.checkCancellation()

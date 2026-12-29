@@ -210,6 +210,21 @@ struct AppWindowReturningTests {
         #expect(WorkspaceApplicationController.isAlreadyRunning([(isTerminated: false, isFinishedLaunching: true)]))
     }
 
+    @Test("A window already opened by openApplication is not reopened a second time")
+    func openApplicationWindowSkipsExtraReopen() async throws {
+        let record = Record(states: [.none], waits: [])
+        let returning = AppWindowReturning(
+            state: { _ in record.nextState() },
+            reopen: { _ in record.note("reopen"); return true },
+            unminimize: { _ in record.note("unminimize"); return true },
+            waitForOpen: { _ in record.note("waitForOpen"); return true },
+            waitForWindow: { _ in record.nextWait() },
+            newWindow: { _ in record.note("newWindow"); return true }
+        )
+        try await returning.ensureWindow(of: Self.app, named: "Terminal")
+        #expect(record.seen == ["waitForOpen"])
+    }
+
     @Test("Unminimizing picks only one minimized window, preferring the main one")
     func unminimizePicksOneWindow() {
         #expect(AXAppWindows.windowToUnminimize(from: [
