@@ -102,6 +102,21 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
             return Self.reference(to: resolved, pid: window.pid)
         }
         let before = Set(applicationWindows().map { handleValue($0.handle) })
+        // A program that is running with no window of its own (one that lives in the tray, say) is asked for one as from the Start
+        // menu: the running one shows its window, or opens one. Without a window by the ceiling, the person is told so.
+        if let running = Self.runningProgram(of: resolved) {
+            do {
+                Self.letWhatOpensComeForward()
+                if resolved.storeID != nil { _ = try launch(resolved) } else { try shellExecute(resolved.path) }
+            } catch let VersaillesError.system(operation, code) {
+                throw VersaillesError.providerUnavailable(
+                    ApplicationOpenFailure.launchFailedReason(resolved.displayName, detail: "\(operation) \(code)"))
+            }
+            guard let shown = await Self.awaitWindow(of: resolved, launched: running, besides: before) else {
+                throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(resolved.displayName))
+            }
+            return Self.reference(to: resolved, pid: shown)
+        }
         let pid: Int32
         do {
             pid = try launch(resolved)
@@ -109,7 +124,28 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
             throw VersaillesError.providerUnavailable(
                 ApplicationOpenFailure.launchFailedReason(resolved.displayName, detail: "\(operation) \(code)"))
         }
-        return Self.reference(to: resolved, pid: await Self.awaitWindow(of: resolved, launched: pid, besides: before) ?? pid)
+        guard let shown = await Self.awaitWindow(of: resolved, launched: pid, besides: before) else {
+            throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(resolved.displayName))
+        }
+        return Self.reference(to: resolved, pid: shown)
+    }
+
+    /// The process of `app` running now with no window open: one that lives in the tray, or has not shown one. Nil when it is not running,
+    /// or when it has a window (which `openWindow` already found and brought forward).
+    static func runningProgram(of app: ResolvedApplication) -> Int32? {
+        runningProgram(of: app, windows: applicationWindows(),
+                       programs: Dictionary(uniqueKeysWithValues: listedProcessIDs().compactMap { pid in
+                           processExecutablePath(pid: pid).map { (pid, $0) }
+                       }))
+    }
+
+    /// The same, over what was read: for the tests, where no program is launched.
+    static func runningProgram(of app: ResolvedApplication, windows: [WindowInfo], programs: [Int32: String]) -> Int32? {
+        let withAWindow = Set(windows.map(\.pid))
+        return programs.keys.sorted().first { pid in
+            guard !withAWindow.contains(pid), let path = programs[pid] else { return false }
+            return likeness(of: path, windowID: nil, to: app, id: app.storeID) > 0
+        }
     }
 
     /// A page of the Settings. Windows says nothing when it has no such page (Wi-Fi, on a computer without it): the window stays as it was.
@@ -778,26 +814,53 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
     ///
     /// Many programs end right away, after asking another process to open the window, and those of a terminal never have one of
     /// their own: the process with the window is the application.
+    ///
+    /// Waited for by the WinEvent notification that a window was created or a program came to the front (`WindowsAccessibilityReader.changes`),
+    /// never by a fixed pause: the wait ends as soon as the window is there. Two seconds is only its ceiling.
     private static func awaitWindow(of app: ResolvedApplication, launched: Int32, besides before: Set<Int>) async -> Int32? {
-        let started = ContinuousClock.now
-        var found: (window: WindowInfo, at: ContinuousClock.Instant)?
-        while !Task.isCancelled, ContinuousClock.now - started < .seconds(2) {
-            try? await Task.sleep(for: .milliseconds(30))
-            if found == nil {
-                let new = applicationWindows().filter { !before.contains(handleValue($0.handle)) }
-                let hasEnded = processExecutablePath(pid: launched) == nil
-                let window = new.first { $0.pid == launched } ?? openWindow(of: app)
-                    ?? new.first { $0.isForeground && (hasEnded || KnownApplications.isTerminal($0.appRef.bundleID)) }
-                found = window.map { ($0, .now) }
-            }
-            guard let found else { continue }
-            if let front = foregroundWindow(), front.pid == found.window.pid { break }
-            // It usually comes forward by itself.
-            if ContinuousClock.now - found.at > .milliseconds(200) {
-                _ = await bringForward(found.window.handle)
-                break
-            }
+        let reader = WindowsAccessibilityReader()
+        let appRef = launched > 0 ? AppRef(bundleID: processExecutablePath(pid: launched).map(applicationIdentity(ofPath:))
+                                            ?? applicationIdentity(ofPath: app.path), name: app.displayName, pid: launched) : nil
+        let changes = reader.changes(for: appRef)
+        func found() -> (window: WindowInfo, at: ContinuousClock.Instant)? {
+            let new = applicationWindows().filter { !before.contains(handleValue($0.handle)) }
+            let hasEnded = launched > 0 && processExecutablePath(pid: launched) == nil
+            let window = (launched > 0 ? new.first { $0.pid == launched } : nil) ?? openWindow(of: app)
+                ?? new.first { $0.isForeground && (hasEnded || KnownApplications.isTerminal($0.appRef.bundleID)) }
+            return window.map { ($0, .now) }
         }
-        return found?.window.pid
+        func settle(_ window: WindowInfo) async -> Int32 {
+            if foregroundWindow()?.pid != window.pid {
+                // It usually comes forward by itself, by the same event stream that told of the window.
+                _ = await WindowsFrontApplicationWaiter().waitUntilFront(window.appRef, timeout: .milliseconds(200))
+                if foregroundWindow()?.pid != window.pid { _ = await bringForward(window.handle) }
+            }
+            return window.pid
+        }
+        if let early = found() { return await settle(early.window) }
+        let stream = Task<WindowInfo?, Never> {
+            for await change in changes {
+                guard !Task.isCancelled else { break }
+                guard change.kind == .windowCreated || change.kind == .applicationActivated || change.kind == .focusChanged else { continue }
+                if let window = found()?.window { return window }
+            }
+            return nil
+        }
+        let ceiling = Task<WindowInfo?, Never> {
+            try? await Task.sleep(for: .seconds(2))
+            return nil
+        }
+        let first = await withTaskGroup(of: WindowInfo?.self) { group in
+            group.addTask { await stream.value }
+            group.addTask { await ceiling.value }
+            let result = await group.next() ?? nil
+            group.cancelAll()
+            return result
+        }
+        stream.cancel()
+        ceiling.cancel()
+        withExtendedLifetime(reader) {}
+        guard let first else { return nil }
+        return await settle(first)
     }
 }

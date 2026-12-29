@@ -10,9 +10,13 @@ import VersaillesRuntime
 public final class LinuxApplicationController: ApplicationController, @unchecked Sendable {
     private let shell: GnomeShell
     private let entries: DesktopEntries
+    /// How long a program opened here gets to show its window: the shell tells of it by event, and this is only the ceiling.
+    private let windowWait: Duration
 
     public convenience init() { self.init(entries: .shared) }
-    init(entries: DesktopEntries, shell: GnomeShell = GnomeShell()) { (self.entries, self.shell) = (entries, shell) }
+    init(entries: DesktopEntries, shell: GnomeShell = GnomeShell(), windowWait: Duration = .seconds(5)) {
+        (self.entries, self.shell, self.windowWait) = (entries, shell, windowWait)
+    }
 
     /// The spoken names that are the same here; the Mac's own apps are known by the names in `otherNames`.
     static let aliases = AppNameMatcher.defaultAliases.filter { !$0.value.hasPrefix("com.apple.") }
@@ -109,8 +113,10 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
         }
         let before = try await shell.state()
         try await shell.call("Open", Program(app: entry.id))
-        let window = try await window(besides: before) { DesktopEntry.identifier(of: $0.app ?? "").lowercased() == entry.identifier.lowercased() }
-        return window?.appRef ?? AppRef(bundleID: entry.identifier, name: entry.name(in: Locale.preferredLanguages), pid: 0)
+        guard let window = try await window(besides: before, { DesktopEntry.identifier(of: $0.app ?? "").lowercased() == entry.identifier.lowercased() }) else {
+            throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(entry.name(in: Locale.preferredLanguages)))
+        }
+        return window.appRef
     }
 
     /// The window of what was just opened: a program takes from tenths to several seconds. A new window comes to the front a
@@ -118,7 +124,7 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
     private func window(besides before: ShellState, _ isWanted: (ShellWindow) -> Bool) async throws -> ShellWindow? {
         let known = Set(before.windows.map(\.id))
         var cameAt: ContinuousClock.Instant?
-        let found = try await shell.firstState(within: .seconds(5)) { state -> ShellWindow? in
+        let found = try await shell.firstState(within: windowWait) { state -> ShellWindow? in
             let windows = state.windows.filter { $0.isMain && isWanted($0) }
             if let window = windows.first(where: \.focused) { return window }
             guard let window = windows.first(where: { !known.contains($0.id) }) else { return nil }

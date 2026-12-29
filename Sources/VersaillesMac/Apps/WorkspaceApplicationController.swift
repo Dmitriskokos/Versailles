@@ -68,15 +68,23 @@ public enum ApplicationResolutionHelper: Sendable {
 public final class WorkspaceApplicationController: ApplicationController, @unchecked Sendable {
     private let workspace: NSWorkspace
     private let searchRoots: [URL]
+    private let windows: AppWindowReturning
 
     /// - Parameter searchRoots: Folders searched when LaunchServices does not know the app. Defaults to
     ///   the standard application folders, including `~/Applications`.
-    public init(workspace: NSWorkspace = .shared, searchRoots: [URL] = InstalledApplicationScanner.defaultRoots) {
+    /// - Parameter windows: What an application that was already running is asked for its window, with fakes for tests.
+    public init(workspace: NSWorkspace = .shared, searchRoots: [URL] = InstalledApplicationScanner.defaultRoots,
+                windows: AppWindowReturning = .live) {
         self.workspace = workspace
         self.searchRoots = searchRoots
+        self.windows = windows
     }
 
     /// Opens an application by bundle identifier, absolute `.app` path, or display name.
+    ///
+    /// One that is running with no window in sight is asked for its window first, as a click on its Dock icon does (`AXAppWindows.reopen`),
+    /// and only when none comes, for its own "New Window" item. A minimized window comes back. False, with the sentence of no window, when it
+    /// has none after that: nothing is left half done.
     public func open(application: String) async throws -> AppRef {
         try Task.checkCancellation()
         let trimmed = application.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -91,9 +99,12 @@ public final class WorkspaceApplicationController: ApplicationController, @unche
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
 
+        // Whether it was running before: a newly launched one gets its window by itself, and is only waited for by the executor.
+        let bundleID = Bundle(url: appURL)?.bundleIdentifier
+        let wasRunning = bundleID.map { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).filter { !$0.isTerminated }.isEmpty } ?? false
+        let opened: NSRunningApplication
         do {
-            let running = try await workspace.openApplication(at: appURL, configuration: config)
-            return Self.makeAppRef(from: running, fallbackName: trimmed)
+            opened = try await workspace.openApplication(at: appURL, configuration: config)
         } catch is CancellationError {
             throw VersaillesError.cancelled
         } catch {
@@ -101,6 +112,10 @@ public final class WorkspaceApplicationController: ApplicationController, @unche
                 ApplicationOpenFailure.launchFailedReason(trimmed, detail: error.localizedDescription)
             )
         }
+        // Already running: `openApplication` only brought it forward. An app with no window in sight is asked for one, and one in the Dock
+        // gets the window it has back. A window that was there already is left exactly as it is.
+        if wasRunning { try await windows.ensureWindow(of: Self.makeAppRef(from: opened, fallbackName: trimmed), named: trimmed) }
+        return Self.makeAppRef(from: opened, fallbackName: trimmed)
     }
 
     /// Opens a URL in its default macOS handler.

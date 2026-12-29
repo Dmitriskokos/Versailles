@@ -166,6 +166,8 @@ private enum TargetResolutionError: Error {
     case noWindowCommand(WindowPlace)
     /// The person took the window while it was on its way there.
     case windowTaken
+    /// The application has no window to act on, after being asked for one: the one sentence of no window.
+    case noWindow(String)
     /// The old text was typed over, and the rest of the new one could not follow, for this reason.
     case stoppedHalfway(String)
     /// The person's own text would get a line break where nothing tells that a key only breaks the line. No key was sent.
@@ -1269,6 +1271,11 @@ public struct ActionExecutor: Sendable {
             guard let menuCommand, let place = WindowPlace(combo), let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
             }
+            // An application running with no window gets one first: the same as "abre X", and then the window goes where it was asked.
+            if await menuCommand.hasWindow(of: app) == false {
+                try await ensureAWindow(of: app)
+                guard await menuCommand.hasWindow(of: app) != false else { throw TargetResolutionError.noWindow(app.name) }
+            }
             try await bringToFront(app)
             try Task.checkCancellation()
             await tracker.use(.accessibility)
@@ -1514,6 +1521,17 @@ public struct ActionExecutor: Sendable {
     private func requireFront(_ target: ScreenElement?) async throws {
         guard let app = target?.app else { throw TargetResolutionError.noApplicationForField }
         guard await isFrontmost(app) else { throw TargetResolutionError.appLeftFront(app.name) }
+    }
+
+    /// The application of `app` is asked for a window and, when the system says it still has none, the step fails with the one sentence
+    /// (`ApplicationOpenFailure.noWindowReason`).
+    private func ensureAWindow(of app: AppRef) async throws {
+        try Task.checkCancellation()
+        do {
+            _ = try await applications.open(application: app.bundleID ?? app.name)
+        } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
+            throw error
+        }
     }
 
     private func bringToFront(_ app: AppRef) async throws {
@@ -3270,6 +3288,8 @@ public struct ActionExecutor: Sendable {
                 return noWindowCommandReason(place)
             case .windowTaken:
                 return windowTakenReason
+            case let .noWindow(name):
+                return ApplicationOpenFailure.noWindowReason(name)
             case let .stoppedHalfway(reason):
                 return "Stopped halfway through a change of text: \(reason)"
             case .lineBreakMaySend:
