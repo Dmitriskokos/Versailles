@@ -1395,9 +1395,8 @@ public struct LiveSpeechCoordinator: Sendable {
     /// may still grow (".com" -> ".com.br", "barra docs").
     private func siteClauseWaits(for next: LiveSpeechSegment?, clause: Reading, segment: LiveSpeechSegment) -> Bool {
         if openedApplication != nil { return true }
-        if case .openURL? = clause.action {
-            if WebAddress.containsSpokenDomain(segment.words) || segment.text.contains(".") { return true }
-        }
+        if next == nil, case .openURL? = clause.action,
+           WebAddress.containsSpokenDomain(segment.words) || segment.text.contains(".") { return true }
         guard let word = next?.words.first else { return false }
         return SearchSites.playVerbs.contains(word) || SearchSites.searchVerbs.contains(word)
     }

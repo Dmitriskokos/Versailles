@@ -265,16 +265,16 @@ extension SearchSites {
     /// - "pesquisa X no <site>" and "pesquisa no <site> X": the search page, and nothing is left.
     ///
     /// Any other thing said after the site, or a site that is not in the table, is the model's.
-    static func request(words: [String], from start: Int, alignment: OriginalAlignment) -> SiteRequest? {
+    static func request(words: [String], from start: Int, alignment: OriginalAlignment, allowSpokenAddress: Bool = true) -> SiteRequest? {
         // After "entra no <site> e pesquisa X", a second order ("… e clica no primeiro") ends what is searched: it is
         // left over, as written. A request that names the site later stays whole when it has more to do.
         let breaks = Set(alignment.clauseStarts().compactMap { $0 > start ? $0 - start : nil })
-        guard enterVerbs.contains(words[start]) else { return clause(words: words, from: start, alignment: alignment)?.request }
+        guard enterVerbs.contains(words[start]) else { return clause(words: words, from: start, alignment: alignment, allowSpokenAddress: allowSpokenAddress)?.request }
         let protected = alignment.protectedWords(words)
         guard let order = NextOrder.start(in: Array(words[start...]), breaks: breaks, protected: { protected.contains(start + $0) }) else {
-            return clause(words: words, from: start, alignment: alignment)?.request
+            return clause(words: words, from: start, alignment: alignment, allowSpokenAddress: allowSpokenAddress)?.request
         }
-        guard let head = clause(words: Array(words[..<(start + order.joiner)]), from: start, alignment: alignment),
+        guard let head = clause(words: Array(words[..<(start + order.joiner)]), from: start, alignment: alignment, allowSpokenAddress: allowSpokenAddress),
               let remainder = alignment.originalText(
                 wordRange: (head.remainderStart ?? start + order.verb)..<words.count) else { return nil }
         var found = head.request
@@ -284,7 +284,8 @@ extension SearchSites {
 
     /// One order about a site; `remainderStart` is where what it leaves to the model begins.
     private static func clause(
-        words: [String], from start: Int, alignment: OriginalAlignment
+        words: [String], from start: Int, alignment: OriginalAlignment,
+        allowSpokenAddress: Bool = true
     ) -> (request: SiteRequest, remainderStart: Int?)? {
         let rest = Array(words[start...])
         guard let verb = rest.first, !rest.contains(where: sequencers.contains) else { return nil }
@@ -313,7 +314,7 @@ extension SearchSites {
             let saidSite = lead.saidSite
             let addressStart = index
             func spokenAddress() -> (request: SiteRequest, remainderStart: Int?)? {
-                guard addressStart < rest.count,
+                guard allowSpokenAddress, addressStart < rest.count,
                       let url = WebAddress.spokenURL(
                         words: Array(rest[addressStart...]),
                         original: alignment.originalText(wordRange: (addressStart + start)..<(rest.count + start)),
