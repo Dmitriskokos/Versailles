@@ -257,6 +257,20 @@ struct InvocationLiveSpeechTests {
         #expect(await bench.session.stops == ["open:voice"])
     }
 
+    /// The stop says whether what ran was said before it, drops only what waited until then, and leaves what was said after it.
+    @Test func droppingWhatWaitsReportsTheRunningOneAndKeepsWhatWasSaidAfter() async throws {
+        let bench = Bench(holdingTheFirst: true)
+        bench.say("Abre as notas, rola pra baixo, rola")
+        await bench.session.reached(1)
+        let stop = Date(), after = stop.addingTimeInterval(60)
+        let later = Transcript(id: UUID(), text: "Abre o Safari.", isFinal: true, locale: "pt-BR", startedAt: after, updatedAt: after, providerID: "teste")
+        bench.live.enqueue([LiveSpeechRequest(kind: .finalTurn(later), detail: "Abre o Safari.", clause: .other)])
+        #expect(bench.live.dropWhatWaits(saidUntil: stop), "the one running was said before the stop")
+        await bench.session.letGo()
+        await bench.settle()
+        #expect(await bench.session.turns == ["Abre as notas", "Abre o Safari."])
+    }
+
     @Test func aFinalThatChangesWhatRanDropsWhatWaits() async {
         let bench = Bench(holdingTheFirst: true)
         bench.say("take me to X, rola pra baixo, take me to Y, rola")
