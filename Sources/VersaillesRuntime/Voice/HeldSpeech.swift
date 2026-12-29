@@ -34,8 +34,9 @@ final class HeldSpeech: @unchecked Sendable {
         mutating func hear(_ heard: [MicrophoneTail.Heard]) {
             for piece in heard.compactMap({ $0.since(from) }) {
                 if piece.end > heardUntil { heardUntil = piece.end }
-                guard piece.end > until else { continue }
-                let kept = ends.map(piece.until) ?? piece
+                // What is kept already is not kept twice: a piece that reaches back over it gives only its part after `until`.
+                guard let fresh = piece.since(until) else { continue }
+                let kept = ends.map(fresh.until) ?? fresh
                 guard let kept, kept.end > until else { continue }
                 until = kept.end
                 if let last = pieces.last, last.chunk.format != kept.chunk.format { pieces.removeAll { $0.chunk.format != kept.chunk.format } }
