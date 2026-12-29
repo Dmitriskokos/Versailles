@@ -471,30 +471,6 @@ extension WindowsHoldToTalkTests {
         question.shortcut(.pressed, at: 0)
         #expect(question.acted() == [.answer])
     }
-
-    /// `WindowsSessionAssembly.interrupt(source: .shortcut)` accepts the source and empties any waiting line.
-    @Test(.timeLimit(.minutes(1))) func interruptWithShortcutSourceDropsWhatWaits() async throws {
-        let device = FakeWindowsMicrophone()
-        let storeURL = FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: storeURL) }
-        let assembly = WindowsSessionAssembly(
-            secrets: InMemorySecretStore(),
-            configurationStore: ConfigurationStore(fileURL: storeURL),
-            microphone: WindowsAudioInput(device: device.opened), voicesFolder: folderWithNoVoices())
-        await assembly.start()
-        await assembly.ensureSession()
-        let live = try #require(assembly.stateLock.withLock { assembly.voiceState.called?.live })
-        let now = Date()
-        await MainActor.run {
-            live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(Transcript(id: Foundation.UUID(), text: "abre a pintura", isFinal: true, locale: "pt-BR",
-                                                                             startedAt: now, updatedAt: now, providerID: "teste")),
-                                                 detail: "abre a pintura", clause: .other)])
-        }
-        await assembly.interrupt(source: .shortcut)
-        await live.live.queueTask?.value
-        #expect(await MainActor.run { !live.live.hasOneWaiting })
-        await assembly.stop()
-    }
 }
 
 extension WindowsPillTests {

@@ -636,7 +636,7 @@ final class AppComposition {
             if closes { await listening.closeOrphan() }
         }
         // Not with a recording that starts with this opening: it would play before the pill is there.
-        if opensMicrophone, microphoneAhead == nil, !recordedMicrophone || voiceTest?.room != nil {
+        if opensMicrophone, !recordedMicrophone || voiceTest?.room != nil {
             microphoneAhead = Task { [assembly] in
                 await orphanClosing.value
                 await assembly.openMicrophoneAhead()
