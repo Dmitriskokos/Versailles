@@ -119,6 +119,12 @@ public enum ClaudeName {
     private static let typing = start + #"(?:digita|digite|digitar|escreve|escreva)\s+"# + name
         + #"(?:\s*,?\s+e\s+(?:dá|aperta|aperte)\s+(?:o\s+)?enter)?"#
 
+    /// Whether `text` has the shape of a request that could name Claude at all. Only then is it worth looking for a program
+    /// called Claude: a request that cannot say it needs no list of the programs open.
+    public static func mayName(in text: String) -> Bool {
+        [opening, closing, withCode, typing].contains { match($0 + end, in: text) != nil }
+    }
+
     /// `terminalInFront`: typing it means the program only there.
     public static func restored(in text: String, terminalInFront: Bool) -> String {
         for (pattern, isTyping) in [(opening, false), (closing, false), (withCode, false), (typing, true)] {

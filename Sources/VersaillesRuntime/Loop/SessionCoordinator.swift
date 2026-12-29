@@ -2301,7 +2301,7 @@ public actor SessionCoordinator {
         guard transcript.origin != .typed, transcript.origin.isDeliberate || !transcript.mayBeTheLoudspeaker else { return transcript }
         var said = transcript
         said.text = EnterKey.restored(in: said.text)
-        if applicationResolver?.application(wholeNamed: "cloud") == nil, await claudeIsAtHand() {
+        if applicationResolver?.application(wholeNamed: "cloud") == nil, ClaudeName.mayName(in: said.text), await claudeIsAtHand() {
             said.text = ClaudeName.restored(in: said.text, terminalInFront: KnownApplications.isTerminal(applicationResolver?.frontBundleID(), on: system))
         }
         return said
