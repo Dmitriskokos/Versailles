@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
 # The reviewer finds what breaks and stays out of the way of everything else: it writes in Brazilian Portuguese,
-# never edits a pull request, never commits, never approves nor blocks. To talk to it: `@coderabbitai` in a comment.
+# does not edit a pull request, commit, approve or block. To talk to it: `@coderabbitai` in a comment.
 
 language: pt-BR
 tone_instructions: >-
@@ -14,8 +14,9 @@ reviews:
   auto_approvals:
     enabled: false
 
-  # The text of a pull request belongs to who wrote it.
+  # The text of a pull request belongs to who wrote it. A summary somebody asks for goes in the comment.
   high_level_summary: false
+  high_level_summary_in_walkthrough: true
 
   # One short comment, without what the pull request already says.
   collapse_walkthrough: true
@@ -74,8 +75,6 @@ reviews:
   path_filters:
     - "!bench/**"
     - "!spikes/**"
-    - "!**/*.jsonl"
-    - "!**/*.tsv"
     - "!**/*.svg"
 
   path_instructions:
