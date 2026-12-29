@@ -437,6 +437,76 @@ struct RepeatedStepGuardTests {
         #expect(!RepeatedStepGuard.isSearchOrAddressBar(target: contactAddr, in: contactsSnapshot, on: .mac))
     }
 
+    /// Scanning the screen for errors and inspecting search/address bars only run when the guard sees a second, different value in the same single-line field.
+    @Test func screenErrorAndSearchChecksAreDeferredUntilNeeded() {
+        let field = box("Hora", y: 100, .textField)
+        let otherField = box("Nome", y: 160, .textField)
+        let buttonScene = button("Nova Pasta")
+        let first = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: field, changedScreen: true, round: 0)
+        let enter = RepeatedStepGuard.Worked(action: press("return", []), scene: field, changedScreen: true, round: 0)
+        let opened = RepeatedStepGuard.Worked(action: click("e1"), scene: buttonScene, changedScreen: true, round: 0)
+
+        func countReads(
+            _ action: Action, scene: StepScene, after last: RepeatedStepGuard.Worked?, before: [RepeatedStepGuard.Worked] = [],
+            round: Int = 1, request: String = "marca a reunião às 17:30", isSearch: Bool = false, showsError: Bool = false
+        ) -> (refusal: RepeatedStepGuard.Refusal?, searchReads: Int, errorReads: Int) {
+            var searchReads = 0
+            var errorReads = 0
+            func readSearch() -> Bool { searchReads += 1; return isSearch }
+            func readError() -> Bool { errorReads += 1; return showsError }
+            let result = RepeatedStepGuard.refusal(
+                action, scene: scene, focusTakesText: true, after: last, before: before, round: round,
+                request: request, fieldShowsError: readError(), isSearchOrAddressBar: readSearch())
+            return (result, searchReads, errorReads)
+        }
+
+        // Click and scroll: zero reads.
+        let clicked = countReads(click("e9"), scene: buttonScene, after: opened)
+        #expect(clicked.refusal == .repeated)
+        #expect(clicked.searchReads == 0 && clicked.errorReads == 0)
+
+        let scrolled = countReads(.scroll(target: .element(ElementID(rawValue: "e1")), dx: 0, dy: -200), scene: StepScene(), after: first)
+        #expect(scrolled.refusal == nil)
+        #expect(scrolled.searchReads == 0 && scrolled.errorReads == 0)
+
+        // First typing (empty history or after a click), same value, different field, or same round: zero reads.
+        let firstWithNoHistory = countReads(type("16:30", "e2"), scene: field, after: nil)
+        #expect(firstWithNoHistory.searchReads == 0 && firstWithNoHistory.errorReads == 0)
+
+        let firstAfterClick = countReads(type("16:30", "e2"), scene: field, after: opened)
+        #expect(firstAfterClick.searchReads == 0 && firstAfterClick.errorReads == 0)
+
+        let sameValue = countReads(type("16:30", "e2"), scene: field, after: first)
+        #expect(sameValue.refusal == .repeated)
+        #expect(sameValue.searchReads == 0 && sameValue.errorReads == 0)
+
+        let otherTarget = countReads(type("Ana", "e3"), scene: otherField, after: first)
+        #expect(otherTarget.searchReads == 0 && otherTarget.errorReads == 0)
+
+        let sameRound = countReads(type("17:30", "e2"), scene: field, after: first, round: 0)
+        #expect(sameRound.searchReads == 0 && sameRound.errorReads == 0)
+
+        // Multi-line area and table cell: zero reads.
+        let area = box("Nota", y: 100, .textArea)
+        let areaFirst = RepeatedStepGuard.Worked(action: type("16:30", "e2"), scene: area, changedScreen: true, round: 0)
+        let areaCheck = countReads(type("17:30", "e2"), scene: area, after: areaFirst)
+        #expect(areaCheck.searchReads == 0 && areaCheck.errorReads == 0)
+
+        // Different value in the same single-line field: search bar checked once and skips the screen error scan.
+        let searchRetry = countReads(type("17:30", "e2"), scene: field, after: enter, before: [first], isSearch: true)
+        #expect(searchRetry.refusal == nil)
+        #expect(searchRetry.searchReads == 1 && searchRetry.errorReads == 0)
+
+        // Regular field: each check runs exactly once and reports .differentValue or nil.
+        let refused = countReads(type("17:30", "e2"), scene: field, after: enter, before: [first])
+        #expect(refused.refusal == .differentValue)
+        #expect(refused.searchReads == 1 && refused.errorReads == 1)
+
+        let errorAllowed = countReads(type("17:30", "e2"), scene: field, after: enter, before: [first], showsError: true)
+        #expect(errorAllowed.refusal == nil)
+        #expect(errorAllowed.searchReads == 1 && errorAllowed.errorReads == 1)
+    }
+
     @Test func retryingASearchInTheLoopRunsBothQueries() async {
         let screen: @Sendable (Int?) -> AccessibilitySnapshot = { index in
             var snapshot = Self.anotherWindow(index)

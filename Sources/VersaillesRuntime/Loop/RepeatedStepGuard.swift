@@ -30,24 +30,49 @@ enum RepeatedStepGuard {
         case once
     }
 
+    enum Refusal: Equatable, Sendable {
+        case repeated
+        case differentValue
+    }
+
     /// `before`: the steps of this turn that worked before `last`, oldest first. When the words say how many, that many
     /// run and no more, even with other steps in between; when they ask for one, only the repetition right away is refused.
     static func refuses(
         _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
-        request: String, fieldShowsError: Bool = false, isSearchOrAddressBar: Bool = false, on system: HostSystem = .current
+        request: String,
+        fieldShowsError: @autoclosure () -> Bool = false,
+        isSearchOrAddressBar: @autoclosure () -> Bool = false,
+        on system: HostSystem = .current
     ) -> Bool {
+        refusal(
+            action, scene: scene, focusTakesText: focusTakesText, after: last, before: before, round: round,
+            request: request, fieldShowsError: fieldShowsError(), isSearchOrAddressBar: isSearchOrAddressBar(), on: system
+        ) != nil
+    }
+
+    /// Returns why a step is refused (`.repeated` or `.differentValue`), evaluating `isSearchOrAddressBar` and
+    /// `fieldShowsError` lazily at most once and only when a different value is tried in the same single-line field.
+    static func refusal(
+        _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
+        request: String,
+        fieldShowsError: @autoclosure () -> Bool = false,
+        isSearchOrAddressBar: @autoclosure () -> Bool = false,
+        on system: HostSystem = .current
+    ) -> Refusal? {
         guard let last, let kind = kind(of: action, scene: scene, focusTakesText: focusTakesText, on: system),
-              let asked = timesAsked(request) else { return false }
+              let asked = timesAsked(request) else { return nil }
         // "Marca o arroz e o feijão": the second box may come to stand where the first one was.
-        if isBox(scene), clauses(of: request).count > 1 { return false }
+        if isBox(scene), clauses(of: request).count > 1 { return nil }
         if asked == 1, isDifferentValueInSameField(
             action, scene: scene, after: last, before: before, round: round, request: request,
-            fieldShowsError: fieldShowsError, isSearchOrAddressBar: isSearchOrAddressBar
-        ) { return true }
+            fieldShowsError: fieldShowsError(), isSearchOrAddressBar: isSearchOrAddressBar()
+        ) { return .differentValue }
         let repeatsLast = isSame(action, scene, last)
         // "Apagar" in the dialog that "Apagar" opened answers it: it is still the first one.
-        if repeatsLast, scene.isInDialog, !last.scene.isInDialog { return false }
-        guard asked > 1 else { return repeatsLast && last.round < round && (kind == .once || last.changedScreen) }
+        if repeatsLast, scene.isInDialog, !last.scene.isInDialog { return nil }
+        guard asked > 1 else {
+            return repeatsLast && last.round < round && (kind == .once || last.changedScreen) ? .repeated : nil
+        }
         var done = 0
         var previous: Worked?
         for step in before + [last] {
@@ -56,17 +81,19 @@ enum RepeatedStepGuard {
             if step.scene.isInDialog, let previous, !previous.scene.isInDialog, isSame(action, scene, previous) { continue }
             done += 1
         }
-        return done >= asked
+        return done >= asked ? .repeated : nil
     }
 
     /// True when the planner tries a different value in the same single-line non-search, non-address-bar field right
     /// after a value that worked (with nothing else in between except bare Return), and the request asks for one value
-    /// without a correction or a visible validation error on screen.
+    /// without a correction or a visible validation error on screen. The two expensive checks run last and lazily.
     static func isDifferentValueInSameField(
         _ action: Action, scene: StepScene, after last: Worked?, before: [Worked], round: Int,
-        request: String, fieldShowsError: Bool, isSearchOrAddressBar: Bool = false
+        request: String,
+        fieldShowsError: @autoclosure () -> Bool = false,
+        isSearchOrAddressBar: @autoclosure () -> Bool = false
     ) -> Bool {
-        guard let last, !fieldShowsError, !isSearchOrAddressBar, case let .typeText(text, _) = action,
+        guard let last, case let .typeText(text, _) = action,
               scene.targetRole != .textArea, scene.targetRole != .cell,
               scene.targetRole != nil || scene.targetFrame != nil,
               !hasCorrection(request),
@@ -79,7 +106,7 @@ enum RepeatedStepGuard {
               scene.targetName == previous.scene.targetName,
               PlannerRoundPolicy.isSameCorner(scene.targetFrame, previous.scene.targetFrame)
         else { return false }
-        return true
+        return !isSearchOrAddressBar() && !fieldShowsError()
     }
 
     /// Whether `target` is a search box (`FieldFinder.isSearch`) or a browser's address bar on macOS, Windows or Linux.

@@ -6728,23 +6728,34 @@ public actor SessionCoordinator {
                             return .goesOn
                         }
                         let currentScene = step.origin == .planner ? scene(of: step.action, on: currentObservation) : StepScene()
-                        let fieldShowsError = step.origin == .planner && RepeatedStepGuard.screenShowsError(currentObservation?.snapshot)
-                        let targetForGuard: ScreenElement? = if step.origin == .planner {
-                            switch step.action {
-                            case let .typeText(_, .element(id)?): currentObservation?.snapshot.elements.first { $0.id == id }
-                            case .typeText: implicitFocusedElement(for: step.action, observation: currentObservation)
-                            default: nil
+                        let guardRefusal: RepeatedStepGuard.Refusal?
+                        let repeatsEnd: Bool
+                        if step.origin == .planner, !keptStepIDs.contains(step.id) {
+                            let snapshot = currentObservation?.snapshot
+                            func guardTarget() -> ScreenElement? {
+                                switch step.action {
+                                case let .typeText(_, .element(id)?): snapshot?.elements.first { $0.id == id }
+                                case .typeText: implicitFocusedElement(for: step.action, observation: currentObservation)
+                                default: nil
+                                }
                             }
-                        } else { nil }
-                        let isSearchOrAddressBar = step.origin == .planner && RepeatedStepGuard.isSearchOrAddressBar(
-                            target: targetForGuard, in: currentObservation?.snapshot, on: system)
-                        if step.origin == .planner, !keptStepIDs.contains(step.id), RepeatedStepGuard.refuses(
-                            step.action, scene: currentScene,
-                            focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
-                            request: transcript.text, fieldShowsError: fieldShowsError, isSearchOrAddressBar: isSearchOrAddressBar
-                        ) || ends.repeats(step.action, scene: currentScene,
-                                          element: Self.elementReferences(in: step.action).first,
-                                          focusTakesText: focusTakesText, after: worked, round: iteration) {
+                            guardRefusal = RepeatedStepGuard.refusal(
+                                step.action, scene: currentScene,
+                                focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
+                                request: transcript.text,
+                                fieldShowsError: RepeatedStepGuard.screenShowsError(snapshot),
+                                isSearchOrAddressBar: RepeatedStepGuard.isSearchOrAddressBar(
+                                    target: guardTarget(), in: snapshot, on: system)
+                            )
+                            repeatsEnd = guardRefusal == nil && ends.repeats(
+                                step.action, scene: currentScene,
+                                element: Self.elementReferences(in: step.action).first,
+                                focusTakesText: focusTakesText, after: worked, round: iteration)
+                        } else {
+                            guardRefusal = nil
+                            repeatsEnd = false
+                        }
+                        if guardRefusal != nil || repeatsEnd {
                             // Never run and never in the journal: the history already has the step, as done.
                             let verb = LoopDiagnostics.verb(of: step.action)
                             if repeatRefused {
@@ -6755,9 +6766,7 @@ public actor SessionCoordinator {
                                 return .goesOn
                             }
                             repeatRefused = true
-                            let differentValue = RepeatedStepGuard.isDifferentValueInSameField(
-                                step.action, scene: currentScene, after: worked.last, before: worked.dropLast(), round: iteration,
-                                request: transcript.text, fieldShowsError: fieldShowsError, isSearchOrAddressBar: isSearchOrAddressBar)
+                            let differentValue = guardRefusal == .differentValue
                             diagnose("step refused action=\(verb) reason=\(differentValue ? "differentValue" : "repeated"); one new round")
                             pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
                                 pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text, differentValue: differentValue)
