@@ -591,6 +591,19 @@ public actor SessionCoordinator {
     /// The microphone of an answer that already came, on its way to being closed. The step does not wait for it.
     private var answerMicrophoneClosing: Task<Void, Never>?
     private var isExecutingStep = false
+    /// Tracks an in-flight executor step past turn cancellation so the next step waits for cleanup.
+    private var runningStep = RunningStep()
+    private static let previousStepWaitLimit: Duration = .seconds(1)
+    private enum StepSlotWait { case ready, cancelled, timedOut }
+    private static var previousStepStillFinishing: StepFlowResult {
+        .failure(
+            reason: "previous step still finishing",
+            userMessage: appText(
+                "A ação anterior ainda está terminando. Tente de novo em instantes.",
+                "The previous action is still finishing. Try again in a moment."
+            )
+        )
+    }
     /// A step is opening something in a folder macOS asks about (`PermissionWait`).
     private var isAwaitingPermission = false
     /// The last of what is drawn for a step while it already runs (`drawBehind`).
@@ -1569,7 +1582,7 @@ public actor SessionCoordinator {
 
     /// Returns whether an action step is currently executing (useful for concurrency invariants).
     public var isCurrentlyExecutingStep: Bool {
-        isExecutingStep
+        isExecutingStep || runningStep.isRunning
     }
 
     /// What ran last was stopped, and nothing began since: true from the first moment of the stop.
@@ -8958,7 +8971,20 @@ public actor SessionCoordinator {
         let wayBack = await wayBack(from: step, context: gateContext)
         // What was heard before the key tells a pause from a resume.
         let heardBeforeTheKey = marked.action == ScreenIntentResolver.mediaKey ? await dependencies.mediaPlayback?.isAudioPlaying() : nil
+        if runningStep.isRunning {
+            switch await waitForRunningStep(generation: generation) {
+            case .ready: break
+            case .cancelled:
+                isExecutingStep = runningStep.isRunning
+                return .stopTurnInterrupted
+            case .timedOut:
+                isExecutingStep = runningStep.isRunning
+                return Self.previousStepStillFinishing
+            }
+        }
         let permission = waitForPermission(on: step.action)
+        let stepToken = runningStep.begin()
+        isExecutingStep = true
         var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
             await dependencies.executor.executeLastStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
@@ -8972,7 +8998,8 @@ public actor SessionCoordinator {
                 scrollPoint: scroll?.point
             )
         }
-        isExecutingStep = false
+        runningStep.end(stepToken)
+        isExecutingStep = runningStep.isRunning
         permission?.cancel()
         isAwaitingPermission = false
         if !executionResult.hiddenBehind.isEmpty, case .click(.element, _, _) = step.action, let hidden = approvedTarget {
@@ -9293,12 +9320,18 @@ public actor SessionCoordinator {
         // Where it has to be now: the executor reads the element again and refuses it anywhere else.
         var moved = target
         moved.frame = Rect(x: frame.minX, y: frame.minY + way.rounded(), width: frame.size.width, height: frame.size.height)
+        if runningStep.isRunning {
+            guard await waitForRunningStep(generation: generation) == .ready else { return nil }
+        }
+        let stepToken = runningStep.begin()
         isExecutingStep = true
-        defer { isExecutingStep = false }
-        return await dependencies.executor.executeStep(
+        let result = await dependencies.executor.executeStep(
             ExistingTextProtection.marked(
                 step, request: currentRequestText, mayBeNobody: currentSpeaker == .loudspeaker, mayBeForAnother: currentSpeaker == .overheard), approvedTarget: moved,
             approvedDropTarget: nil, approvedApplication: application, openURLWith: nil, scrollPoint: nil)
+        runningStep.end(stepToken)
+        isExecutingStep = runningStep.isRunning
+        return result
     }
 
     /// What a page takes to come to rest after the wheel.
@@ -9712,11 +9745,20 @@ public actor SessionCoordinator {
         continuousGlide = glide
         guard distance > 0 else { return .gliding(screenChanged: changed) }
         let dy = up ? distance : -distance
-        if let wheel = glide.wheel,
-           await dependencies.executor.glide(dx: 0, dy: dy, at: wheel.point, in: wheel.app, checksWindow: checksWindow) {
-            guard canContinueGeneration(generation) else { return .stopped }
-            continuousRun?.stepsRun += 1
-            return .gliding(screenChanged: changed)
+        if let wheel = glide.wheel {
+            if runningStep.isRunning {
+                guard await waitForRunningStep(generation: generation) == .ready else { return .stopped }
+            }
+            let stepToken = runningStep.begin()
+            isExecutingStep = true
+            let glided = await dependencies.executor.glide(dx: 0, dy: dy, at: wheel.point, in: wheel.app, checksWindow: checksWindow)
+            runningStep.end(stepToken)
+            isExecutingStep = runningStep.isRunning
+            if glided {
+                guard canContinueGeneration(generation) else { return .stopped }
+                continuousRun?.stepsRun += 1
+                return .gliding(screenChanged: changed)
+            }
         }
         guard canContinueGeneration(generation) else { return .stopped }
         continuousGlide?.wheel = nil
@@ -9789,6 +9831,7 @@ public actor SessionCoordinator {
     /// The page moves under the question on the screen: what it asks about may be further down. Judged as any scroll is, and no turn of its own.
     private func scrollUnderTheQuestion(_ way: Action) async {
         guard let turnID = activeTurnID, let observation = currentObservation else { return }
+        let generation = activeTurnGeneration
         let step = ActionStep(
             id: UUID(), action: way, origin: .fastPath,
             provenance: TurnRouterEngine.provenance(for: way, snapshot: observation.snapshot, snapshotGeneration: observation.generation))
@@ -9801,8 +9844,15 @@ public actor SessionCoordinator {
             diagnose("question scroll stopped: session is not present")
             return
         }
+        if runningStep.isRunning {
+            guard await waitForRunningStep(generation: generation) == .ready, activeTurnID == turnID, pendingConfirmation != nil else { return }
+        }
+        let stepToken = runningStep.begin()
+        isExecutingStep = true
         let result = await dependencies.executor.executeStep(
             step, approvedTarget: scroll.area, approvedDropTarget: nil, approvedApplication: context.focusedApp, openURLWith: nil, scrollPoint: scroll.point)
+        runningStep.end(stepToken)
+        isExecutingStep = runningStep.isRunning
         diagnose("scrolled under the question")
         await dependencies.journal.record(step: step, outcome: result.outcome, duration: result.duration, effectApplied: result.effectApplied)
     }
@@ -12714,6 +12764,50 @@ public actor SessionCoordinator {
     private func finishInterruptedWindow(expectedSequence: UInt64) async {
         guard state == .interrupted, stateSequence == expectedSequence else { return }
         await transition(to: .idle, detail: nil)
+    }
+
+    private func waitForRunningStep(generation: UInt64) async -> StepSlotWait {
+        var deadline: ContinuousClock.Instant?
+        while runningStep.isRunning {
+            guard !Task.isCancelled, activeTurnGeneration == generation else { return .cancelled }
+            let clock = timeSource
+            let limit = deadline ?? clock.now().advanced(by: Self.previousStepWaitLimit)
+            deadline = limit
+            if clock.now() >= limit { return .timedOut }
+
+            let waitID = runningStep.nextWaitID()
+            let deadlineTask = Task { [weak self] in
+                do {
+                    try await clock.sleep(limit)
+                    await self?.finishStepWait(id: waitID, cleared: false)
+                } catch {}
+            }
+            let cleared = await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    // Recheck after entering in case onCancel fired before registration.
+                    if Task.isCancelled {
+                        continuation.resume(returning: false)
+                    } else {
+                        runningStep.addWaiter(id: waitID, continuation: continuation)
+                    }
+                }
+            } onCancel: {
+                deadlineTask.cancel()
+                Task { [weak self] in
+                    await self?.finishStepWait(id: waitID, cleared: false)
+                }
+            }
+            deadlineTask.cancel()
+            if !cleared {
+                guard !Task.isCancelled, activeTurnGeneration == generation else { return .cancelled }
+                return .timedOut
+            }
+        }
+        return !Task.isCancelled && activeTurnGeneration == generation ? .ready : .cancelled
+    }
+
+    private func finishStepWait(id: UInt64, cleared: Bool) {
+        runningStep.finishWaiter(id: id, cleared: cleared)
     }
 
     private func cancelActiveTurnAndWait() async {
