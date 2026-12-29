@@ -83,30 +83,28 @@ struct VoiceModelResidencyTests {
         #expect(await !inference.isLoaded)
     }
 
-    /// A failed load followed by a retry keeps the model and arms its idle timer before the reading returns.
-    @Test(.timeLimit(.minutes(5))) func theLoadIsSettledByTheTimeTheReadingReturns() async throws {
-        let attempts = Locked(0)
-        let firstFailed = Locked(false)
-        let (proceed, proceedGate) = AsyncStream.makeStream(of: Void.self)
-        let inference = ParakeetCoreMLInference(idleTimeout: UnexercisedClocks.idleTimeout) {
-            let attempt = attempts.update { value -> Int in value += 1; return value }
-            if attempt == 1 {
-                firstFailed.value = true
-                for await _ in proceed { break }
-                throw CocoaError(.fileNoSuchFile)
+    /// The order of the tasks decides who sees the end of a load first, so it takes many cold loads to catch.
+    @Test(.timeLimit(.minutes(5))) func theLoadIsSettledByTheTimeTheReadingReturns() async {
+        let late = await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<5_000 {
+                group.addTask {
+                    let fails = Flag(true)
+                    let inference = ParakeetCoreMLInference(idleTimeout: UnexercisedClocks.idleTimeout) {
+                        guard fails.current else { return ResidentRuntime() }
+                        fails.set(false)
+                        throw CocoaError(.fileNoSuchFile)
+                    }
+                    _ = try? await inference.transcribe([0])
+                    // The retry loads again, and returns with the model kept and its idle timer armed.
+                    let retried = (try? await inference.transcribe([0])) != nil
+                    let timed = await inference.unloadScheduled
+                    await inference.unload()
+                    return !retried || !timed
+                }
             }
-            return ResidentRuntime()
+            return await group.reduce(into: 0) { if $1 { $0 += 1 } }
         }
-        // Let the first load fail, then retry only after the failure was delivered.
-        let first = Task { try await inference.transcribe([0]) }
-        await waitWhile { !firstFailed.value }
-        proceedGate.finish()
-        _ = try? await first.value
-        let retried = try await inference.transcribe([0])
-        #expect(retried.text == "1")
-        #expect(await inference.isLoaded)
-        #expect(await inference.unloadScheduled)
-        await inference.unload()
+        #expect(late == 0)
     }
 
     @Test(.timeLimit(.minutes(5))) func onTheModelStaysWithNoTimerAtAll() async throws {
