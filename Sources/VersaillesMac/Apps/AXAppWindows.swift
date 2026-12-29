@@ -300,18 +300,23 @@ public struct AppWindowReturning: Sendable {
             _ = unminimize(app.pid)
             guard await waitForWindow(app.pid) else {
                 try Task.checkCancellation()
+                let now = state(app.pid)
+                guard now == .none || now == .minimized else { return }
                 throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(name))
             }
         case .none:
             // `openApplication` itself reopens Terminal, TextEdit, Notes, and Safari in 55-227 ms; wait for that first to avoid reopening twice.
             if await waitForOpen(app.pid) { return }
             try Task.checkCancellation()
+            guard state(app.pid) == .none else { return }
             _ = reopen(app.pid)
             guard await waitForWindow(app.pid) else {
                 try Task.checkCancellation()
+                guard state(app.pid) == .none else { return }
                 _ = await newWindow(app)
                 guard await waitForWindow(app.pid) else {
                     try Task.checkCancellation()
+                    guard state(app.pid) == .none else { return }
                     throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(name))
                 }
                 return

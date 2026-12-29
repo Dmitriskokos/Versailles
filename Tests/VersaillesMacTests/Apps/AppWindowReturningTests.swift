@@ -17,7 +17,9 @@ struct AppWindowReturningTests {
         init(states: [AppWindowsState], waits: [Bool]) { (self.states, self.waits) = (states, waits) }
         func note(_ call: String) { lock.withLock { calls.append(call) } }
         var seen: [String] { lock.withLock { calls } }
-        func nextState() -> AppWindowsState { lock.withLock { states.removeFirst() } }
+        func nextState() -> AppWindowsState {
+            lock.withLock { states.count > 1 ? states.removeFirst() : states[0] }
+        }
         func nextWait() -> Bool { lock.withLock { waits.removeFirst() } }
     }
 
@@ -216,6 +218,25 @@ struct AppWindowReturningTests {
         #expect(!WorkspaceApplicationController.shouldEnsureWindow(wasRunning: false, activationPolicy: .regular))
         #expect(!WorkspaceApplicationController.shouldEnsureWindow(wasRunning: true, activationPolicy: .accessory))
         #expect(!WorkspaceApplicationController.shouldEnsureWindow(wasRunning: true, activationPolicy: .prohibited))
+    }
+
+    @Test("Turning unknown during any wait stops without pressing New Window or failing")
+    func unknownMidWaitStopsCleanly() async throws {
+        let afterOpen = Record(states: [.none, .unknown], waits: [])
+        try await Self.returning(afterOpen).ensureWindow(of: Self.app, named: "Terminal")
+        #expect(afterOpen.seen.isEmpty)
+
+        let afterReopen = Record(states: [.none, .none, .unknown], waits: [false])
+        try await Self.returning(afterReopen).ensureWindow(of: Self.app, named: "Terminal")
+        #expect(afterReopen.seen == ["reopen"])
+
+        let afterNewWindow = Record(states: [.none, .none, .none, .unknown], waits: [false, false])
+        try await Self.returning(afterNewWindow).ensureWindow(of: Self.app, named: "Terminal")
+        #expect(afterNewWindow.seen == ["reopen", "newWindow"])
+
+        let afterUnminimize = Record(states: [.minimized, .unknown], waits: [false])
+        try await Self.returning(afterUnminimize).ensureWindow(of: Self.app, named: "Terminal")
+        #expect(afterUnminimize.seen == ["unminimize"])
     }
 
     @Test("A window already opened by openApplication is not reopened a second time")
