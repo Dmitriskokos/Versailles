@@ -207,7 +207,7 @@ struct SiteRequest {
 extension SearchSites {
     static let enterVerbs: Set<String> = ["entra", "entre", "entrar", "vai", "va", "acessa", "acesse", "abre", "abra", "go", "open"]
     /// Words that may sit between "entra" and the site: "entra no", "vai para a", "go to the".
-    static let enterArticles: Set<String> = ["no", "na", "o", "a", "em", "ao", "para", "pra", "to", "the", "on", "in"]
+    static let enterArticles: Set<String> = ["no", "na", "o", "a", "em", "ao", "para", "pra", "pro", "to", "the", "on", "in"]
     /// Verbs that ask for something to be played or put: the search runs locally, the choice stays with the model.
     static let playVerbs: Set<String> = ["coloca", "coloque", "toca", "toque", "poe", "ponha", "bota", "bote", "play", "put"]
     /// Verbs that only ask for the search: nothing is left for the model.
@@ -265,16 +265,16 @@ extension SearchSites {
     /// - "pesquisa X no <site>" and "pesquisa no <site> X": the search page, and nothing is left.
     ///
     /// Any other thing said after the site, or a site that is not in the table, is the model's.
-    static func request(words: [String], from start: Int, alignment: OriginalAlignment) -> SiteRequest? {
+    static func request(words: [String], from start: Int, alignment: OriginalAlignment, allowSpokenAddress: Bool = true) -> SiteRequest? {
         // After "entra no <site> e pesquisa X", a second order ("… e clica no primeiro") ends what is searched: it is
         // left over, as written. A request that names the site later stays whole when it has more to do.
         let breaks = Set(alignment.clauseStarts().compactMap { $0 > start ? $0 - start : nil })
-        guard enterVerbs.contains(words[start]) else { return clause(words: words, from: start, alignment: alignment)?.request }
+        guard enterVerbs.contains(words[start]) else { return clause(words: words, from: start, alignment: alignment, allowSpokenAddress: allowSpokenAddress)?.request }
         let protected = alignment.protectedWords(words)
         guard let order = NextOrder.start(in: Array(words[start...]), breaks: breaks, protected: { protected.contains(start + $0) }) else {
-            return clause(words: words, from: start, alignment: alignment)?.request
+            return clause(words: words, from: start, alignment: alignment, allowSpokenAddress: allowSpokenAddress)?.request
         }
-        guard let head = clause(words: Array(words[..<(start + order.joiner)]), from: start, alignment: alignment),
+        guard let head = clause(words: Array(words[..<(start + order.joiner)]), from: start, alignment: alignment, allowSpokenAddress: allowSpokenAddress),
               let remainder = alignment.originalText(
                 wordRange: (head.remainderStart ?? start + order.verb)..<words.count) else { return nil }
         var found = head.request
@@ -284,7 +284,8 @@ extension SearchSites {
 
     /// One order about a site; `remainderStart` is where what it leaves to the model begins.
     private static func clause(
-        words: [String], from start: Int, alignment: OriginalAlignment
+        words: [String], from start: Int, alignment: OriginalAlignment,
+        allowSpokenAddress: Bool = true
     ) -> (request: SiteRequest, remainderStart: Int?)? {
         let rest = Array(words[start...])
         guard let verb = rest.first, !rest.contains(where: sequencers.contains) else { return nil }
@@ -308,15 +309,26 @@ extension SearchSites {
             var index = 1
             while index < min(rest.count, 3), enterArticles.contains(rest[index]) { index += 1 }
             // "entra no site da <site>", "go to the page of <site>".
-            if index + 2 < rest.count, ["site", "website", "pagina"].contains(rest[index]),
-               ["da", "do", "de", "of"].contains(rest[index + 1]) { index += 2 }
-            guard let found = site(at: index, in: rest) else { return nil }
+            let lead = CommandGrammar.afterSiteWords(rest, from: index)
+            index = lead.index
+            let saidSite = lead.saidSite
+            let addressStart = index
+            func spokenAddress() -> (request: SiteRequest, remainderStart: Int?)? {
+                guard allowSpokenAddress, addressStart < rest.count,
+                      let url = WebAddress.spokenURL(
+                        words: Array(rest[addressStart...]),
+                        original: alignment.originalText(wordRange: (addressStart + start)..<(rest.count + start)),
+                        saidSite: saidSite
+                      ) else { return nil }
+                return (SiteRequest(action: .openURL(url), remainder: nil), nil)
+            }
+            guard let found = site(at: index, in: rest) else { return spokenAddress() }
             index += found.count
             while index < rest.count, connectors.contains(rest[index]) { index += 1 }
             guard index < rest.count else { return (SiteRequest(action: .openURL(found.site.home), remainder: nil), nil) }
             let clauseStart = index
             let action = rest[index]
-            guard playVerbs.contains(action) || searchVerbs.contains(action) else { return nil }
+            guard playVerbs.contains(action) || searchVerbs.contains(action) else { return spokenAddress() }
             index += 1
             if index < rest.count, queryIntroducers.contains(rest[index]) { index += 1 }
             return search(found.site, index..<rest.count,
@@ -760,7 +772,8 @@ extension SearchSites {
         }
         let rest = Array(words[lower..<upper])
         guard let first = rest.first, !nonQueryStarts.contains(first), !rest.contains(where: sequencers.contains),
-              !pointsAtTheScreen(rest), !rest.contains("aqui"), !rest.contains("here") else { return nil }
+              !pointsAtTheScreen(rest), !rest.contains("aqui"), !rest.contains("here"),
+              !WebAddress.containsSpokenDomain(rest) else { return nil }
         let spelled = OriginalAlignment(words: words, original: original)
         if isOfOneInFront(rest, after: verb, isClear: isClear, spelled: { spelled.originalText(wordRange: (lower + $0)..<(lower + $0 + 1)) }) { return nil }
         if articles.contains(first), !isClear || rest.dropFirst().first.map(placeNouns.contains) == true {

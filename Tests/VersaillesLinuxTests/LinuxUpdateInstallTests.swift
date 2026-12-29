@@ -129,7 +129,9 @@ import VersaillesCore
         await model.look(asked: true)
         await bench.settings.show(welcome: false)
         let words = UpdateText(preferredLanguages: ["pt-BR"])
-        #expect(await bench.settings.lines.contains(.button("general.updates.restart", "Instalar", .main)))
+        try await eventually("the install button is in Settings") {
+            await bench.settings.lines.contains(.button("general.updates.restart", "Instalar", .main))
+        }
         #expect(await bench.settings.lines.contains(.row(words.automatic, words.automaticDetail)))
         // In the middle of a request it waits for the end.
         await updates.change(to: .acting)
@@ -191,7 +193,9 @@ import VersaillesCore
         #expect(model.phase == .waiting(next) && model.lastRefusal == .connectionLost)
         await bench.settings.show(welcome: false)
         let words = UpdateText(preferredLanguages: ["pt-BR"])
-        #expect(await bench.settings.lines.contains { "\($0)".contains(words.refusal(.connectionLost)) })
+        try await eventually("the refusal is said in Settings") {
+            await bench.settings.lines.contains { "\($0)".contains(words.refusal(.connectionLost)) }
+        }
         #expect(await bench.settings.lines.contains(.button("general.updates.look", words.lookNow, .plain)))
         _ = updates
         let (lost, _) = try self.model(install, #require(URL(string: nowhere + "feed.json")), bench)
