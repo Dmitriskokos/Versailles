@@ -85,7 +85,7 @@ struct WindowWithoutWindowTests {
                               provenance: StepProvenance(referencedElementIDs: [], textFromScreen: false, snapshotGeneration: 1))
         let result = await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: Self.front)
         #expect(result.outcome == .success, "\(result.outcome)")
-        #expect(applications.recordedOpenedApplications() == ["com.example.lumora"])
+        #expect(applications.recordedOpenedApplications() == ["Lumora"])
         #expect(await menu.moved == [.left])
     }
 

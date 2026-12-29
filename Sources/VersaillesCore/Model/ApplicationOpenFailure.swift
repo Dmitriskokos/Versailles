@@ -17,6 +17,10 @@ public enum ApplicationOpenFailure: Sendable {
         "\(launchFailedPrefix)'\(name)': \(detail)"
     }
     public static func noWindowReason(_ name: String) -> String { noWindowPrefix + name }
+    /// The application named in a reason of `noWindowReason`, or nil for any other reason.
+    public static func noWindowName(in reason: String) -> String? {
+        reason.hasPrefix(noWindowPrefix) ? String(reason.dropFirst(noWindowPrefix.count)) : nil
+    }
 
     /// The pill sentence for a failed `.openApplication` step, or nil when `reason` is about something else.
     public static func userMessage(

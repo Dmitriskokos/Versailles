@@ -72,12 +72,9 @@ enum AXAppWindows {
         if state(of: pid) == .shown { return true }
         let (signals, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(4))
         let observation = observeWindowCreated(pid: pid, notify: { continuation.yield() })
-        defer {
-            observation?.stop()
-            continuation.finish()
-        }
+        defer { observation?.stop() }
         // A window may have come between the first look and the observer being installed.
-        if state(of: pid) == .shown { return true }
+        if state(of: pid) == .shown { continuation.finish(); return true }
         return await withTaskGroup(of: Bool.self) { group in
             group.addTask {
                 for await _ in signals where state(of: pid) == .shown { return true }
@@ -88,6 +85,8 @@ enum AXAppWindows {
                 return false
             }
             let first = await group.next() ?? false
+            // The stream is ended before the waiting task is cancelled: one waiting on it never wakes otherwise, and the group would wait for it.
+            continuation.finish()
             group.cancelAll()
             return first || state(of: pid) == .shown
         }
@@ -117,6 +116,7 @@ enum AXAppWindows {
             let observer: AXObserver
             let source: CFRunLoopSource
             let runLoop = MacLockedState<CFRunLoop?>(nil)
+            let ready = DispatchSemaphore(value: 0)
             let finished = DispatchSemaphore(value: 0)
             init(observer: AXObserver) {
                 self.observer = observer
@@ -135,6 +135,7 @@ enum AXAppWindows {
                 let runLoop = CFRunLoopGetCurrent()
                 state.runLoop.withValue { $0 = runLoop }
                 CFRunLoopAddSource(runLoop, state.source, .defaultMode)
+                state.ready.signal()
                 CFRunLoopRun()
                 state.finished.signal()
             }
@@ -145,6 +146,8 @@ enum AXAppWindows {
         }
 
         func stop() {
+            // Waits for the run loop to be there, or for the thread to have ended before it was added: stopping nothing leaves it running.
+            state.ready.wait()
             if let runLoop = state.runLoop.withValue({ $0 }) {
                 CFRunLoopStop(runLoop)
                 state.runLoop.withValue { $0 = nil }

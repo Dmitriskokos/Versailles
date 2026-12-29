@@ -1540,7 +1540,7 @@ public struct ActionExecutor: Sendable {
     private func ensureAWindow(of app: AppRef) async throws {
         try Task.checkCancellation()
         do {
-            _ = try await applications.open(application: app.bundleID ?? app.name)
+            _ = try await applications.open(application: app.name)
         } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
             throw error
         }
