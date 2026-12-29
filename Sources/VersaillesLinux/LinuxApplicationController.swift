@@ -171,16 +171,19 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
     private func window(besides before: ShellState, _ isWanted: (ShellWindow) -> Bool) async throws -> ShellWindow? {
         let known = Set(before.windows.map(\.id))
         var cameAt: ContinuousClock.Instant?
+        var lastSeen = before.windows.first { $0.isMain && isWanted($0) }
         let found = try await shell.firstState(within: windowWait) { state -> ShellWindow? in
             let windows = state.windows.filter { $0.isMain && isWanted($0) }
+            lastSeen = windows.first(where: \.focused) ?? windows.first(where: { !known.contains($0.id) }) ?? windows.first
             if let window = windows.first(where: \.focused) { return window }
             guard let window = windows.first(where: { !known.contains($0.id) }) else { return nil }
             let since = cameAt ?? .now
             cameAt = since
             return since.duration(to: .now) >= .seconds(1) ? window : nil
         }
-        if let found, !known.contains(found.id) { PlacedWindows.shared.opened(found.id) }
-        return found
+        let picked = found ?? lastSeen
+        if let picked, !known.contains(picked.id) { PlacedWindows.shared.opened(picked.id) }
+        return picked
     }
 
     private static func check(_ url: URL) throws {
