@@ -40,7 +40,7 @@ struct QuietWatchTests {
         (Duration.seconds(7), AnswerGate.Sign.yes), (.milliseconds(6_300), .yes), (.milliseconds(5_500), .no),
     ])
     func deliveredLate(saidAgo: Duration, sound: AnswerGate.Sign) async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), clock: time.source)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), longestLook: .seconds(60), clock: time.source)
         await watch.look()
         time.advance(by: .seconds(1))
         await watch.look()
@@ -54,7 +54,7 @@ struct QuietWatchTests {
         (Duration.milliseconds(74), AnswerGate.Sign.no), (.milliseconds(75), .unseen), (.milliseconds(100), .unseen), (.milliseconds(600), .unseen),
     ])
     func comesLate(reading: Duration, sound: AnswerGate.Sign) async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, clock: time.source)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestLook: .seconds(60), clock: time.source)
         playback.stop()
         playback.takes { time.advance(by: reading) }
         await watch.look()
@@ -66,7 +66,7 @@ struct QuietWatchTests {
         (Duration.milliseconds(1_380), AnswerGate.Sign.no), (.zero, .yes),
     ])
     func afterTheLastWord(later: Duration, sound: AnswerGate.Sign) async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), clock: time.source)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), longestLook: .seconds(60), clock: time.source)
         playback.stop()
         await watch.look()
         time.advance(by: .seconds(2))

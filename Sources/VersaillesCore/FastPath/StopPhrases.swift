@@ -103,9 +103,24 @@ public enum StopPhrases: Sendable {
     /// Whether `text`, said in silence while a request runs, stops it and asks for nothing else: "cancela isso", "interrompe tudo, por favor",
     /// "espera um pouco", "para o que você está fazendo". "Pausa" is the player's. "Cancela a reunião de amanhã" and "cancela isso e abre o
     /// Notas" are requests.
+    /// Strips leading "não" / "no" (including "não não," or "não, não,") when followed by punctuation,
+    /// so a correction before a stop stays a stop while "não cancela" and "não para de tocar" stay negated verbs.
+    private static func withoutLeadingNo(_ said: LiveSpeechTokens, after start: Int = 0) -> String? {
+        var index = start
+        while index < said.tokens.count, ["nao", "no"].contains(said.tokens[index].word) {
+            guard let end = said.tokens[index...].firstIndex(where: { !["nao", "no"].contains($0.word) }),
+                  said.tokens[end - 1].punctuationAfter else { return nil }
+            index = end
+        }
+        return index == start ? nil : said.text(from: index)
+    }
+
     public static func onlyStopsTheWork(_ text: String, config: FastPathConfig = .default) -> Bool {
         let name = Addressing.lengthOfTheName(TextNormalizer.words(TextNormalizer.normalize(text)), config: config)
         let asked = Courtesy.without(text, name: name, isWhole: true), said = LiveSpeechTokens(asked)
+        if let rest = withoutLeadingNo(said, after: name) {
+            return onlyStopsTheWork(rest, config: config)
+        }
         let words = withoutTheName(TextNormalizer.words(TextNormalizer.normalize(asked)), config: config).words.map { recognizerSpellings[$0] ?? $0 }
         guard let first = words.first, !["pausa", "pausar", "pause"].contains(first) else { return false }
         // "Cancela o pedido e abre o Notas": what is asked after the stop has its turn. "Cancela tudo, para" is two stops.
@@ -147,6 +162,9 @@ public enum StopPhrases: Sendable {
     /// Whether `text` only stops, however politely: "chega", "cancela isso", "can you stop, please". With nothing running there is
     /// nothing to stop, and no model is asked about it. "Pode cancelar esse" and "chega mais pra cá" say something else too.
     public static func onlyStops(_ text: String) -> Bool {
+        if let rest = withoutLeadingNo(LiveSpeechTokens(text)) {
+            return onlyStops(rest)
+        }
         let words = TextNormalizer.words(TextNormalizer.normalize(text)).map { recognizerSpellings[$0] ?? $0 }
         if isStopSaidAlone(words) || FastPathConfig.defaultStopPhrases.contains(words.joined(separator: " ")) { return true }
         let said = words.filter { stopVerbs.contains($0) || !(asking.contains($0) || insisting.contains($0) || misheardStopTail.contains($0)) }
