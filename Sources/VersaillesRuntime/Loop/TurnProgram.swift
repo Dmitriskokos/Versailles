@@ -8,8 +8,12 @@ struct TurnProgram: Sendable {
     private var closed = false
     private var openedSomethingInside = false
 
-    private static let openingRoles: Set<ElementRole> = [.link, .row, .cell, .tab, .menuItem, .menu]
-    private static let openingRawRoles: Set<String> = ["AXLink", "AXRow", "AXCell", "AXTab", "AXMenuItem", "AXMenu", "AXDockItem"]
+    private static let openingRoles: Set<ElementRole> = [.link, .row, .cell, .tab, .menuItem, .menu, .popUpButton]
+    private static let openingRawRoles: Set<String> = ["AXLink", "AXRow", "AXCell", "AXTab", "AXMenuItem", "AXMenu", "AXDockItem", "AXPopUpButton"]
+    private static let openingButtonWords: Set<String> = [
+        "novo", "nova", "abrir", "criar", "adicionar", "escrever", "compor", "ver",
+        "new", "open", "create", "add", "compose", "view",
+    ]
     private static let finderFolderKeys: Set<String> = ["a", "c", "d", "f", "g", "h", "i", "k", "l", "o", "r", "s", "u"]
     private static let tabWords: Set<String> = ["aba", "abas", "guia", "guias", "tab", "tabs"]
 
@@ -75,9 +79,23 @@ struct TurnProgram: Sendable {
                 closed = true
                 return
             }
+            if case let .click(_, _, count) = action, count >= 2 {
+                openedSomethingInside = true
+                return
+            }
             guard let element,
                   !Self.openingRoles.contains(element.role),
                   !Self.openingRawRoles.contains(element.rawRole) else {
+                openedSomethingInside = true
+                return
+            }
+            let words = [element.title, element.label].compactMap { $0 }.flatMap(PlainForm.words)
+            if words.isEmpty {
+                openedSomethingInside = true
+                return
+            }
+            if [.button, .image].contains(element.role) || ["AXButton", "AXImage"].contains(element.rawRole),
+               !Self.openingButtonWords.isDisjoint(with: words) {
                 openedSomethingInside = true
                 return
             }

@@ -117,7 +117,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         decisionProvider: (any DecisionProvider)? = nil,
         generator: (any GeneratorProvider)? = nil,
         plannerPromptBuilder: PlannerPromptBuilder = PlannerPromptBuilder(),
-        planParser: StreamingPlanParser = StreamingPlanParser(),
+        planParser: StreamingPlanParser? = nil,
         decisionBatchBuilder: DecisionBatchBuilder = DecisionBatchBuilder(),
         jevOnly: JevOnlyPlanner? = nil,
         plannerSpeculationEnabled: Bool = PlannerSpeculationSettings.isEnabled(),
@@ -135,7 +135,12 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         self.generator = generator
         self.plannerPromptBuilder = plannerPromptBuilder
         self.plannerPromptBuilder.fastPath = fastPath
-        self.planParser = planParser
+        self.planParser = planParser ?? StreamingPlanParser(
+            configuration: StreamingPlanParserConfiguration(
+                isWindows: fastPath.system == .windows,
+                isLinux: fastPath.system == .linux
+            )
+        )
         self.decisionBatchBuilder = decisionBatchBuilder
     }
 

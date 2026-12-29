@@ -33,9 +33,16 @@ struct CloseSafetyTests {
         }
     }
 
-    private static func element(_ role: ElementRole, rawRole: String? = nil, in app: AppRef) -> ScreenElement {
+    private static func element(
+        _ role: ElementRole,
+        rawRole: String? = nil,
+        title: String? = nil,
+        label: String? = nil,
+        in app: AppRef
+    ) -> ScreenElement {
         ScreenElement(
             id: ElementID(rawValue: "e1"), role: role, rawRole: rawRole ?? "AX\(role.rawValue.prefix(1).uppercased())\(role.rawValue.dropFirst())",
+            title: title, label: label,
             frame: Rect(x: 10, y: 10, width: 80, height: 30), isEnabled: true, actions: ["AXPress"], app: app
         )
     }
@@ -93,7 +100,7 @@ struct CloseSafetyTests {
     @Test("Clicking an ordinary button or pressing Enter in a text field still keeps the program", arguments: HostSystem.allCases)
     func ordinaryButtonAndEnterKeepProgram(_ system: HostSystem) throws {
         let (_, _, _, terminal) = Self.apps(for: system)
-        let button = Self.element(.button, in: terminal)
+        let button = Self.element(.button, title: "OK", in: terminal)
         var clickTurn = TurnProgram()
         clickTurn.record(.click(target: .element(button.id), button: .left, count: 1), resultApp: nil, front: terminal, element: button, system: system)
         #expect(clickTurn.single == terminal, "\(system) ordinary button click")
@@ -102,6 +109,98 @@ struct CloseSafetyTests {
         var enterTurn = TurnProgram()
         enterTurn.record(try #require(Action(line: "press return", on: system)), resultApp: nil, front: terminal, element: field, system: system)
         #expect(enterTurn.single == terminal, "\(system) Enter in field")
+    }
+
+    @Test("Double clicks, popup buttons, unnamed elements and opening/creating buttons or images forget the program",
+          arguments: HostSystem.allCases)
+    func clickOpeningButtonsAndUnnamedForgetsProgram(_ system: HostSystem) {
+        let (_, mail, _, _) = Self.apps(for: system)
+
+        let ok = Self.element(.button, title: "OK", in: mail)
+        var doubleClick = TurnProgram()
+        doubleClick.record(.click(target: .element(ok.id), button: .left, count: 2), resultApp: nil, front: mail, element: ok, system: system)
+        #expect(doubleClick.single == nil, "\(system) double click must forget")
+
+        let popup = Self.element(.popUpButton, title: "Filtro", in: mail)
+        var popupClick = TurnProgram()
+        popupClick.record(.click(target: .element(popup.id), button: .left, count: 1), resultApp: nil, front: mail, element: popup, system: system)
+        #expect(popupClick.single == nil, "\(system) popUpButton must forget")
+
+        for unnamed in [
+            Self.element(.button, in: mail),
+            Self.element(.image, in: mail),
+            Self.element(.button, title: "   ", in: mail),
+        ] {
+            var turn = TurnProgram()
+            turn.record(.click(target: .element(unnamed.id), button: .left, count: 1), resultApp: nil, front: mail, element: unnamed, system: system)
+            #expect(turn.single == nil, "\(system) unnamed \(unnamed.role) must forget")
+        }
+
+        let openingNames = [
+            "Novo documento", "Nova nota", "Abrir", "ÁBRIR", "Criar", "Adicionar", "Escrever",
+            "Compor", "Ver mais", "New", "Open", "Create", "Add", "Compose", "View",
+        ]
+        for role in [ElementRole.button, .image] {
+            for name in openingNames {
+                let target = Self.element(role, title: name, in: mail)
+                var turn = TurnProgram()
+                turn.record(.click(target: .element(target.id), button: .left, count: 1), resultApp: nil, front: mail, element: target, system: system)
+                #expect(turn.single == nil, "\(system) \(role) '\(name)' must forget")
+            }
+        }
+
+        let newDoc = Self.element(.button, title: "Novo documento", in: mail)
+        var performNew = TurnProgram()
+        performNew.record(.performElementAction(newDoc.id, name: "AXPress"), resultApp: nil, front: mail, element: newDoc, system: system)
+        #expect(performNew.single == nil, "\(system) performElementAction on 'Novo documento' must forget")
+
+        for name in ["Salvar", "Enviar", "OK", "Renovar", "Reabrir", "Review"] {
+            let target = Self.element(.button, title: name, in: mail)
+            var turn = TurnProgram()
+            turn.record(.click(target: .element(target.id), button: .left, count: 1), resultApp: nil, front: mail, element: target, system: system)
+            #expect(turn.single == mail, "\(system) ordinary button '\(name)' must keep mail")
+        }
+    }
+
+    @Test("TurnRouterEngine builds its default plan parser for fastPath.system instead of HostSystem.current",
+          arguments: HostSystem.allCases.filter { $0 != .current })
+    func routerPassesSessionSystemToPlanParser(_ other: HostSystem) async throws {
+        let (_, _, _, terminal) = Self.apps(for: other)
+        let resolver = DefaultBrowserApplicationResolver(
+            base: InstalledAppsCatalog(initialApps: [InstalledApp(displayName: terminal.name, bundleID: terminal.bundleID ?? terminal.name, path: "/apps/t")]),
+            defaultBrowser: { nil },
+            isRunning: { _ in true }
+        )
+        let snapshot = AccessibilitySnapshot(app: terminal, elements: [], capturedAt: Date())
+        let cases: [(plan: String, expected: String)] = switch other {
+        case .mac: [("press ctrl+fn+left\ndone\n", "press ctrl+fn+left")]
+        case .windows: [("press ctrl+fn+left\ndone\n", "press window-left"), ("press quit-app\ndone\n", "press quit-app")]
+        case .linux: [("press quit-app\ndone\n", "press quit-app")]
+        }
+        for (plan, expected) in cases {
+            let engine = TurnRouterEngine(
+                fastPath: FastPathEngine(appResolver: resolver, system: other),
+                generator: FakeGeneratorProvider(events: [.textDelta(plan)]),
+                plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: other == .windows, isLinux: other == .linux)),
+                plannerSpeculationEnabled: false
+            )
+            let decision = try await engine.route(
+                transcript: RoutingFixtures.transcript("Agora põe ali."),
+                snapshot: snapshot,
+                screenImage: nil,
+                context: RouterSessionContext(sessionOpen: true, snapshotGeneration: 1),
+                speculated: nil
+            )
+            guard case let .planned(stream, _) = decision else {
+                Issue.record("\(other) expected planned stream, got \(decision)")
+                continue
+            }
+            var lines: [String] = []
+            for try await planned in stream {
+                if case let .action(step) = planned { lines.append(try step.action.line(on: other)) }
+            }
+            #expect(lines == [expected], "\(other) plan '\(plan.replacingOccurrences(of: "\n", with: "\\n"))' produced \(lines)")
+        }
     }
 
     @Test("Fast close without openApplication keeps expectedApplication and refuses when focus changed before execution",
