@@ -64,6 +64,7 @@ struct LinuxSweepTests {
         let first = await pages.identity(in: tree, title: "Inbox", on: bus)
         var asked = program.counted.asked
         #expect(first != nil)
+        #expect(await pages.page(in: tree, title: "Inbox", on: bus)?.address == URL(string: "https://example.com/inbox").map(PageAddress.fingerprint))
         // Nothing more is asked while the title stays.
         #expect(await pages.identity(in: tree, title: "Inbox", on: bus) == first && program.counted.asked == asked)
         #expect(await pages.identity(in: tree, title: "(1) Inbox", on: bus) == first && program.counted.asked == asked + 2)
@@ -71,6 +72,7 @@ struct LinuxSweepTests {
         asked = program.counted.asked
         let other = await pages.identity(in: tree, title: "Settings", on: bus)
         #expect(other != nil && other != first && program.counted.asked == asked + 2)
+        #expect(await pages.page(in: tree, title: "Settings", on: bus)?.address == URL(string: "https://example.com/settings").map(PageAddress.fingerprint))
     }
 
     @Test(.timeLimit(.minutes(1))) func whatNeverAnswersIsNotTakenForRead() async {
