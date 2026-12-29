@@ -8,12 +8,16 @@ import VersaillesCore
 /// word by word, read back in the one place there was for it; a sum, whose result came up; the press on what was named, as `AskedHere` knows it; one scroll
 /// to the end. A part that is not understood, or not seen, leaves the end to the model, as before: a request ended too early is
 /// worse than one more round.
-struct SeenDone {
-    enum Last: Equatable {
+public struct SeenDone: Sendable {
+    enum Last: Equatable, Sendable {
         /// The words to be written, in order, with their signs.
         case text([Substring])
         /// The result, in the ways a display may write it.
         case sum(Set<String>)
+        /// An application opened after another opening.
+        case application(String)
+        /// A web address opened after another opening.
+        case url(URL)
         /// Or a scroll.
         case press
     }
@@ -46,7 +50,13 @@ struct SeenDone {
         } else {
             // Alone, it was already held against the screen it was said on.
             guard !openings.isEmpty else { return nil }
-            last = .press
+            if read.actions.count == 1, case let .openApplication(name) = read.actions[0] {
+                last = .application(name)
+            } else if read.actions.count == 1, case let .openURL(url) = read.actions[0] {
+                last = .url(url)
+            } else {
+                last = .press
+            }
         }
         (self.openings, self.rest) = (openings, rest)
     }
@@ -66,15 +76,23 @@ struct SeenDone {
 
     func isDone(_ seen: Seen) -> Bool {
         guard let act = seen.worked.last, let before = seen.before, let now = seen.now, isTheLast(act, on: before),
-              before.app.pid == now.app.pid, hasOpened(seen, on: before),
+              hasOpened(seen, on: before),
               // What the screen says, and not its picture: a cursor that blinks changes that one.
               ContinuousScreenChange.fingerprint(before) != ContinuousScreenChange.fingerprint(now),
               !now.truncated, !now.elements.contains(where: DialogText.isDialog), !WaitingAnswers.isLoading(now, since: before)
         else { return false }
         switch last {
-        case .text: return seen.written.map(ExistingTextProtection.isMultiline) == true && Self.hasOnePlace(now)
-        case let .sum(results): return Self.displays(of: results, on: now) > Self.displays(of: results, on: before)
+        case let .application(name):
+            return before.app.pid != now.app.pid && Self.words(now.app.name) == Self.words(name)
+                && (BroughtApplication.showsPage(now) ? !now.isPageUnread : BroughtApplication.mayBeWhole(now, since: before))
+        case let .url(url):
+            return KnownApplications.isBrowser(now.app.bundleID) && Self.isPage(url, on: now) && !now.isPageUnread
+        case .text:
+            return before.app.pid == now.app.pid && seen.written.map(ExistingTextProtection.isMultiline) == true && Self.hasOnePlace(now)
+        case let .sum(results):
+            return before.app.pid == now.app.pid && Self.displays(of: results, on: now) > Self.displays(of: results, on: before)
         case .press:
+            guard before.app.pid == now.app.pid else { return false }
             if case .scroll = act.action { return OnePressRequest.isDone(rest.text, by: act, on: before, leaving: now) }
             return pressed(on: before)?.isDone(by: act, on: before, leaving: now) == true
         }
@@ -93,7 +111,9 @@ struct SeenDone {
         case let (.text(wanted), .typeText(text, _)), let (.text(wanted), .setValue(_, text)): return !wanted.isEmpty && Self.written(text) == wanted
         // What only brings the calculator to the front shows the result of another day.
         case (.sum, _): return Self.closesASum(act.action, on: screen)
-        case (.text, _): return false
+        case let (.application(name), .openApplication(opened)): return Self.words(opened) == Self.words(name)
+        case let (.url(url), .openURL(opened)): return Self.isSameAddress(opened, url)
+        case (.text, _), (.application, _), (.url, _): return false
         case (.press, .scroll): return OnePressRequest.end(of: rest.text) != nil
         case (.press, _): return pressed(on: screen)?.isIt(act, on: screen) == true
         }
@@ -116,12 +136,23 @@ struct SeenDone {
 
     /// Only the address that was asked, as a browser writes it. One that led to another may still be on its way.
     static func isPage(_ url: URL, on screen: AccessibilitySnapshot) -> Bool {
-        guard let page = screen.pageFingerprint, var asked = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = asked.host else { return false }
+        guard let page = screen.pageFingerprint else { return false }
+        return fingerprints(of: url).contains(page)
+    }
+
+    private static func fingerprints(of url: URL) -> Set<UInt64> {
+        guard var asked = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = asked.host else { return [] }
         if asked.path.isEmpty { asked.path = "/" }
-        return [host, "www." + host].contains { name in
+        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return Set([bare, "www." + bare].compactMap { name in
             asked.host = name
-            return asked.url.map(PageAddress.fingerprint) == page
-        }
+            return asked.url.map(PageAddress.fingerprint)
+        })
+    }
+
+    private static func isSameAddress(_ lhs: URL, _ rhs: URL) -> Bool {
+        let left = fingerprints(of: lhs), right = fingerprints(of: rhs)
+        return !left.isEmpty && !left.isDisjoint(with: right)
     }
 
     /// The words do not say in which of two fields. A document has one text, and maybe its title; on a page the other field may be the one meant.
@@ -241,17 +272,17 @@ struct SeenDone {
 }
 
 /// The request as the local grammar reads it by the words alone, with no screen.
-protocol RequestReading {
+public protocol RequestReading: Sendable {
     func seenDone(_ request: Transcript) -> SeenDone?
 }
 
 extension TurnRouterEngine: RequestReading {
-    func seenDone(_ request: Transcript) -> SeenDone? {
+    public func seenDone(_ request: Transcript) -> SeenDone? {
         SeenDone(request) { fastPath.evaluate(transcript: $0, sessionOpen: true, snapshot: nil, lastActionLine: nil) }
     }
 }
 
 /// The router of the app of each system: without this the loop would never find the reading.
 extension InvokedRouter: RequestReading {
-    func seenDone(_ request: Transcript) -> SeenDone? { engine.seenDone(request) }
+    public func seenDone(_ request: Transcript) -> SeenDone? { engine.seenDone(request) }
 }

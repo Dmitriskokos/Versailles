@@ -346,12 +346,22 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
             if combo.key == "w", combo.modifiers == [.command], let front = foregroundWindow() {
                 let program = executableStem(ofPath: processExecutablePath(pid: front.pid) ?? "")
                 guard let keys = Self.closingKeys(of: program, windowClass: windowClass(front.handle)) else {
-                    guard PostMessageW(front.handle, UINT(WM_SYSCOMMAND), WPARAM(SC_CLOSE), 0) else {
+                    guard WindowsApplicationController.closeWindow(front.handle) else {
                         throw VersaillesError.system(operation: "input.closeWindow", code: lastWin32Error())
                     }
                     return
                 }
                 combo = try KeyCombo(key: "w", modifiers: keys)
+            }
+            if combo.key == "q", combo.modifiers == [.command] {
+                guard let front = foregroundWindow(),
+                      !WindowsApplicationController.shellWindowClasses.contains(windowClass(front.handle)) else {
+                    throw VersaillesError.invalidInput("No application window in front to close")
+                }
+                guard WindowsApplicationController.closeAllWindows(of: processAppRef(pid: front.pid)) else {
+                    throw VersaillesError.system(operation: "input.quitApplication", code: lastWin32Error())
+                }
+                return
             }
             let inputs = try Self.pressInputs(combo, agentTag: agentTag)
             // The combination lets go of its own keys at the end, and they are the person's too.
