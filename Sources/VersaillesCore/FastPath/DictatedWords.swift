@@ -32,12 +32,16 @@ enum DictatedWords: Equatable {
     }
 
     /// A bare field placement followed by a colon and dictated words ("Embaixo: comprar pão", "Below: buy bread", "Em cima: Compras").
-    /// Only unambiguous line/end placements count, never room words or ordinary labels ("lista:", "no sábado:", "obs:").
+    /// Only "embaixo", "abaixo", "em cima", "acima", "below", and "above" count; never "no fim:", "no final:", "in the end:", or ordinary labels.
     static func barePlacement(_ text: String) -> (text: String, place: Place)? {
         let said = LiveSpeechTokens(text)
-        guard let colon = colon(in: said),
-              let place = ends(Array(said.words[...colon.word])),
-              colon.word + 1 < said.words.count else { return nil }
+        guard let colon = colon(in: said), colon.word + 1 < said.words.count else { return nil }
+        let place: Place? = switch Array(said.words[...colon.word]) {
+        case ["embaixo"], ["abaixo"], ["below"]: .end
+        case ["em", "cima"], ["acima"], ["above"]: .top
+        default: nil
+        }
+        guard let place else { return nil }
         let rest = String(said.text[colon.after...]).trimmingCharacters(in: .whitespaces)
         guard !rest.isEmpty, !thereIsBelow.contains(said.words[colon.word + 1]) else { return nil }
         return (rest, place)
