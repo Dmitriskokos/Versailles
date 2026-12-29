@@ -7,6 +7,7 @@ WORKFLOW=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)/.github/workflows/ci-mac.ym
 [ -f "$WORKFLOW" ] || { echo "FAIL: ci-mac.yml not found at $WORKFLOW" >&2; exit 1; }
 
 python3 -I - "$WORKFLOW" <<'PY'
+import json
 import re
 import sys
 
@@ -18,7 +19,7 @@ def decide(path, key, values):
     # GitHub's && and || return operands, like Python's and and or.
     translated = expression.replace("&&", " and ").replace("||", " or ")
     translated = re.sub(r"\b(?:github|vars)\.[\w.]+", lambda m: f"context({m.group(0)!r})", translated)
-    return eval(translated, {"__builtins__": {}, "context": values.__getitem__})
+    return eval(translated, {"__builtins__": {}, "context": values.__getitem__, "fromJSON": json.loads})
 
 mac = Path(sys.argv[1])
 
@@ -55,11 +56,14 @@ for name, event, head, variable, expected in CASES:
         }
         want_mac = expected if attempt in ("1", "3") else "xcode-27"
         want_linux = "instabox-large" if first and internal and variable else "ubuntu-latest"
+        # Only the configured machine takes the whole suite. A hosted retry gets all four groups.
+        parts = ["all"] if first and internal and variable else ["desktop", "runtime-a", "runtime-b", "runtime-c"]
         for path, key, want in [
             (mac, "runs-on", want_mac),
             (mac, "OFFSTAGE", want_mac == "offstage-macos-gui"),
             (mac.with_name("ci-imports.yml"), "runs-on", want_linux),
             (mac.with_name("ci-linux.yml"), "runs-on", want_linux),
+            (mac.with_name("ci-linux.yml"), "part", parts),
         ]:
             got = decide(path, key, values)
             total += 1
