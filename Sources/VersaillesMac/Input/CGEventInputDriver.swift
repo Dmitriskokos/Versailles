@@ -414,6 +414,7 @@ public final class CGEventInputDriver: InputDriver, @unchecked Sendable {
             (1 << CGEventType.leftMouseDown.rawValue) |
             (1 << CGEventType.rightMouseDown.rawValue) |
             (1 << CGEventType.otherMouseDown.rawValue) |
+            (1 << CGEventType.scrollWheel.rawValue) |
             (1 << CGEventType.keyDown.rawValue)
 
         let ready = DispatchSemaphore(value: 0)

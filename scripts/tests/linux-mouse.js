@@ -28,7 +28,7 @@ async function extension() {
     const [, bytes] = folder.get_child('extension.js').load_contents(null);
     globalThis.standIns = {
         Gio, GLib, Extension: class {}, NAME: 'dev.versailles.Test',
-        Clutter: {EventType: {KEY_PRESS: 1, BUTTON_PRESS: 2, MOTION: 3}, KEY_Escape: 27, KEY_Shift_L: 100, KEY_ISO_Level3_Shift: 99},
+        Clutter: {EventType: {KEY_PRESS: 1, BUTTON_PRESS: 2, MOTION: 3, SCROLL: 4}, KEY_Escape: 27, KEY_Shift_L: 100, KEY_ISO_Level3_Shift: 99},
         isVirtual: event => event.isOfAProgram, WindowNews: class { destroy() {} }, Drawings: class { destroy() {} },
         Main: {overview: {visible: false}, layoutManager: {modalDialogGroup: {get_children: () => []}}},
     };
@@ -59,7 +59,8 @@ function watched(moves = true) {
     return {shell, program, told,
         move: (x, y, isOfAProgram = false) => shell._sawEvent(event(3, x, y, isOfAProgram)),
         click: (x, y) => shell._sawEvent(event(2, x, y, false)),
-        key: () => shell._sawEvent(event(1, 0, 0, false))};
+        key: () => shell._sawEvent(event(1, 0, 0, false)),
+        scroll: (x, y, isOfAProgram = false) => shell._sawEvent(event(4, x, y, isOfAProgram))};
 }
 
 const wait = ms => GLib.usleep(ms * 1000);
@@ -124,4 +125,18 @@ const wait = ms => GLib.usleep(ms * 1000);
     check(`${told}` === 'move', `Out of it: ${told}`);
 }
 
-print('linux-mouse: all 6 cases passed');
+// 7. A real scroll is told as scroll without touching _touched; the program's own scroll and one over the pill are ignored.
+{
+    const {shell, told, scroll} = watched();
+    shell._ui = {holds: x => x < 200, isShortcutDown: false, wantsEscape: false};
+    scroll(300, 300);
+    check(`${told}` === 'scroll', `Real scroll: ${told}`);
+    check(shell._touched === 0, 'A scroll is no touch of PlaceAgain');
+    scroll(150, 100);
+    check(`${told}` === 'scroll', `Scroll over pill: ${told}`);
+    shell._now();
+    scroll(300, 300, true);
+    check(`${told}` === 'scroll', `Own scroll: ${told}`);
+}
+
+print('linux-mouse: all 7 cases passed');

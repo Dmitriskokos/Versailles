@@ -292,7 +292,7 @@ export default class Versailles extends Extension {
 
     _sawEvent(event) {
         if (event.type() === Clutter.EventType.MOTION) return this._sawMotion(event);
-        const kinds = {[Clutter.EventType.KEY_PRESS]: 'key', [Clutter.EventType.BUTTON_PRESS]: 'click'};
+        const kinds = {[Clutter.EventType.KEY_PRESS]: 'key', [Clutter.EventType.BUTTON_PRESS]: 'click', [Clutter.EventType.SCROLL]: 'scroll'};
         let kind = kinds[event.type()];
         if (!kind) return;
         if (this._isOwnInput(event)) return;
@@ -305,10 +305,10 @@ export default class Versailles extends Extension {
         if (kind === 'key' && this._ui?.isOfTheShortcut(event)) return;
         if (kind === 'key' && event.get_key_symbol() === Clutter.KEY_Escape) kind = 'escape';
         if (kind === 'escape') this._ui?.escaped();
-        const [x, y] = kind === 'click' ? event.get_coords() : global.get_pointer();
+        const [x, y] = kind === 'click' || kind === 'scroll' ? event.get_coords() : global.get_pointer();
         // What is done on the pill or in the bar is said by them.
         if (this._ui?.holds(x, y)) return;
-        this._touched = GLib.get_monotonic_time();
+        if (kind !== 'scroll') this._touched = GLib.get_monotonic_time();
         for (const program of this._watchers) program.tell(kind, {x, y});
     }
 

@@ -503,6 +503,9 @@ int versailles_win_hooks_classify_mouse(
         filter->has_emitted = 1;
         return 1;
     }
+    if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) {
+        return 5;
+    }
     return -1;
 }
 

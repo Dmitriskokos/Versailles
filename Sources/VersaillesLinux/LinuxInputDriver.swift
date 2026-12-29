@@ -72,6 +72,7 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
                 case .key: continuation.yield((.keyPressed, nil))
                 case .click: continuation.yield((.mouseClicked, place))
                 case .move: continuation.yield((.mouseMoved, place))
+                case .scroll: continuation.yield((.scrollWheel, place))
                 }
             }
             Self.watch { $0.streams += 1 }

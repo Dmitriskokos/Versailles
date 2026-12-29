@@ -214,6 +214,8 @@ public struct CGUserInputClassifier: Sendable {
             return .mouseMoved
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             return .mouseClicked
+        case .scrollWheel:
+            return .scrollWheel
         case .keyDown:
             if keyCode == Self.escapeKeyCode {
                 return isAutoRepeat ? nil : .escapePressed(timestamp)
