@@ -17,7 +17,7 @@ private struct Installed: FastPathApplicationResolving {
 /// could not be read in front, the request ended in "Não consegui ler a janela em frente").
 @Suite("Opening a site of the table by its name")
 struct OpenKnownSiteTests {
-    private func evaluate(_ text: String, apps: Installed = Installed(), typed: Bool = true, system: HostSystem = .mac) -> FastPathDecision {
+    private func evaluate(_ text: String, apps: Installed = Installed(), typed: Bool = true, system: HostSystem = .current) -> FastPathDecision {
         let now = Date()
         return FastPathEngine(appResolver: apps, system: system).evaluate(
             transcript: Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: now,

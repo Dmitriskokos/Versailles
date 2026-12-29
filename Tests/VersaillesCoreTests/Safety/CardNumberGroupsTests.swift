@@ -147,8 +147,11 @@ struct CardNumberGroupsTests {
     /// Text that makes a pattern start over at every place, each time reading to the end.
     @Test(.timeLimit(.minutes(1)), arguments: ["000201", "?pin=", "4111 "])
     func aLongTextIsReadOnce(piece: String) {
-        let text = String(repeating: piece, count: 100_000)
-        _ = PrivacyRedactor.recorded(text)
-        _ = PrivacyRedactor().redactText(text)
+        let marker = "sk-ant-api03-abcdefghijklmnopqrstuvwx"
+        let text = marker + "\n" + String(repeating: piece, count: 100_000)
+        let recorded = PrivacyRedactor.recorded(text)
+        let screen = PrivacyRedactor().redactText(text).text
+        #expect(!recorded.contains(marker), "recorded: \(recorded.prefix(80))")
+        #expect(!screen.contains(marker), "screen: \(screen.prefix(80))")
     }
 }

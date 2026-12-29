@@ -719,53 +719,6 @@ struct TurnRouterDecisionTests {
         #expect(decision.turnRoute == .ignore)
     }
 
-    @Test func decisionTimeoutFallsBackToPlanner() async throws {
-        let snapshot = snapshotWithButton()
-        // Provider latency is 400x the 5 ms budget (was 50 ms = 10x). The
-        // fake sleeps cancellably, so widening costs nothing when the
-        // timeout works — the race gate cancels it at ~5 ms — but it keeps
-        // slow/loaded CI schedulers from ever letting the provider win
-        // merely because the timer task started late. A router that ignored
-        // `decisionTimeout` would wait the full 2 s and fail
-        // `decisionTimedOut` below.
-        let slow = FakeDecisionProvider(
-            answers: ["route": .choice(key: "local_command", scores: [:])],
-            latency: .seconds(2)
-        )
-        let generator = FakeGeneratorProvider(events: [
-            .textDelta("click @e12\n"),
-            .textDelta("done\n"),
-            .finished(GenerationUsage(model: "fake", total: .zero)),
-        ])
-        let router = TurnRouterEngine(
-            configuration: TurnRouterConfiguration(decisionTimeout: .milliseconds(5)),
-            decisionProvider: slow,
-            generator: generator
-        )
-        let decision = try await router.route(
-            transcript: RoutingFixtures.transcript("acha o botão de enviar"),
-            snapshot: snapshot,
-            context: RouterSessionContext(sessionOpen: true)
-        )
-        guard case let .planned(stream, metrics) = decision else {
-            Issue.record("esperado fallback planner, veio \(decision.turnRoute.rawValue)")
-            return
-        }
-        #expect(metrics.decisionTimedOut)
-        #expect(metrics.usedPlannerFallback)
-        var kinds: [String] = []
-        for try await step in stream {
-            switch step {
-            case .action: kinds.append("action")
-            case let .control(control):
-                if case .done = control { kinds.append("done") } else { kinds.append("ask") }
-            case .answering, .named: break
-            case .lineError: kinds.append("error")
-            }
-        }
-        #expect(kinds == ["action", "done"])
-    }
-
     /// Fake clock: nothing answers, and the text model takes over when the wait of that provider ends.
     @Test(.timeLimit(.minutes(5)), arguments: [
         ("https://api.typesafe.ai/v1", 1000), ("https://api.quebragalho.dev/v1", 2500),
@@ -871,6 +824,7 @@ struct TurnRouterDecisionTests {
         let manualClock = ManualDecisionClock()
         let stubborn = StubbornDecisionProvider()
         let generator = FakeGeneratorProvider(events: [
+            .textDelta("click @e12\n"),
             .textDelta("done\n"),
             .finished(GenerationUsage(model: "fake", total: .zero)),
         ])
@@ -911,7 +865,7 @@ struct TurnRouterDecisionTests {
         await stubborn.release()
         await stubborn.waitUntilFinished()
 
-        guard case let .planned(_, metrics) = decision else {
+        guard case let .planned(stream, metrics) = decision else {
             Issue.record("esperado fallback planner aos 1000 ms, veio \(decision.turnRoute.rawValue)")
             return
         }
@@ -919,6 +873,17 @@ struct TurnRouterDecisionTests {
         #expect(metrics.decisionDuration == .milliseconds(1000))
         #expect(metrics.decisionTimedOut)
         #expect(metrics.usedPlannerFallback)
+        var kinds: [String] = []
+        for try await step in stream {
+            switch step {
+            case .action: kinds.append("action")
+            case let .control(control):
+                if case .done = control { kinds.append("done") } else { kinds.append("ask") }
+            case .answering, .named: break
+            case .lineError: kinds.append("error")
+            }
+        }
+        #expect(kinds == ["action", "done"])
     }
 
     @Test(.timeLimit(.minutes(5)))

@@ -98,9 +98,12 @@ struct NumbersAndWordsBesideNamesTests {
         ("", "-----BEGIN PRIVATE KEY-----"), ("otp", " "), ("senha", " :"), ("card", ":"), ("", "cpf "),
     ])
     func aLongWordIsReadOnce(head: String, piece: String) {
-        let text = head + String(repeating: piece, count: 400_000 / piece.count)
-        _ = PrivacyRedactor.recorded(text)
-        _ = Self.screen(text)
+        let marker = "sk-ant-api03-abcdefghijklmnopqrstuvwx"
+        let text = marker + "\n" + head + String(repeating: piece, count: 400_000 / piece.count)
+        let recorded = PrivacyRedactor.recorded(text)
+        let screen = Self.screen(text)
+        #expect(!recorded.contains(marker), "recorded: \(recorded.prefix(80))")
+        #expect(!screen.contains(marker), "screen: \(screen.prefix(80))")
     }
 
     /// With its name beside, a number goes whatever its digits, on a screen and in what is written down.

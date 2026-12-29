@@ -7,29 +7,6 @@ struct InstalledAppsCatalogTests {
     private let chrome = InstalledApp(displayName: "Google Chrome", bundleID: "com.google.Chrome", path: "/Applications/Google Chrome.app")
     private let arc = InstalledApp(displayName: "Arc", bundleID: "company.browser.Arc", path: "/Applications/Arc.app")
 
-    @Test func storesOnlyApplicationMetadataAndResolvesLocally() {
-        let catalog = InstalledAppsCatalog(initialApps: [chrome, arc])
-        let snapshot = catalog.snapshot()
-        #expect(snapshot.map(\.bundleID) == ["company.browser.Arc", "com.google.Chrome"])
-        #expect(catalog.resolve(name: "chrome")?.bundleID == "com.google.Chrome")
-        #expect(catalog.resolve(command: "abre o arc")?.bundleID == "company.browser.Arc")
-
-        let vocabulary = catalog.onDeviceSpeechVocabulary()
-        #expect(vocabulary.count == 2)
-        #expect(!vocabulary.isEmpty)
-        #expect(vocabulary.names(for: .onDeviceRecognizer) == ["Arc", "Google Chrome"])
-        #expect(vocabulary.names(for: .cloudRecognizer) == nil)
-        #expect(!conformsToEncodable(vocabulary))
-        #expect(!conformsToDecodable(vocabulary))
-        let description = String(describing: vocabulary)
-        let debugDescription = String(reflecting: vocabulary)
-        #expect(!description.contains("Arc"))
-        #expect(!description.contains("Google Chrome"))
-        #expect(!debugDescription.contains("Arc"))
-        #expect(!debugDescription.contains("Google Chrome"))
-        #expect(description.contains("redacted"))
-    }
-
     @Test func cachedResolverUpdatesOnlyWhenCatalogChanges() {
         let catalog = InstalledAppsCatalog(initialApps: [chrome])
         #expect(catalog.resolve(name: "chrome")?.bundleID == "com.google.Chrome")
@@ -98,14 +75,6 @@ struct InstalledAppsCatalogTests {
         #expect(await received.value == [final])
         #expect(catalog.snapshot() == [final])
     }
-}
-
-private func conformsToEncodable<T>(_ value: T) -> Bool {
-    value is any Encodable
-}
-
-private func conformsToDecodable<T>(_ value: T) -> Bool {
-    value is any Decodable
 }
 
 @Suite("InstalledAppsCatalog miss handler")

@@ -31,7 +31,7 @@ struct AnswerFormsTests {
         ("cmd+-", "cmd+minus"), ("cmd+hyphen", "cmd+minus"), ("cmd+,", "cmd+comma"), ("cmd+.", "cmd+period"), ("cmd+dot", "cmd+period"),
         ("cmd+/", "cmd+slash"), ("cmd+\\", "cmd+backslash"), ("cmd+;", "cmd+semicolon"), ("cmd+'", "cmd+quote"), ("cmd+`", "cmd+grave"),
         ("cmd+[", "cmd+left-bracket"), ("cmd+]", "cmd+right-bracket"), ("CMD+[", "cmd+left-bracket"), ("cmd+left_bracket", "cmd+left-bracket"),
-        ("cmd+shift+:", "cmd+shift+semicolon"), ("cmd+:", "cmd+shift+semicolon"), ("colon", "shift+semicolon"), ("cmd+?", "cmd+shift+slash"),
+        ("cmd+shift+:", "cmd+shift+semicolon"), ("cmd+shift+;", "cmd+shift+semicolon"), ("cmd+:", "cmd+shift+semicolon"), ("colon", "shift+semicolon"), ("cmd+?", "cmd+shift+slash"),
         ("cmd+shift+?", "cmd+shift+slash"), ("cmd+}", "cmd+shift+right-bracket"), ("cmd+_", "cmd+shift+minus"), ("+", "shift+equal"),
         ("cmd + =", "cmd+equal"), ("\"cmd+=\"", "cmd+equal"), ("period", "period"), ("enter", "return"), ("esc", "escape"), ("cmd+backspace", "cmd+delete"),
         ("page down", "page-down"), ("pageup", "page-up"), ("cmd+up arrow", "cmd+up"),
@@ -53,10 +53,21 @@ struct AnswerFormsTests {
 
     @Test("The gate judges the shortcut and not the way it was written")
     func judgedByItsName() async throws {
+        let gate = SafetyGate()
+        let snapshot = Fixtures.snapshot()
+        let context = SafetyContext(target: TargetContext(app: snapshot.app, windowTitle: snapshot.windowTitle),
+                                    now: Date(timeIntervalSince1970: 1_000))
         for (written, canonical) in [("cmd+shift+;", "cmd+shift+semicolon"), ("cmd+backspace", "cmd+delete"), ("enter", "return")] {
             let step = try #require(Fixtures.actions(from: try await steps("press \(written)\n")).first)
-            #expect(try step.action.line == Action(line: "press \(canonical)")?.line)
+            let expected = try #require(Action(line: "press \(canonical)"))
+            #expect(try step.action.line == expected.line)
             #expect(step.origin == .planner)
+            let canonicalStep = ActionStep(id: UUID(), action: expected, origin: .planner)
+            let writtenEvaluation = gate.evaluate(step: step, context: context, taint: .clean, requestText: "abre a nota")
+            let canonicalEvaluation = gate.evaluate(step: canonicalStep, context: context, taint: .clean, requestText: "abre a nota")
+            #expect(writtenEvaluation.verdict == canonicalEvaluation.verdict)
+            #expect(writtenEvaluation.risk == canonicalEvaluation.risk)
+            #expect(writtenEvaluation.reasons == canonicalEvaluation.reasons)
         }
     }
 
