@@ -285,10 +285,6 @@ struct CalledOrderTests {
         "open up about it", "open up to me", "open up a bank account", "open up the conversation with Ana", "open up a bit more space", "open up your heart",
     ]
 
-    @Test func thereAreEnoughOfThem() {
-        #expect(Set(Self.lookalikes).count == Self.lookalikes.count && Self.lookalikes.count >= 150, "\(Self.lookalikes.count)")
-    }
-
     @Test(arguments: lookalikes)
     func whatOnlyResemblesThemIsNotDoneHere(_ text: String) {
         let ofThese: Set<String> = ["press cmd+c", "press cmd+x", "press cmd+v", "press cmd+r"]

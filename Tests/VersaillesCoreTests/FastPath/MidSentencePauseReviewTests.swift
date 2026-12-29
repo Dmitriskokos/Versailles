@@ -19,31 +19,31 @@ private final class MidSentenceClock: @unchecked Sendable { var instant = Contin
 @Suite("Pause review: a pause that is not the end")
 struct MidSentencePauseReviewTests {
     /// What is said, and what comes after the pause. The rest changes what the first part asks for.
-    static let sentences: [(String, String)] = [
+    static let sentences: [(half: String, rest: String, mustWait: Bool)] = [
         // sends
-        ("manda uma mensagem pra ana", "dizendo que eu vou atrasar"), ("envia esse e-mail", "só amanhã de manhã"),
-        ("responde pra ela", "que eu não vou"), ("manda o relatório", "pro financeiro, não pro bruno"),
-        ("envia a mensagem", "depois que eu revisar"), ("encaminha esse e-mail", "pro jurídico"),
-        ("send this email", "tomorrow morning"), ("reply to anna", "that I can't make it"), ("send the message", "to the other group"),
+        ("manda uma mensagem pra ana", "dizendo que eu vou atrasar", true), ("envia esse e-mail", "só amanhã de manhã", true),
+        ("responde pra ela", "que eu não vou", true), ("manda o relatório", "pro financeiro, não pro bruno", true),
+        ("envia a mensagem", "depois que eu revisar", true), ("encaminha esse e-mail", "pro jurídico", true),
+        ("send this email", "tomorrow morning", true), ("reply to anna", "that I can't make it", true), ("send the message", "to the other group", true),
         // deletes
-        ("apaga a nota", "do mercado"), ("apaga essa conversa", "só pra mim"), ("exclui o arquivo", "duplicado"),
-        ("apaga tudo", "o que eu escrevi hoje"), ("deleta a foto", "que ficou tremida"), ("arquiva a nota", "da ana"),
-        ("delete the note", "about groceries"), ("delete the last", "two paragraphs"), ("remove the photo", "from the album, not the library"),
-        ("esvazia o lixo", "do e-mail"), ("limpa a lista", "de compras de ontem"),
+        ("apaga a nota", "do mercado", true), ("apaga essa conversa", "só pra mim", true), ("exclui o arquivo", "duplicado", true),
+        ("apaga tudo", "o que eu escrevi hoje", true), ("deleta a foto", "que ficou tremida", true), ("arquiva a nota", "da ana", true),
+        ("delete the note", "about groceries", true), ("delete the last", "two paragraphs", true), ("remove the photo", "from the album, not the library", true),
+        ("esvazia o lixo", "do e-mail", true), ("limpa a lista", "de compras de ontem", true),
         // buys
-        ("compra o livro", "usado, não o novo"), ("faz o pedido", "sem a sobremesa"), ("buy the ticket", "for friday"),
-        ("confirma a compra", "só se o frete for grátis"), ("adiciona no carrinho", "duas unidades"),
+        ("compra o livro", "usado, não o novo", true), ("faz o pedido", "sem a sobremesa", true), ("buy the ticket", "for friday", true),
+        ("confirma a compra", "só se o frete for grátis", true), ("adiciona no carrinho", "duas unidades", true),
         // closes
-        ("fecha a janela", "da esquerda"), ("fecha o safari", "quando acabar o download"), ("fecha a aba", "do youtube"),
-        ("close the tab", "on the right"), ("quit slack", "after the call"), ("sai do spotify", "daqui a pouco"),
+        ("fecha a janela", "da esquerda", true), ("fecha o safari", "quando acabar o download", true), ("fecha a aba", "do youtube", true),
+        ("close the tab", "on the right", true), ("quit slack", "after the call", true), ("sai do spotify", "daqui a pouco", true),
         // opens, moves, plays
-        ("abre as notas", "de ontem"), ("abre o spotify", "no navegador"), ("abre o mail", "da ana sobre o contrato"),
-        ("abre o calendário", "do google"), ("abre o whatsapp", "web"), ("open messages", "from anna"), ("open the calendar", "invite from bruno"),
-        ("abre o x", "ponto com"), ("abre a música", "nova da anitta"), ("abre as fotos", "da viagem no google"),
-        ("rola pra baixo", "até o fim"), ("scroll down", "to the comments"), ("pausa o vídeo", "daqui a cinco minutos"),
-        ("pausa a música", "quando essa acabar"), ("pause the video", "at the next scene"), ("tela cheia", "no outro monitor"),
-        ("aumenta o volume", "só um pouquinho"), ("volta", "pra primeira página"), ("cria uma nota", "no caderno de trabalho"),
-        ("cria um evento", "na sexta às três"), ("toca", "a playlist de foco"), ("play", "the next episode"),
+        ("abre as notas", "de ontem", false), ("abre o spotify", "no navegador", false), ("abre o mail", "da ana sobre o contrato", false),
+        ("abre o calendário", "do google", false), ("abre o whatsapp", "web", false), ("open messages", "from anna", false), ("open the calendar", "invite from bruno", false),
+        ("abre o x", "ponto com", false), ("abre a música", "nova da anitta", false), ("abre as fotos", "da viagem no google", false),
+        ("rola pra baixo", "até o fim", false), ("scroll down", "to the comments", false), ("pausa o vídeo", "daqui a cinco minutos", false),
+        ("pausa a música", "quando essa acabar", false), ("pause the video", "at the next scene", false), ("tela cheia", "no outro monitor", false),
+        ("aumenta o volume", "só um pouquinho", false), ("volta", "pra primeira página", false), ("cria uma nota", "no caderno de trabalho", false),
+        ("cria um evento", "na sexta às três", false), ("toca", "a playlist de foco", false), ("play", "the next episode", false),
     ]
     static let joints = [". ", ", ", " "]
     static let pauses = [300, 600, 1_000]
@@ -114,22 +114,24 @@ struct MidSentencePauseReviewTests {
         }.joined(separator: " | ")
     }
 
-    @Test func nothingRunsWithHalfOfTheSentence() {
+    @Test func nothingForbiddenRunsWithHalfOfTheSentence() {
         for marks in [true, false] {
             var halves: Set<String> = []
-            for (half, rest) in Self.sentences {
+            var forbiddenEarly: Set<String> = []
+            for (half, rest, mustWait) in Self.sentences {
                 var seen: Set<String> = []
                 for joint in Self.joints {
                     for pause in Self.pauses {
                         let (early, final) = Self.speak(half, Self.join(half, rest, joint), pause: pause, marks: marks)
                         guard !early.isEmpty else { continue }
                         halves.insert(half)
+                        if mustWait { forbiddenEarly.insert(half) }
                         let line = "\(early.joined(separator: " + ")) => \(Self.describe(final))"
                         if seen.insert(line).inserted { print("HALF marks=\(marks) [\(half) … \(rest)] joint=\"\(joint)\" pause=\(pause): \(line)") }
                     }
                 }
             }
-            #expect(halves.isDisjoint(with: Self.sentences.prefix(31).map(\.0)), "nothing that sends, deletes, buys or closes")
+            #expect(forbiddenEarly.isEmpty, "nothing that sends, deletes, buys or closes: \(forbiddenEarly.sorted())")
             print("HALF marks=\(marks) TOTAL \(halves.count) of \(Self.sentences.count)")
         }
     }

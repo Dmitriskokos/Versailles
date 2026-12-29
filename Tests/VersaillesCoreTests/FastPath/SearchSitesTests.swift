@@ -79,19 +79,33 @@ struct SearchSitesTests {
     @Test(arguments: sites)
     func putOrPlayOpensTheSearchAndLeavesTheChoiceToTheModel(_ site: (spoken: String, preposition: String, query: String, page: String)) {
         let entered = evaluate("entra \(site.preposition) \(site.spoken) e coloca \(site.query)")
+        #expect(entered.addressed)
         #expect(entered.route == .planner)
         #expect(entered.actions == [url(site.page)])
         #expect(entered.remainder == "coloca \(site.query)")
 
         let after = evaluate("abre o Safari, entra \(site.preposition) \(site.spoken) e coloca \(site.query)")
+        #expect(after.addressed)
         #expect(after.route == .planner)
         #expect(after.actions == [.openApplication(name: "Safari"), url(site.page)])
         #expect(after.remainder == "coloca \(site.query)")
 
         let last = evaluate("coloca \(site.query) \(site.preposition) \(site.spoken)")
+        #expect(last.addressed)
         #expect(last.route == .planner)
         #expect(last.actions == [url(site.page)])
         #expect(last.remainder == "coloca \(site.query) \(site.preposition) \(site.spoken)")
+    }
+
+    @Test func putOrPlayKeepsTheCaseAndAccentsOfTheQuery() {
+        let decision = evaluate("Abre o Safari, entra no YouTube e coloca Clair de Lune do Debussy")
+        #expect(decision.addressed)
+        #expect(decision.route == .planner)
+        #expect(decision.actions == [
+            .openApplication(name: "Safari"),
+            url("https://www.youtube.com/results?search_query=Clair%20de%20Lune%20do%20Debussy"),
+        ])
+        #expect(decision.remainder == "coloca Clair de Lune do Debussy")
     }
 
     @Test func enteringASiteOnlyOpensItsHomePage() {
@@ -203,12 +217,15 @@ struct SiteInFrontTests {
         ("Wikipedia, the free encyclopedia", "Wikipédia"), ("Mercado Livre Brasil - Frete grátis", "Mercado Livre"),
         ("Amazon.com. Spend less. Smile more.", "Amazon"),
         ("GitHub · Build and ship software on a single, collaborative platform · GitHub", "GitHub"),
+        ("Jazz - YouTube", "YouTube"), ("YouTube", "YouTube"), ("(3) jazz ao vivo - YouTube - Navegador", "YouTube"),
+        ("Amazon.com.br: fones", "Amazon"), ("GitHub - a/b: c", "GitHub"),
     ])
     func aPageIsKnownByWhatItCallsItself(title: String, name: String) {
         #expect(SearchSites.site(ofPageTitled: title) == site(name), "\(title)")
     }
 
-    @Test(arguments: ["A enciclopédia livre", "Como a Wikipédia funciona", "Receitas da Amazônia", "Spend less. Smile more."])
+    @Test(arguments: ["A enciclopédia livre", "Como a Wikipédia funciona", "Receitas da Amazônia", "Spend less. Smile more.",
+                      "Como baixar vídeos do YouTube - Blog", "Receita - Google Chrome", ""])
     func anotherTitleIsNobodys(title: String) {
         #expect(SearchSites.site(ofPageTitled: title) == nil, "\(title)")
     }
@@ -263,16 +280,18 @@ struct SiteInFrontTests {
     }
 
     @Test("A site with many homes is searched in the one that is open", arguments: [
-        ("Amazon", "https://www.amazon.com/dp/X", "https://www.amazon.com/s?k=a%20b"), ("Amazon", "https://amazon.co.uk", "https://www.amazon.co.uk/s?k=a%20b"),
-        ("Amazon", "https://www.amazon.com.br", "https://www.amazon.com.br/s?k=a%20b"), ("Amazon", "https://www.amazon.example", "https://www.amazon.com.br/s?k=a%20b"),
-        ("Wikipédia", "https://en.wikipedia.org/wiki/X", "https://en.wikipedia.org/w/index.php?search=a%20b"),
-        ("Wikipédia", "https://www.wikipedia.org", "https://pt.wikipedia.org/w/index.php?search=a%20b"),
-        ("YouTube", "https://m.youtube.com", "https://www.youtube.com/results?search_query=a%20b"),
+        ("Amazon", "https://www.amazon.com/dp/X", "https://www.amazon.com/s?k=a%20b", "https://www.amazon.com.br/s?k=a%20b"),
+        ("Amazon", "https://amazon.co.uk", "https://www.amazon.co.uk/s?k=a%20b", "https://www.amazon.com.br/s?k=a%20b"),
+        ("Amazon", "https://www.amazon.com.br", "https://www.amazon.com.br/s?k=a%20b", "https://www.amazon.com.br/s?k=a%20b"),
+        ("Amazon", "https://www.amazon.example", "https://www.amazon.com.br/s?k=a%20b", "https://www.amazon.com.br/s?k=a%20b"),
+        ("Wikipédia", "https://en.wikipedia.org/wiki/X", "https://en.wikipedia.org/w/index.php?search=a%20b", "https://pt.wikipedia.org/w/index.php?search=a%20b"),
+        ("Wikipédia", "https://www.wikipedia.org", "https://pt.wikipedia.org/w/index.php?search=a%20b", "https://pt.wikipedia.org/w/index.php?search=a%20b"),
+        ("YouTube", "https://m.youtube.com", "https://www.youtube.com/results?search_query=a%20b", "https://www.youtube.com/results?search_query=a%20b"),
     ])
-    func whereItIsSearched(name: String, address: String, page: String) throws {
+    func whereItIsSearched(name: String, address: String, page: String, defaultPage: String) throws {
         let open: URL = try #require(URL(string: address))
         #expect(site(name).searchURL(for: "a b", from: open)?.absoluteString == page)
-        #expect(site(name).searchURL(for: "a b", from: nil) == site(name).searchURL(for: "a b"))
+        #expect(site(name).searchURL(for: "a b", from: nil)?.absoluteString == defaultPage)
     }
 
     @Test("A part of what the page shows is not looked for in the site", arguments: [

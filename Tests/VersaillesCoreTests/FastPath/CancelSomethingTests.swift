@@ -130,7 +130,7 @@ struct CancelSomethingTests {
         var live = LiveSpeechCoordinator(fastPath: FastPathEngine(), now: { clock.instant })
         _ = live.ingest(said("Cancela a reunião das três, abre as notas", final: false, pause: true))
         clock.instant += .milliseconds(1_300)
-        #expect(!live.poll().contains { if case .clauseTurn = $0.kind { true } else { false } })
+        #expect(!live.poll().contains { switch $0.kind { case .clauseTurn, .immediate, .stop: true; default: false } })
     }
 
     /// With a clause of the same speech on its way there is something to stop, and "pode cancelar" is about it.

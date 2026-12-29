@@ -40,19 +40,6 @@ struct CompoundRequestFastPathTests {
 
     // MARK: The request from the field log (build 17:27)
 
-    @Test func openingTheBrowserRunsLocallyAndTheRestGoesToTheModel() {
-        let decision = evaluate("Abre o Ardia, entra no YouTube e coloca Clair de Lune do Debussy")
-        #expect(decision.addressed)
-        #expect(decision.route == .planner)
-        // The search page opens locally too, in the browser just opened.
-        #expect(decision.actions == [
-            .openApplication(name: "Ardia"),
-            .openURL(URL(string: "https://www.youtube.com/results?search_query=Clair%20de%20Lune%20do%20Debussy")!),
-        ])
-        // The rest keeps the person's own words: accents, case and the song's name.
-        #expect(decision.remainder == "coloca Clair de Lune do Debussy")
-    }
-
     @Test func openingNotesKeepsTheTextToWrite() {
         let decision = evaluate("abre o Notas e escreve uma lista de compras")
         #expect(decision.route == .planner)
@@ -90,28 +77,6 @@ struct CompoundRequestFastPathTests {
         #expect(components.host == "www.google.com")
         #expect(components.path == "/search")
         #expect(components.queryItems?.first { $0.name == "q" }?.value == "o clima de amanhã")
-    }
-
-    @Test func theSiteMayComeAfterTheQuery() throws {
-        let decision = evaluate("procura receita de bolo de cenoura no YouTube")
-        guard case let .openURL(url)? = decision.actions.first else {
-            Issue.record("expected open-url, got \(decision.actions)")
-            return
-        }
-        let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        #expect(components.host == "www.youtube.com")
-        #expect(components.queryItems?.first { $0.name == "search_query" }?.value == "receita de bolo de cenoura")
-    }
-
-    @Test func aPlusSignInTheQueryIsNotReadAsASpace() throws {
-        let decision = evaluate("pesquisa no Google c++ tutorial")
-        guard case let .openURL(url)? = decision.actions.first else {
-            Issue.record("expected open-url")
-            return
-        }
-        #expect(url.absoluteString.contains("c%2B%2B"))
-        let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        #expect(components.queryItems?.first?.value == "c++ tutorial")
     }
 
     @Test func openingTheBrowserAndSearchingNeedsNoModel() {

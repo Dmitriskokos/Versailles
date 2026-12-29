@@ -125,13 +125,4 @@ struct WebSearchRequestTests {
             transcript: spoken("abriu example.com", origin: .openMicrophone), sessionOpen: true, snapshot: nil, lastActionLine: nil)
         #expect(decision.actions.isEmpty)
     }
-
-    @Test func thePageInFrontIsKnownByItsTitle() {
-        for title in ["Jazz - YouTube", "YouTube", "(3) jazz ao vivo - YouTube - Navegador", "Amazon.com.br: fones", "GitHub - a/b: c"] {
-            #expect(SearchSites.site(ofPageTitled: title) != nil, "\(title)")
-        }
-        for title in ["Como baixar vídeos do YouTube - Blog", "Receita - Google Chrome", "Receitas Caseiras", ""] {
-            #expect(SearchSites.site(ofPageTitled: title) == nil, "\(title)")
-        }
-    }
 }

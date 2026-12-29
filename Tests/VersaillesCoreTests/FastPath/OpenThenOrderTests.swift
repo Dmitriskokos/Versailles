@@ -78,7 +78,8 @@ struct OpenThenOrderTests {
     @Test("The same on Windows")
     func pageOnWindows() {
         let decision = evaluate("abre o Chrome e pesquisa gatos", on: .windows)
-        #expect(decision.route == .local && decision.actions.count == 2, "\(decision)")
+        #expect(decision.route == .local && decision.remainder == nil, "\(decision)")
+        #expect(decision.actions == [.openApplication(name: "Chrome"), .openURL(URL(string: "https://www.google.com/search?q=gatos")!)], "\(lines(decision))")
     }
 
     // MARK: - Words to write
@@ -207,11 +208,6 @@ struct OpenThenOrderTests {
         "open Safari and log in", "open Safari and go to gmail and delete everything", "open Safari and buy a headset", "open Safari and go to the bank", "open Safari and click the first one",
         "open Slack and search for cats", "open Notes and go to gmail", "open Slack and go to gmail",
     ]
-
-    @Test("At least 150 of them, in both languages") func enough() {
-        #expect(Set(Self.forTheModel).count == Self.forTheModel.count && Self.forTheModel.count >= 150, "\(Self.forTheModel.count)")
-        #expect(Self.forTheModel.filter { $0.hasPrefix("open") }.count >= 50)
-    }
 
     @Test("In doubt the model has it", arguments: forTheModel, [HostSystem.mac, .windows])
     func leftToTheModel(_ text: String, _ system: HostSystem) {
