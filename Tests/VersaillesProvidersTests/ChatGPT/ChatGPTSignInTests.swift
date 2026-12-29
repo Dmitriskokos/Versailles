@@ -360,6 +360,31 @@ struct ChatGPTSignInTests {
         if withOld { try await expectOldAccount(signIn.session) } else { try await expectNoAccount(signIn.session) }
     }
 
+    @Test func refusedSwitchKeepsThePreviousAccountAndAsksConsentAgain() async throws {
+        let (signIn, _) = try makeSignIn(
+            claims: ["sub": "new-user", "email": "new@example.com"], tokenStatus: 400
+        )
+        try await seedOldAccount(signIn.session)
+        // A first switch fails after saving the pending client ID.
+        let first = try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets, newAccount: true)
+        await #expect(throws: ChatGPTSignInError.exchangeFailed) {
+            try await signIn.finish(first, callback: callback(["code": "c", "state": "state-1", "client_id": "oaiapp_new"]))
+        }
+        #expect(try await signIn.session.registration()?.pendingClientID == "oaiapp_new")
+
+        // The next switch is refused in the browser.
+        let second = try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets, newAccount: true)
+        await #expect(throws: ChatGPTSignInError.declined) {
+            try await signIn.finish(second, callback: callback(["error": "access_denied", "state": "state-1"]))
+        }
+        try await expectOldAccount(signIn.session)
+        let stored = try #require(try await signIn.session.registration())
+        #expect(stored.pendingClientID == "oaiapp_new")
+        #expect(stored.needsConsent)
+        let next = try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets, newAccount: true)
+        #expect(query(next.authorizationURL)["prompt"] == "consent")
+    }
+
     @Test func identityClaimsAreAllChecked() async throws {
         let broken: [[String: Any]] = [
             ["iss": "https://evil.example"], ["aud": "oaiapp_other"], ["aud": ["oaiapp_new", "oaiapp_other"]],

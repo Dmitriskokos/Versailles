@@ -167,8 +167,12 @@ public struct ChatGPTSignIn: Sendable {
         if let error = fields["error"] {
             guard error == "access_denied" else { throw ChatGPTSignInError.exchangeFailed }
             if registration.clientID != nil {
-                registration.needsConsent = true
-                try await session.save(registration)
+                if attempt.isNewAccount {
+                    try await markStoredNeedsConsent(hostID: registration.hostID)
+                } else {
+                    registration.needsConsent = true
+                    try await session.save(registration)
+                }
             }
             throw ChatGPTSignInError.declined
         }
@@ -219,9 +223,7 @@ public struct ChatGPTSignIn: Sendable {
             registration.pendingClientID = nil
             if registration.needsConsent {
                 // Keep the account already shown intact, and only remember that consent is needed.
-                var stored = try await session.registration() ?? ChatGPTRegistration(hostID: registration.hostID)
-                stored.needsConsent = true
-                try await session.save(stored)
+                try await markStoredNeedsConsent(hostID: registration.hostID)
                 throw ChatGPTSignInError.planUseNotGranted
             }
             try Task.checkCancellation()
@@ -237,6 +239,13 @@ public struct ChatGPTSignIn: Sendable {
             _ = await Task { await session.revoke(refresh, clientID: clientID) }.value
             throw error
         }
+    }
+
+    /// Keeps the stored account as it is and only asks for consent on the next attempt.
+    private func markStoredNeedsConsent(hostID: String) async throws {
+        var stored = try await session.registration() ?? ChatGPTRegistration(hostID: hostID)
+        stored.needsConsent = true
+        try await session.save(stored)
     }
 
     private static func clientID(saved: String?, returned: String?) throws -> String {
