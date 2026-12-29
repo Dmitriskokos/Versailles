@@ -242,31 +242,6 @@ struct VoiceEvidenceTests {
         #expect(evidence.reading(ofWordsAt: words) == .unknown, "and then it is gone")
     }
 
-    /// The name and the request come in one breath, and are asked about some tenths after the last word.
-    @Test func whereTheyComeInOneBreathTheLastSecondsAreKeptAtRest() {
-        let evidence = VoiceEvidence(keepsAudio: false)
-        func hear(_ blocks: Range<Int>) {
-            for index in blocks {
-                let range = index * Self.block..<(index + 1) * Self.block, played = Array(reference[range])
-                evidence.add(rest: Array(voice[range]), reference: (played, played), voice: .init(loudness: 18, restSwing: 90, referenceSwing: 90,
-                             commonSwing: index.isMultiple(of: 2) ? 5 : -5), isKnown: true)
-                evidence.sent(1, endingAt: Double(Self.first) + Double(index + 1) * 16e6)
-            }
-        }
-        hear(0..<150)
-        #expect(evidence.reading(ofWordsAt: words).origin == .room)
-        for _ in 0..<8 { hear(150..<200) }
-        #expect(evidence.reading(ofWordsAt: words) == .unknown, "a moment later nobody needs it")
-        evidence.clear()
-        evidence.keepsAudio(true)
-        hear(0..<150)
-        #expect(evidence.reading(ofWordsAt: words).origin == .room, "the window is open")
-        evidence.keepsAudio(false)
-        #expect(evidence.reading(ofWordsAt: words).origin == .room, "the last words are asked for after it closes")
-        for _ in 0..<8 { hear(150..<200) }
-        #expect(evidence.reading(ofWordsAt: words) == .unknown, "and then it is gone")
-    }
-
     /// An utterance of `seconds` after 3 s of the reference, asked about half a second later. Its words are a voice of their
     /// own, after 1.2 s of the loudspeaker's when `startsInTheLoudspeaker`.
     private func longUtterance(_ seconds: Double, startsInTheLoudspeaker: Bool) -> (evidence: VoiceEvidence, words: [UInt64]) {

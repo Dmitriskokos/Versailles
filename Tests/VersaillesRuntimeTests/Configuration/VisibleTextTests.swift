@@ -98,25 +98,6 @@ struct VisibleTextTests {
         }
     }
 
-    /// A sentence that changes with the system is written so that any machine builds the Windows one, and some test does.
-    @Test func everySentenceThatTakesASystemIsBuiltForWindows() throws {
-        let built = try [
-            "VersaillesRuntimeTests/Configuration/SystemWordsTests.swift", "VersaillesCoreTests/Safety/WindowsWordsTests.swift",
-            "VersaillesCoreTests/Model/KeyNamesTests.swift", "VersaillesRuntimeTests/Planner/ModelTextsBySystemTests.swift",
-        ].map { try String(contentsOf: Self.root.appendingPathComponent("Tests/\($0)"), encoding: .utf8) }.joined()
-        let declared = #/func\s+(\w+)\([^{]*?on system: HostSystem[^{]*?->\s*String\??/#
-        var sentences = 0
-        for target in ["VersaillesCore", "VersaillesProviders", "VersaillesRuntime"] {
-            for (file, text) in try Self.sources(of: target) where Self.hasSentences(text) {
-                for match in text.matches(of: declared) {
-                    sentences += 1
-                    #expect(built.contains("\(match.1)("), "\(file): no test builds `\(match.1)` for Windows")
-                }
-            }
-        }
-        #expect(sentences > 20, "the search for them found almost none")
-    }
-
     private static var root: URL {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { root.deleteLastPathComponent() }

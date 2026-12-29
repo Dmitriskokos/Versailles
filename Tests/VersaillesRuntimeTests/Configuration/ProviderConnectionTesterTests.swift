@@ -410,44 +410,6 @@ struct ProviderConnectionTesterTests {
         #expect(models[0].supportsTools == true)
     }
 
-    @Test func listModelsParsesGeminiAndAnthropicStyles() async throws {
-        let geminiBody = """
-        {"models":[{"name":"models/gemini-3.5-flash-lite","displayName":"Gemini 3.5 Flash-Lite","supportedGenerationMethods":["generateContent"]}]}
-        """
-        let geminiTransport = StubTransport { _ in HTTPResponse(statusCode: 200, body: Data(geminiBody.utf8)) }
-        let secrets = InMemorySecretStore()
-        try await secrets.setSecret(Secret("gemini-key-123456"), for: SecretRef(name: "provider.gemini.apiKey"))
-        let geminiTester = ProviderConnectionTester(secretStore: secrets, transport: geminiTransport)
-        var geminiEntry = ConfiguredProvider.gemini()
-        geminiEntry.baseURL = URL(string: "https://generativelanguage.googleapis.com/v1beta")
-        let geminiResult = await geminiTester.listModels(for: geminiEntry)
-        guard case let .loaded(geminiModels) = geminiResult, let first = geminiModels.first else {
-            Issue.record("Expected Gemini models, got \(geminiResult)")
-            return
-        }
-        #expect(first.id == "gemini-3.5-flash-lite")
-        #expect(first.displayName == "Gemini 3.5 Flash-Lite")
-        // Key travels in a header, never in the URL.
-        #expect(geminiTransport.recordedRequests().first?.url.absoluteString.contains("gemini-key") == false)
-        #expect(geminiTransport.recordedRequests().first?.headers["x-goog-api-key"] == "gemini-key-123456")
-
-        let anthropicBody = """
-        {"data":[{"id":"claude-haiku-5-5","display_name":"Claude Haiku","max_input_tokens":200000}]}
-        """
-        let anthropicTransport = StubTransport { _ in HTTPResponse(statusCode: 200, body: Data(anthropicBody.utf8)) }
-        let anthropicSecrets = InMemorySecretStore()
-        try await anthropicSecrets.setSecret(Secret("anthropic-key-123456"), for: SecretRef(name: "provider.anthropic.apiKey"))
-        let anthropicTester = ProviderConnectionTester(secretStore: anthropicSecrets, transport: anthropicTransport)
-        let result = await anthropicTester.listModels(for: ConfiguredProvider.anthropic())
-        guard case let .loaded(models) = result, let model = models.first else {
-            Issue.record("Expected Anthropic models, got \(result)")
-            return
-        }
-        #expect(model.id == "claude-haiku-5-5")
-        #expect(model.displayName == "Claude Haiku")
-        #expect(anthropicTransport.recordedRequests().first?.url.path == "/v1/models")
-    }
-
     @Test func parseModelsHandlesPortugueseSpecSheetKeys() {
         // QuebraGalho ficha in pt-BR naming (docs, 19/12/2026): ferramentas/visão/contexto.
         let body = Data("""

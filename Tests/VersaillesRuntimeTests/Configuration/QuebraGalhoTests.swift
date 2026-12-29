@@ -187,6 +187,7 @@ struct QuebraGalhoTests {
             let loaded = try await store.loadIfPresent(migratingKeysIn: vault)
             #expect(loaded?.providers == [entry])
             #expect(ConfigurationValidator.validate(entry) == nil)
+            #expect(try await vault.secret(for: service.secretRef) == Secret("fixture"))
         }
     }
 
