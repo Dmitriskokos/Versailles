@@ -506,6 +506,8 @@ public actor SessionCoordinator {
     private var activeTurnID: UUID?
     private var activeTurnGeneration: UInt64 = 0
     private var activeTurnTask: Task<Void, Never>?
+    /// When the listening now open began (`beginListening`): a stop older than it is not for what the person says next.
+    private var listeningOpenedAt: Date?
     /// Finals received so far. A held partial still being speculated when one arrives is dropped.
     private var finalTranscriptsReceived = 0
     private var activeTurnClock: TurnClock?
@@ -1152,6 +1154,7 @@ public actor SessionCoordinator {
         latestPartialText = nil
 
         let generation = activeTurnGeneration
+        listeningOpenedAt = Date()
         await transition(to: .listening, detail: nil, expectedGeneration: generation)
         await emitTiming(stage: .trigger, detail: "listen")
 
@@ -1437,6 +1440,9 @@ public actor SessionCoordinator {
     }
 
     private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String, stop: Date) async {
+        // A stop older than the listening now open belongs to what it already stopped; a request running is never spared.
+        // With the clock turned back, the open time is ahead of now: in doubt, stop.
+        if state == .listening, activeTurnTask == nil, let opened = listeningOpenedAt, stop < opened, Date() >= opened { return }
         // One more, with nothing begun since the last: it is for what was said until now.
         if wasStopped { lastInterruption = max(lastInterruption, stop) }
         endVerification()

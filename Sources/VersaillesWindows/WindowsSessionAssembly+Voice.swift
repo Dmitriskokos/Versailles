@@ -571,6 +571,7 @@ extension WindowsSessionAssembly {
 
     /// "Ativar escuta": listens, and goes on listening after each request until it is told otherwise.
     public func startListening() async {
+        noteHandOpened()
         await requests.begins(opensMicrophone: true)
         await listen(conversation: true)
     }
@@ -617,6 +618,7 @@ extension WindowsSessionAssembly {
     /// is false when nobody waits.
     @discardableResult
     public func listenForTheBar(held: Bool = false, inTurn: ((@escaping @Sendable () async -> Void) async -> Bool)? = nil) async -> Bool {
+        noteHandOpened()
         // Now, and not when the session is ready: the person speaks with the key.
         await requests.begins(opensMicrophone: true)
         // A held shortcut already opened it on key down. A plain invocation may still be waiting for the first session.
@@ -767,6 +769,7 @@ extension WindowsSessionAssembly {
         if await currentSession()?.state == .listening {
             await stopListening()
         } else {
+            noteHandOpened()
             await requests.begins(opensMicrophone: true)
             if await !listen(cutsARequest: true) { missedWords() }
         }

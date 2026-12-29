@@ -73,6 +73,27 @@ struct CancelSomethingTurnTests {
         await bench.coordinator.stop()
     }
 
+    /// A stop said before the turn began still stops the request that runs.
+    @Test func aStopSaidBeforeTheTurnBeganStillStopsIt() async {
+        let bench = Bench(isSlow: true)
+        await bench.coordinator.handleTranscript(bench.said("devagar"))
+        #expect(await waitUntil { await !bench.executor.executedSteps.isEmpty })
+        await bench.coordinator.interrupt(source: .ui, saidAt: Date().addingTimeInterval(-60))
+        #expect(await bench.coordinator.state == .interrupted)
+        await bench.coordinator.stop()
+    }
+
+    /// A stop said before the listening now here is not for it: the stop waited, and a new request began meanwhile.
+    @Test func anOldStopDoesNotStopANewListening() async {
+        let bench = Bench()
+        await bench.coordinator.beginListening()
+        #expect(await bench.coordinator.state == .listening)
+        let oldStop = Date().addingTimeInterval(-60)
+        await bench.coordinator.interrupt(source: .ui, saidAt: oldStop)
+        #expect(await bench.coordinator.state == .listening)
+        await bench.coordinator.stop()
+    }
+
     /// The stop of what was already stopped says it once.
     @Test func stoppingTheSameTurnTwiceShowsItOnce() async {
         let bench = Bench(isSlow: true), events = await EventCollector(bus: bench.eventBus)
