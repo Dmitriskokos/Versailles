@@ -162,4 +162,60 @@ struct DragByReferenceTests {
             }
         }
     }
+
+    @Test("Returning nil for rejected drag destinations never refuses or asks differently in SafetyStepGate")
+    func nilDragDestinationPreservesSafetyDecision() async {
+        let systems: [(HostSystem, AppRef)] = [
+            (.mac, AppRef(bundleID: "com.apple.finder", name: "Finder", pid: 1)),
+            (.windows, AppRef(bundleID: "explorer.exe", name: "Explorador de Arquivos", pid: 2)),
+            (.linux, AppRef(bundleID: "org.gnome.Nautilus", name: "Arquivos", pid: 3)),
+        ]
+        let drag = ActionStep(
+            id: UUID(), action: .drag(from: Point(x: 10, y: 10), to: Point(x: 200, y: 200)), origin: .planner)
+        for (system, app) in systems {
+            let source = ScreenElement(id: ElementID(rawValue: "src"), role: .row, rawRole: "AXRow", label: "x", frame: Rect(x: 0, y: 0, width: 40, height: 20), app: app)
+            let page = ScreenElement(id: ElementID(rawValue: "p"), role: .other, rawRole: "AXWebArea", title: "Inbox - Gmail", frame: Self.folder, app: app)
+            let rejected: [ScreenElement] = [
+                ScreenElement(id: ElementID(rawValue: "w"), role: .window, rawRole: "AXWindow", title: "Inbox - Gmail", frame: Self.folder, app: app),
+                ScreenElement(id: ElementID(rawValue: "l"), role: .list, rawRole: "AXList", title: "Lista", frame: Self.folder, app: app),
+                ScreenElement(id: ElementID(rawValue: "s"), role: .scrollArea, rawRole: "AXScrollArea", title: "Área", frame: Self.folder, app: app),
+                page,
+                ScreenElement(id: ElementID(rawValue: "t"), role: .staticText, rawRole: "AXStaticText", title: "Um parágrafo da página", frame: Self.folder, parent: page.id, depth: 1, app: app),
+                ScreenElement(id: ElementID(rawValue: "pa"), role: .other, rawRole: "AXParagraph", title: "Parágrafo solto", frame: Self.folder, parent: page.id, depth: 1, app: app),
+                ScreenElement(id: ElementID(rawValue: "pl"), role: .other, rawRole: "paragraph", title: "Parágrafo Linux", frame: Self.folder, parent: page.id, depth: 1, app: app),
+            ]
+            let snapshot = AccessibilitySnapshot(app: app, elements: [source] + rejected, capturedAt: Date())
+            let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system)
+            for bad in rejected {
+                var withBad = StepGateContext(
+                    snapshot: snapshot, focusedApp: app, now: Date(timeIntervalSince1970: 1),
+                    resolvedElement: source, userRequestText: "arrasta x para lá")
+                withBad.dragDestination = bad
+                var withNil = withBad
+                withNil.dragDestination = DragByReference.destination(approved: bad, named: bad, in: snapshot)
+                #expect(withNil.dragDestination == nil)
+                let before = await gate.evaluate(step: drag, context: withBad)
+                let after = await gate.evaluate(step: drag, context: withNil)
+                switch (before, after) {
+                case (.allow, .allow), (.block, .block):
+                    break
+                case let (.confirm(oldRequest, oldEval, oldVoice, oldTerms), .confirm(newRequest, newEval, newVoice, newTerms)):
+                    #expect(oldRequest.risk == newRequest.risk)
+                    #expect(oldEval?.verdict == newEval?.verdict)
+                    #expect(oldEval?.risk == newEval?.risk)
+                    #expect(oldEval?.reasons == newEval?.reasons)
+                    #expect(oldEval?.requiresPhysicalConfirmation == newEval?.requiresPhysicalConfirmation)
+                    #expect(oldEval?.voiceConfirmationAllowed == newEval?.voiceConfirmationAllowed)
+                    #expect(oldEval?.sessionRememberAllowed == newEval?.sessionRememberAllowed)
+                    #expect(oldVoice == newVoice)
+                    #expect(oldTerms == newTerms)
+                    #expect(newRequest.onScreen.contains("destino desconhecido") || newRequest.onScreen.contains("destino que não consegui ler")
+                            || newRequest.onScreen.contains("unknown destination") || newRequest.onScreen.contains("destination I couldn't read"),
+                            "\(system) \(bad.rawRole): \(newRequest.onScreen)")
+                default:
+                    Issue.record("\(system) \(bad.rawRole): decision changed from \(before) to \(after)")
+                }
+            }
+        }
+    }
 }
