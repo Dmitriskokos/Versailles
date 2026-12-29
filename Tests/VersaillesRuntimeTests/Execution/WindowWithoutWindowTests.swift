@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesProviders
 @testable import VersaillesRuntime
 import VersaillesTestSupport
@@ -72,7 +73,20 @@ struct WindowWithoutWindowTests {
         #expect(moved.isEmpty && asked.isEmpty)
     }
 
-    @Test("The executor asks a running app with no window for one, then places it")
+    private final class FailingOpenApplications: ApplicationController, @unchecked Sendable {
+        let base: FakeApplicationController
+        let error: Error
+        init(base: FakeApplicationController, error: Error) { (self.base, self.error) = (base, error) }
+        func open(application: String) async throws -> AppRef { throw error }
+        func open(url: URL) async throws { try await base.open(url: url) }
+        func open(url: URL, with application: AppRef) async throws { try await base.open(url: url, with: application) }
+        func activate(_ app: AppRef) async throws { try await base.activate(app) }
+        func quit(_ app: AppRef, launchedSince start: Date) async throws { try await base.quit(app, launchedSince: start) }
+        func perform(_ command: WindowsCommand, in app: AppRef) async throws { try await base.perform(command, in: app) }
+        func runningApplications() async throws -> [AppRef] { try await base.runningApplications() }
+    }
+
+    @Test("The executor asks a running app with no window for one by its identifier, then places it")
     func executorGetsAWindowFirst() async throws {
         // The first question is about the app with no window; the second, after it was asked for one, finds the window there.
         let menu = WindowlessMenu([false, true])
@@ -86,8 +100,38 @@ struct WindowWithoutWindowTests {
                               provenance: StepProvenance(referencedElementIDs: [], textFromScreen: false, snapshotGeneration: 1))
         let result = await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: Self.front)
         #expect(result.outcome == .success, "\(result.outcome)")
-        #expect(applications.recordedOpenedApplications() == ["Lumora"])
+        #expect(applications.recordedOpenedApplications() == ["com.example.lumora"])
         #expect(await menu.moved == [.left])
+    }
+
+    @Test("An open failure other than no window keeps the placement failure, and noWindow names the app instead of its identifier")
+    func ensureAWindowErrorMapping() async throws {
+        let combo = try #require(WindowPlace.left.keys(on: .mac))
+        let step = ActionStep(id: UUID(), action: .press(combo), origin: .fastPath,
+                              provenance: StepProvenance(referencedElementIDs: [], textFromScreen: false, snapshotGeneration: 1))
+        let reader = FakeAccessibilityReader(snapshots: [Self.screen(front: Self.front)], frontmost: Self.front)
+
+        let notFound = FailingOpenApplications(
+            base: FakeApplicationController(runningApplications: [Self.front]),
+            error: VersaillesError.invalidInput(ApplicationOpenFailure.notFoundReason("com.example.lumora")))
+        let notFoundExecutor = ActionExecutor(
+            input: FakeInputDriver(), applications: notFound, accessibility: reader,
+            clock: RecordingClock(), menuCommand: WindowlessMenu([false]), style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) }, system: .mac)
+        let notFoundResult = await notFoundExecutor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: Self.front)
+        if case let .failed(reason) = notFoundResult.outcome {
+            #expect(ActionExecutor.windowNotPlaced(reason) == .left, "\(reason)")
+        } else {
+            Issue.record("expected noWindowCommand(.left), got \(notFoundResult.outcome)")
+        }
+
+        let noWindow = FailingOpenApplications(
+            base: FakeApplicationController(runningApplications: [Self.front]),
+            error: VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason("com.example.lumora")))
+        let noWindowExecutor = ActionExecutor(
+            input: FakeInputDriver(), applications: noWindow, accessibility: reader,
+            clock: RecordingClock(), menuCommand: WindowlessMenu([false]), style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) }, system: .mac)
+        let noWindowResult = await noWindowExecutor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: Self.front)
+        #expect(noWindowResult.outcome == .failed(reason: ApplicationOpenFailure.noWindowReason("Lumora")), "\(noWindowResult.outcome)")
     }
 
     @Test("A place of a window that never comes is not pressed, and the person is told in one sentence")

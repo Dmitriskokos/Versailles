@@ -1273,7 +1273,7 @@ public struct ActionExecutor: Sendable {
             }
             // An application running with no window gets one first: the same as "abre X", and then the window goes where it was asked.
             if await menuCommand.hasWindow(of: app) == false {
-                try await ensureAWindow(of: app)
+                guard try await ensureAWindow(of: app) else { throw TargetResolutionError.noWindowCommand(place) }
                 guard await menuCommand.hasWindow(of: app) != false else { throw TargetResolutionError.noWindow(app.name) }
             }
             try await bringToFront(app)
@@ -1302,7 +1302,10 @@ public struct ActionExecutor: Sendable {
             } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
                 // A program of the tray, or one running with no window: asked for one first, as "abre X" does, then once more.
                 guard combo.isFillOrPlace(on: system) else { throw error }
-                try await ensureAWindow(of: app)
+                guard try await ensureAWindow(of: app) else {
+                    guard let place = WindowPlace(combo) else { throw error }
+                    throw TargetResolutionError.noWindowCommand(place)
+                }
                 do {
                     try await applications.perform(command, in: app)
                 } catch let retry where !(retry is CancellationError || retry is ScreenOutOfReach) {
@@ -1319,8 +1322,11 @@ public struct ActionExecutor: Sendable {
             }
             // A running application with no window gets one before a key that fills or places its window: the same as "abre X".
             if combo.isFillOrPlace(on: system), let menuCommand, await menuCommand.hasWindow(of: app) == false {
-                try await ensureAWindow(of: app)
-                guard await menuCommand.hasWindow(of: app) != false else { throw TargetResolutionError.noWindow(app.name) }
+                if try await ensureAWindow(of: app) {
+                    guard await menuCommand.hasWindow(of: app) != false else { throw TargetResolutionError.noWindow(app.name) }
+                } else if let place = WindowPlace(combo) {
+                    throw TargetResolutionError.noWindowCommand(place)
+                }
             }
             try await bringToFront(app)
             try Task.checkCancellation()
@@ -1536,14 +1542,21 @@ public struct ActionExecutor: Sendable {
         guard await isFrontmost(app) else { throw TargetResolutionError.appLeftFront(app.name) }
     }
 
-    /// The application of `app` is asked for a window and, when the system says it still has none, the step fails with the one sentence
-    /// (`ApplicationOpenFailure.noWindowReason`).
-    private func ensureAWindow(of app: AppRef) async throws {
+    /// Asks `app` for a window, opening by identifier when known. Only `ApplicationOpenFailure.noWindowPrefix` becomes
+    /// `TargetResolutionError.noWindow(app.name)` (never the identifier); other non-cancel, non-out-of-reach failures return `false`
+    /// so the caller falls back to the placement failure that `main` returned.
+    private func ensureAWindow(of app: AppRef) async throws -> Bool {
         try Task.checkCancellation()
         do {
-            _ = try await applications.open(application: app.name)
-        } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
+            _ = try await applications.open(application: app.bundleID ?? app.name)
+            return true
+        } catch let error where error is CancellationError || error is ScreenOutOfReach || (error as? VersaillesError) == .cancelled {
             throw error
+        } catch {
+            if Self.describe(error).hasPrefix(ApplicationOpenFailure.noWindowPrefix) {
+                throw TargetResolutionError.noWindow(app.name)
+            }
+            return false
         }
     }
 
