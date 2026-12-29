@@ -544,27 +544,56 @@ public enum OpenMicrophoneFilter {
         return false
     }
 
-    /// "Risca o do lixo, meu marido já levou" / "abre o Spotify, minha filha quer ouvir": a clear request followed by a comma
-    /// and a statement explaining why keeps being a request even when the reason mentions somebody at home.
+    /// "Risca o do lixo, meu marido já levou" / "abre o Spotify, minha filha quer ouvir": a clear computer request followed by a comma
+    /// and a statement explaining why keeps being a request even when the reason mentions somebody at home. Household verbs stay room talk.
     private static func isRequestFollowedByReason(_ text: String, after subject: Subject) -> Bool {
         guard text.contains(",") || text.contains(";"), !text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") else { return false }
         let clauses = LongerSentence.clauses(of: text)
         guard clauses.count >= 2, let first = clauses.first, first.text.last.map({ ",;".contains($0) }) == true else { return false }
-        let isRequest = LongerSentence.orders(first.words) || isListRequest(first.words)
-        guard isRequest, !isForTheRoom(first.text, after: subject) else { return false }
+        guard isComputerRequest(first.words), !isForTheRoom(first.text, after: subject) else { return false }
         return clauses.dropFirst().allSatisfy { clause in
             guard clause.words.count >= 3, !clause.isOfAQuestion, !clause.hasTheMark else { return false }
-            if clause.words.contains(where: { vocatives.contains($0) }) && clause.words.count == 1 { return false }
             if let head = clause.words.first, telling.contains(head) || ofTheBody.contains(head) { return false }
             return !LongerSentence.orders(clause.words) && !addressesSomebody(clause.words) && !speaksOfUs(clause.words)
         }
     }
 
+    private static let computerAppNames: Set<String> = Set(FastPathConfig.defaultAppAliases.keys)
+        .union(FastPathConfig.windowsAppAliases.keys)
+        .union([
+            "notas", "notes", "mapas", "maps", "calendario", "calendar", "lembretes", "reminders",
+            "fotos", "photos", "musica", "music", "mensagens", "messages", "arquivos", "files",
+            "navegador", "browser", "email", "e-mail", "chrome", "edge", "firefox", "brave",
+            "slack", "discord", "telegram", "notion", "figma", "vscode", "code", "whatsapp", "safari", "spotify",
+        ])
+
+    private static func isComputerRequest(_ words: [String]) -> Bool {
+        guard let first = words.first, words.count >= 2 else { return false }
+        if isListRequest(words) { return true }
+        if ["abre", "abra", "open", "launch", "fecha", "feche", "close"].contains(first) {
+            let named = words.dropFirst().drop { ["o", "a", "os", "as", "the", "my", "meu", "minha", "app", "aplicativo", "programa"].contains($0) }
+            return !named.isEmpty && (computerAppNames.contains(named.joined(separator: " ")) || named.contains(where: isOfAPage))
+        }
+        let directComputerVerbs: Set<String> = [
+            "toca", "toque", "play", "pausa", "pause", "muta", "mute",
+            "escreve", "escreva", "digita", "digite", "anota", "anote", "write", "type", "note", "jot",
+            "procura", "procure", "pesquisa", "pesquise", "search",
+        ]
+        return directComputerVerbs.contains(first)
+    }
+
     private static let listVerbs: Set<String> = ["risca", "risque", "cross", "scratch"]
     private static func isListRequest(_ words: [String]) -> Bool {
-        guard let first = words.first, listVerbs.contains(first), words.count >= 2 else { return false }
-        if first == "cross" || first == "scratch" { return words.dropFirst().first == "off" && words.count >= 3 }
-        return ["o", "a", "os", "as", "esse", "essa", "este", "esta", "isso"].contains(words[1])
+        guard let first = words.first, words.count >= 2 else { return false }
+        if listVerbs.contains(first) {
+            if first == "cross" || first == "scratch" { return words.dropFirst().first == "off" && words.count >= 3 }
+            return ["o", "a", "os", "as", "esse", "essa", "este", "esta", "isso"].contains(words[1])
+        }
+        if ["marca", "marque", "desmarca", "desmarque"].contains(first) {
+            return ["o", "a", "os", "as", "esse", "essa", "este", "esta", "isso"].contains(words[1])
+        }
+        if first == "check" { return words.dropFirst().first == "off" && words.count >= 3 }
+        return first == "uncheck"
     }
 
     /// "Vai custar quanto", "vai demorar quanto": asking about an amount, not sending somebody.

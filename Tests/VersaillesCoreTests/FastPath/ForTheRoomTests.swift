@@ -99,12 +99,16 @@ struct ForTheRoomTests {
         #expect(isForTheRoom(text) == isTheirs, "\(text)")
     }
 
-    /// A clear request followed by a comma and a reason mentioning somebody at home stays a request.
+    /// A clear computer request followed by a comma and a reason mentioning somebody at home stays a request.
     @Test("a request followed by a reason mentioning family", arguments: [
         ("risca o do lixo, meu marido já levou", false), ("abre o Spotify, minha filha quer ouvir", false),
         ("cross off the trash one, my husband already took it", false), ("open Spotify, my daughter wants to listen", false),
         ("meu marido já levou o lixo", true), ("minha filha quer ouvir Spotify", true),
         ("risca o do lixo pro meu marido", true), ("abre a porta, meu marido chegou", true),
+        ("pega o casaco, meu pai tá esperando", true), ("traz a toalha, meu pai pediu", true),
+        ("busca o pão, minha mãe pediu", true), ("guarda as compras, meu filho já foi", true),
+        ("põe a mesa, minha esposa chegou", true), ("fecha a porta, minha filha tá dormindo", true),
+        ("liga a luz, minha mãe não enxerga", true), ("grab your coat, dad's waiting", true),
         ("abre o Spotify, filha", true), ("abre o Spotify, você não ouviu?", true),
         ("leva o lixo, meu marido esqueceu", true), ("abre o Spotify, vai buscar seu irmão", true),
         ("my husband already took out the trash", true), ("my daughter wants to listen to Spotify", true),
