@@ -46,7 +46,7 @@ enum AXAppWindows {
         return minimizedFlags.contains(false) ? .shown : .minimized
     }
 
-    /// Whether `list` (from `CGWindowListCopyWindowInfo(.optionAll)`) holds a real layer-0 window of `pid` on any Space (e.g. full screen
+    /// Whether `list` (from `WindowList.allSpaces()`) holds a real layer-0 window of `pid` on any Space (e.g. full screen
     /// on another Space, which Accessibility omits). Nil when `list` could not be read.
     static func hasRealWindow(for pid: pid_t, in list: [[String: Any]]?) -> Bool? {
         guard let list else { return nil }
