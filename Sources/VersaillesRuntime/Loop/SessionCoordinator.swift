@@ -9605,6 +9605,9 @@ public actor SessionCoordinator {
                 if case let .openApplication(name) = step.action,
                    let specific = ApplicationOpenFailure.userMessage(appName: name, reason: reason) {
                     message = specific
+                } else if let name = ApplicationOpenFailure.noWindowName(in: reason),
+                          let specific = ApplicationOpenFailure.userMessage(appName: name, reason: reason) {
+                    message = specific
                 } else if ActionExecutor.isTextNotKept(reason) {
                     // N3: written, and gone right after; said simply, never "Pronto".
                     message = SpokenMessages.textNotKept()
