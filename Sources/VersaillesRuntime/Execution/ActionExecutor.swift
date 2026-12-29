@@ -2644,6 +2644,67 @@ public struct ActionExecutor: Sendable {
         takesTextInBlocks(field) && field.value?.isEmpty != true
     }
 
+    /// Whether typing `text` into `field` replaces an existing short numeric value (font size, quantity, zoom)
+    /// instead of joining it (`"12"` + `"14"` -> `"1214"`). Excludes multi-line fields, search boxes, secure
+    /// fields, phone/code fields, long digit strings, and values left half-typed with trailing spaces or punctuation.
+    static func replacesShortNumericValue(text: String, in field: ScreenElement) -> Bool {
+        guard !ExistingTextProtection.isMultiline(field),
+              takesTextInBlocks(field),
+              !FieldFinder.isSearch(field),
+              !SurfaceClassifier.isSecureTextField(field),
+              !ObservationValuePolicy.isSecureSingleElement(field),
+              !isCodeOrPhoneField(field),
+              let existing = field.value,
+              existing == existing.trimmingCharacters(in: .whitespacesAndNewlines),
+              isShortNumericValue(existing),
+              text.first?.isWhitespace != true,
+              !text.contains(where: \.isNewline),
+              isShortNumericValue(text)
+        else { return false }
+        return true
+    }
+
+    /// Whether the person's request explicitly asks to add/append to what the field already holds (`"acrescenta 14"`).
+    static func requestAsksToAppend(_ request: String?) -> Bool {
+        guard let request else { return false }
+        let normalized = TextNormalizer.normalize(request)
+        let words = TextNormalizer.words(normalized)
+        guard !words.isEmpty else { return false }
+        if words.contains(where: { word in appendStems.contains { word.hasPrefix($0) } }) { return true }
+        let joined = " \(words.joined(separator: " ")) "
+        if appendPhrases.contains(where: { joined.contains(" \($0) ") }) { return true }
+        if words.indices.contains(where: { index in
+            ["completa", "completar", "complete"].contains(words[index])
+                && words[(index + 1)..<min(words.count, index + 3)].contains { ["com", "with"].contains($0) || $0.first?.isNumber == true }
+        }) { return true }
+        if words.contains(where: { ["adiciona", "adicione", "add"].contains($0) }) {
+            return words.allSatisfy { !cartTargets.contains($0) }
+        }
+        return false
+    }
+
+    private static func isShortNumericValue(_ raw: String) -> Bool {
+        let value = raw.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty, value.count <= 12, !value.contains(where: \.isNewline) else { return false }
+        return value.wholeMatch(of: /^[+-]?\d{1,5}(?:[.,]\d{1,4})?(?: ?(?:%|px|pt|em|rem|cm|mm|in|°))?$/) != nil
+    }
+
+    private static func isCodeOrPhoneField(_ field: ScreenElement) -> Bool {
+        let names = [field.title, field.label, field.placeholder, field.help].compactMap { $0 }.joined(separator: " ")
+        return TextNormalizer.words(TextNormalizer.normalize(names)).contains(where: codeOrPhoneWords.contains)
+    }
+
+    private static let appendStems: [String] = ["acrescent", "append", "concat", "anex"]
+    private static let appendPhrases: [String] = [
+        "no final", "ao final", "no fim", "at the end", "to the end", "digita mais", "type more", "depois", "after", "junto",
+    ]
+    private static let cartTargets: Set<String> = ["carrinho", "sacola", "cart", "bag", "lista", "list"]
+    private static let codeOrPhoneWords: Set<String> = [
+        "telefone", "phone", "tel", "fone", "celular", "whatsapp", "mobile", "cep", "zip", "postal",
+        "codigo", "code", "pin", "otp", "2fa", "token", "sms", "cpf", "cnpj", "cartao", "card", "cvv",
+        "cvc", "conta", "account", "agencia", "routing", "iban", "serial", "chave", "key", "senha", "password",
+    ]
+
     /// Whether what `focused` holds is still to be selected: the page put it in the place of `field`, which was.
     private static func needsSelecting(_ focused: ScreenElement, insteadOf field: ScreenElement, replaces: Bool) -> Bool {
         replaces && focused.id != field.id && holdsReplaceableText(focused)

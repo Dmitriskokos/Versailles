@@ -8317,6 +8317,14 @@ public actor SessionCoordinator {
             return .failure(reason: ExistingTextProtection.lossReason, userMessage: SpokenMessages.newTextLeftSomeOut(), refused: true)
         }
 
+        // 1b'''. A short numeric value in a one-line non-search, non-code/phone field replaces the existing one.
+        if !step.replacesFieldText, step.textPlacement == nil, case let .typeText(text, _) = step.action,
+           let field = resolvedElement,
+           ActionExecutor.replacesShortNumericValue(text: text, in: field),
+           !ActionExecutor.requestAsksToAppend(currentRequestText) {
+            step.replacesFieldText = true
+        }
+
         // 1b''. The Return after a field of a bar is for that field, and none of the model's takes the place of what is selected in a text.
         if await returnFallsInTheText(step, focused: resolvedElement) {
             guard activeTurnGeneration == generation else { return .stopTurnInterrupted }
