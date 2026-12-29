@@ -1435,8 +1435,14 @@ public struct CommandGrammar: Sendable {
 
     /// `front`: the application in front, whose name is one of an application whether or not it is installed.
     private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: AppRef?) -> CommandMatch? {
-        guard let first = words.first, FieldTypingRequest.typingVerbs.contains(first) else { return nil }
         let inTerminal = KnownApplications.isTerminal(app: front, on: system)
+        if let originalRemainder, let placed = DictatedWords.barePlacement(originalRemainder),
+           placed.text.split(separator: " ").count <= Self.longestDictation {
+            // Before the signs are written: "ponto final" is a stop the person asked for.
+            let text = inTerminal ? Self.withoutTheClosingStop(placed.text) : placed.text
+            return .local([.typeText(text: WordsToWrite.written(text), into: nil)])
+        }
+        guard let first = words.first, FieldTypingRequest.typingVerbs.contains(first) else { return nil }
         if let originalRemainder, let split = keyAfterDictation(originalRemainder, inTerminal: inTerminal) {
             let head = TextNormalizer.normalize(split.head)
             if case let .local(typed)? = typeAction(normalized: head, words: TextNormalizer.words(head), originalRemainder: split.head, front: front) {
@@ -1571,7 +1577,14 @@ public struct CommandGrammar: Sendable {
 
     /// Where the words of `actions` go, when they were dictated with a place: "embaixo: ligar pro João".
     func placement(of actions: [Action], dictatedIn request: String?) -> TextPlacement? {
-        guard case .typeText? = actions.first, case let .words(_, place?)? = request.flatMap({ dictated($0) }) else { return nil }
+        guard case .typeText? = actions.first, let request else { return nil }
+        let place: DictatedWords.Place?
+        if case let .words(_, found?)? = dictated(request) {
+            place = found
+        } else {
+            place = DictatedWords.barePlacement(request)?.place
+        }
+        guard let place else { return nil }
         return switch place {
         case .here: nil
         case .line: .ownLine
