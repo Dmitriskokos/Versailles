@@ -934,7 +934,7 @@ struct SessionCoordinatorTests {
 
     @Test("Barge-in utterance cancels active turn and starts new turn without concurrent execution")
     func bargeInReplacesTurnSerially() async {
-        let slowStep = LoopTestFixtures.step(.wait(milliseconds: 500))
+        let slowStep = LoopTestFixtures.step(.click(target: .element(ElementID(rawValue: "e1")), button: .left, count: 1))
         let fastStep = LoopTestFixtures.step(.click(target: .element(ElementID(rawValue: "e1")), button: .left, count: 1))
 
         let router = FakeTurnRouter { transcript, _ in
@@ -943,22 +943,43 @@ struct SessionCoordinatorTests {
             }
             return .local(steps: [fastStep])
         }
-        // The slow step ends only when it is cancelled, so the barge-in always finds it running.
+        // Hold the slow click on a latch until after the barge-in arrives, with no wall-clock sleep.
+        let entered = Box(false)
+        let release = LoopLatch()
         let executor = FakeStepExecutor(customHandler: { step in
-            if step.id == slowStep.id { try? await Task.sleep(for: .seconds(60)) }
+            if step.id == slowStep.id {
+                entered.value = true
+                await release.enterAndWait()
+            }
             return ActionExecutionResult(step: step, outcome: Task.isCancelled ? .cancelled : .success,
                                          duration: .zero, effectApplied: !Task.isCancelled)
         })
-        let harness = LoopTestHarness(router: router, executor: executor)
+        let harness = LoopTestHarness(
+            router: router,
+            executor: executor,
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .seconds(10))
+        )
         let collector = await EventCollector(bus: harness.eventBus)
 
         await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("turno lento"))
         let acting = await waitUntil { await harness.coordinator.state == .acting }
         #expect(acting)
-        #expect(await waitUntil { await executor.executedSteps.count == 1 })
+        #expect(await waitUntil { entered.value })
 
-        // New unrelated utterance barges in.
-        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("clica rápido"))
+        // New unrelated utterance barges in while the slow click is still inside the executor.
+        let bargeIn = Task {
+            await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("clica rápido"))
+        }
+        let parked = await waitUntil {
+            if await executor.executedSteps.count >= 2 { return true }
+            return harness.time.nextWake.map { $0 <= .seconds(1) } ?? false
+        }
+        #expect(parked)
+        #expect(await executor.maxConcurrentExecutions == 1)
+        #expect(await executor.executedSteps.map(\.id) == [slowStep.id])
+
+        await release.open()
+        await bargeIn.value
 
         #expect(await executor.maxConcurrentExecutions == 1)
         #expect(await executor.executedSteps.map(\.id) == [slowStep.id, fastStep.id])
