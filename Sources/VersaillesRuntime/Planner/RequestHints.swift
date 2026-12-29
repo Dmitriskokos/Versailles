@@ -38,6 +38,7 @@ enum RequestHints {
         if renamesAFile(words) { hints.append(renaming(on: system)) }
         if scrolls(words) { hints.append(scrolling) }
         if writesAtTheStart(words) { hints.append(atTheStart(on: system)) }
+        if ConfirmationCategoryPolicy.asksToCloseOrQuit(in: request) { hints.append(closing(on: system)) }
         if WritingRequest.keepsAnAnswer(request) {
             hints.append(isInAField ? answering(on: system) : answering(on: system) + inNoField(on: system))
         } else if later == nil, WritingRequest.saysWhatToWrite(request) {
@@ -579,6 +580,12 @@ enum RequestHints {
     private static func atTheStart(on system: HostSystem) -> String {
         let top = system == .windows ? "ctrl+home" : "cmd+up"
         return "type writes at the cursor. To write at the start of a text: press \(top), then type."
+    }
+
+    private static func closing(on system: HostSystem) -> String {
+        system == .mac
+            ? "To close or quit a program, press cmd+q. To close only a window or a tab, press cmd+w."
+            : "To close or quit a program (all its windows), press quit-app. To close only a window (or in Explorer/Files), press close-window. To close a tab, press ctrl+w."
     }
 
     private static func writesAtTheStart(_ words: [String]) -> Bool {

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import VersaillesCore
 import VersaillesPlatform
+import VersaillesProviders
 @testable import VersaillesRuntime
 import VersaillesTestSupport
 
@@ -45,8 +46,8 @@ struct CloseItTests {
             frame: Rect(x: 0, y: 40, width: 600, height: 400), isFocused: true, actions: ["AXPress"], app: front
         )
         let button = ScreenElement(
-            id: ElementID(rawValue: "b1"), role: .button, rawRole: "AXButton", title: "OK",
-            frame: Rect(x: 20, y: 60, width: 80, height: 30), isEnabled: true, actions: ["AXPress"], app: front
+            id: ElementID(rawValue: "e2"), role: .button, rawRole: "AXButton", title: "OK", label: "OK",
+            frame: Rect(x: 20, y: 460, width: 80, height: 30), isEnabled: true, actions: ["AXPress"], app: front
         )
         return AccessibilitySnapshot(app: front, windowTitle: "projeto", elements: [field, button],
                                      capturedAt: Date(), truncated: false, focusedElement: field.id)
@@ -59,6 +60,7 @@ struct CloseItTests {
         var questions: Int
         var modelCalls: Int
         var keptProgram: AppRef?
+        var notes: [String]
     }
 
     private func run(
@@ -76,22 +78,32 @@ struct CloseItTests {
             if case let .openApplication(name) = step.action {
                 opened = [Self.terminal, Self.winTerminal, Self.linuxTerminal, Self.files, Self.winFiles, Self.linuxFiles, Self.lumora]
                     .first { $0.name == name }
-                if let switchAfterOpen { await observer.setSnapshot(Self.read(switchAfterOpen)) }
+                if let switchAfterOpen {
+                    await observer.setObservation(ObservationUpdate(snapshot: Self.read(switchAfterOpen), generation: 1))
+                }
             }
             return ActionExecutionResult(step: step, outcome: .success, duration: .zero, openedApplication: opened, effectApplied: true)
         }
         var totalModels = 0
-        for turn in turns {
-            await observer.setSnapshot(Self.read(turn.front))
-            let sent = LockedState(false)
+        final class Notes: @unchecked Sendable {
+            private let lock = NSLock()
+            private var lines: [String] = []
+            func add(_ line: String) { lock.withLock { lines.append(line) } }
+            var all: [String] { lock.withLock { lines } }
+        }
+        let notes = Notes()
+        let journal = ActionJournal()
+        for (index, turn) in turns.enumerated() {
+            await observer.setObservation(ObservationUpdate(snapshot: Self.read(turn.front), generation: UInt64(index + 1)))
             let generator = FakeGeneratorProvider(
-                rules: [{ _ in
-                    let already = sent.withValue { was in
-                        defer { was = true }
-                        return was
-                    }
-                    if !already, let plan = turn.plan { return [.textDelta(plan)] }
-                    return [.textDelta("done\n")]
+                rules: [{ request in
+                    let usage = GenerationUsage(model: "fake-generator", inputTokens: 0, outputTokens: 1, total: .zero)
+                    let text = request.messages.flatMap(\.content).compactMap {
+                        if case let .text(part) = $0 { part } else { nil }
+                    }.joined()
+                    let isLaterRound = text.contains(PlannerPromptBuilder.laterRoundLine)
+                    if !isLaterRound, let plan = turn.plan { return [.textDelta(plan), .finished(usage)] }
+                    return [.textDelta("done\n"), .finished(usage)]
                 }],
                 fallbackEvents: [.textDelta("done\n")]
             )
@@ -99,7 +111,8 @@ struct CloseItTests {
             var engine = TurnRouterEngine(
                 fastPath: FastPathEngine(appResolver: machine, system: system),
                 generator: generator,
-                plannerPromptBuilder: PlannerPromptBuilder(configuration: promptConfig)
+                plannerPromptBuilder: PlannerPromptBuilder(configuration: promptConfig),
+                plannerSpeculationEnabled: false
             )
             engine.citedApplications = CitedApplicationFinder(
                 applications: machine,
@@ -107,10 +120,10 @@ struct CloseItTests {
             )
             let coordinator = SessionCoordinator(
                 dependencies: .init(
-                    router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                    router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { notes.add($0) }),
                     gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: system),
                     executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
-                    journal: ActionJournal(), eventBus: EventBus(), mediaPlayback: SilentMedia(), recentRequest: recent
+                    journal: journal, eventBus: EventBus(), diagnostics: { notes.add($0) }, mediaPlayback: SilentMedia(), recentRequest: recent
                 ),
                 applicationResolver: machine, system: system
             )
@@ -121,20 +134,22 @@ struct CloseItTests {
             await coordinator.stop()
         }
         let steps = await executor.executedSteps
+        let outcomes = await journal.entries().map { "\($0)" }
         return TurnResult(
             pressed: steps.compactMap { if case .press = $0.action { try? $0.action.line(on: system) } else { nil } },
             typed: steps.compactMap { if case let .typeText(text, _) = $0.action { text } else { nil } },
             clicked: steps.count { if case .click = $0.action { true } else { false } },
             questions: await overlay.confirmationRequests.count,
             modelCalls: totalModels,
-            keptProgram: recent.program(now: .now)
+            keptProgram: recent.program(now: .now),
+            notes: notes.all + outcomes
         )
     }
 
     @Test("After a model step, typing, Enter or a click in one program, \"fecha ele\" quits it locally without asking")
     func afterOneProgramTurn() async {
-        let modelPlaced = await run([("Agora põe na esquerda.", Self.terminal, "press ctrl+fn+left\n"), ("fecha ele", Self.terminal, nil)])
-        #expect(modelPlaced.pressed == ["press ctrl+fn+left", "press cmd+q"] && modelPlaced.questions == 0 && modelPlaced.modelCalls == 2, "\(modelPlaced)")
+        let modelPlaced = await run([("Agora põe na esquerda.", Self.terminal, "press ctrl+fn+left\ndone\n"), ("fecha ele", Self.terminal, nil)])
+        #expect(modelPlaced.pressed == ["press ctrl+fn+left", "press cmd+q"] && modelPlaced.questions == 0 && modelPlaced.modelCalls == 1, "\(modelPlaced)")
 
         let typed = await run([("digita oi", Self.terminal, nil), ("fecha ele", Self.terminal, nil)])
         #expect(typed.typed == ["oi"] && typed.pressed == ["press cmd+q"] && typed.questions == 0 && typed.modelCalls == 0, "\(typed)")
@@ -142,8 +157,8 @@ struct CloseItTests {
         let enter = await run([("aperta Enter", Self.terminal, nil), ("fecha ele", Self.terminal, nil)])
         #expect(enter.pressed == ["press return", "press cmd+q"] && enter.questions == 0 && enter.modelCalls == 0, "\(enter)")
 
-        let clicked = await run([("clica em OK", Self.lumora, "click @b1\n"), ("fecha ele", Self.lumora, nil)])
-        #expect(clicked.clicked == 1 && clicked.pressed == ["press cmd+q"] && clicked.questions == 0 && clicked.modelCalls == 2, "\(clicked)")
+        let clicked = await run([("clica no OK aqui", Self.lumora, "click @e2\ndone\n"), ("fecha ele", Self.lumora, nil)])
+        #expect(clicked.clicked == 1 && clicked.pressed == ["press cmd+q"] && clicked.questions == 0 && clicked.modelCalls == 1, "\(clicked)")
     }
 
     @Test("On Windows and Linux, \"fecha ele\" after typing emits quit-app, and close-window for the file manager",
@@ -161,15 +176,15 @@ struct CloseItTests {
     @Test("A turn that touches two programs forgets the kept program")
     func twoProgramsNotKept() async {
         let mixed = await run(
-            [("abre o Terminal e clica em OK", Self.lumora, "open \"Terminal\"\nclick @b1\n"), ("fecha ele", Self.lumora, nil)],
+            [("abre o Terminal e clica em OK", Self.lumora, "open \"Terminal\"\nclick @e2\ndone\n"), ("fecha ele", Self.lumora, nil)],
             switchAfterOpen: Self.lumora
         )
-        #expect(mixed.keptProgram == nil && !mixed.pressed.contains("press cmd+q"), "\(mixed)")
+        #expect(mixed.clicked == 1 && mixed.keptProgram == nil && !mixed.pressed.contains("press cmd+q"), "\(mixed)")
     }
 
     @Test("\"Fecha ele\" still quits the program after closing one of its windows")
     func afterClosingWindow() async {
-        let result = await run([("fecha a janela", Self.terminal, nil), ("fecha ele", Self.terminal, nil)])
+        let result = await run([("fecha a janela", Self.lumora, nil), ("fecha ele", Self.lumora, nil)])
         #expect(result.pressed == ["press cmd+w", "press cmd+q"] && result.questions == 0 && result.modelCalls == 0, "\(result)")
     }
 

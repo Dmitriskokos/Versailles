@@ -743,12 +743,14 @@ public actor SessionCoordinator {
     private var turnOpenedWhileSpeaking: AppRef?
     /// The local steps this turn did.
     private var turnLocalSteps: [Action] = []
+    /// The single program this turn's completed steps acted in, whether local or planned.
+    private var turnProgram = TurnProgram()
     /// Successful actions of this request, including those before the planner. Waits only spend the step budget.
     private var turnActionsDone = 0
 
     /// What a turn did, for the session that goes on with it (`Transcript.continuesLastAction`): on the Mac each call has its own.
     public struct TurnDone: Sendable {
-        fileprivate var steps: [Action], baseline: UUID?, opening: Opening?
+        fileprivate var steps: [Action], baseline: UUID?, opening: Opening?, program: TurnProgram
         fileprivate var asked: [ItemAct?]
         fileprivate var goBack: @Sendable () async -> Bool
         fileprivate var ways: WaysBack
@@ -770,7 +772,7 @@ public actor SessionCoordinator {
         }
     }
     public var lastTurnDid: TurnDone {
-        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, asked: turnAsked, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
+        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, program: turnProgram, asked: turnAsked, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
             let isBack = await ways.takeBack(with: dependencies)
             diagnostics?("taken back at a pause=\(isBack)")
             return isBack
@@ -789,7 +791,7 @@ public actor SessionCoordinator {
         return ways
     }
     /// The next request is the rest of the sentence whose beginning `turn` did.
-    public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline, openingBefore) = (turn.steps, turn.baseline, turn.opening) }
+    public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline, openingBefore, turnProgram) = (turn.steps, turn.baseline, turn.opening, turn.program) }
 
     /// An application that a request brought, and what was there before it.
     fileprivate struct Opening {
@@ -3462,6 +3464,7 @@ public actor SessionCoordinator {
             turnJournalBaseline = await dependencies.journal.entries().last?.id
             turnStepsDoneWhileSpeaking = []
             turnLocalSteps = []
+            turnProgram = TurnProgram()
             turnWaysBack = WaysBack(turn: transcript.id, recent: dependencies.recentRequest.moment)
             turnAsked = []
             turnWasOnMoney = false
@@ -3518,6 +3521,8 @@ public actor SessionCoordinator {
             readRequest(as: transcript, generation: generation)
             preparedRoute = nil
             await dependencies.router.cancelSpeculation()
+        } else if !isUnaddressed, !transcript.continuesLastAction {
+            dependencies.recentRequest.note(program: nil, at: timeSource.now())
         }
 
         let isANewRequest = createdItemApplication == nil && turnConversation == nil && whichOne == nil && !transcript.continuesLastAction && !isUnaddressed
@@ -8890,6 +8895,13 @@ public actor SessionCoordinator {
         if case .wait = step.action {} else {
             lastStepOpened = executionResult.openedApplication
             if executionResult.outcome == .success, activeTurnGeneration == generation { turnActionsDone += 1 }
+            if activeTurnGeneration == generation, executionResult.outcome == .success || executionResult.effectApplied {
+                turnProgram.record(
+                    step.action,
+                    resultApp: executionResult.openedApplication,
+                    front: gateContext.focusedApp ?? observationBefore?.metadata?.focusedApp ?? observationBefore?.snapshot.app
+                )
+            }
         }
         executedSteps += 1
         noteTurnLocalProgress(step: step, result: executionResult, frontApplication: gateContext.focusedApp)
@@ -9932,7 +9944,10 @@ public actor SessionCoordinator {
         context.frontApplicationWasCopiedFromByThisRequest = turnCopiedIn.map { Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0) } ?? false
         if case .press = step.action, let front = (metadata?.focusedApp ?? snapshot?.app)?.bundleID, let applicationResolver,
            let name = ConfirmationCategoryPolicy.nameToClose(in: currentRequestText) {
-            context.frontApplicationWasNamedToClose = name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
+            let appWords: Set<String> = ["app", "aplicativo", "programa", "application", "program"]
+            context.frontApplicationWasNamedToClose =
+                name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
+                : appWords.contains(name) ? !KnownApplications.isFileManager(front)
                 : CommandGrammar(appResolver: applicationResolver, system: system).applicationSaidToClose(name)?.bundleID
                     .caseInsensitiveCompare(front) == .orderedSame
         }
@@ -10850,6 +10865,7 @@ public actor SessionCoordinator {
         guard system == .mac, let front, let keys = WindowRequest.placement(of: front, transcript.text, applications: applicationResolver, on: system) else { return }
         turnActionsDone += 1
         turnLocalSteps.append(.press(keys))
+        turnProgram.recordPlacement(in: front)
         turnWaysBack.leavesAWindowPlaced = true
     }
 
@@ -11760,22 +11776,10 @@ public actor SessionCoordinator {
             opened: opening.map { .init(app: $0.app, launchedSince: $0.launchedSince, frontBefore: $0.frontBefore) }, at: timeSource.now())
     }
 
-    /// What "fecha ele" may be of, said next: the one program this request opened, or whose window it placed, when that is all it did.
+    /// What "fecha ele" may be of, said next: the one program every completed step of this turn happened in.
     private func keepProgram(generation: UInt64) {
         guard activeTurnGeneration == generation else { return }
-        var opened = 0
-        // A step of the model counts as done and is none of the local ones: after it, "ele" may be of what it did.
-        let isOnlyThat = !turnLocalSteps.isEmpty && turnActionsDone <= turnLocalSteps.count
-            && turnLocalSteps.allSatisfy { action in
-                switch action {
-                case .openApplication: opened += 1; return true
-                case let .press(keys): return WindowPlace(keys) != nil
-                default: return false
-                }
-            }
-        // A window placed is the one that was in front when the request began: the screen after the key may not be read yet.
-        let app = opened == 0 ? turnFrontBefore : turnOpenedApplication
-        dependencies.recentRequest.note(program: isOnlyThat && opened < 2 ? app : nil, at: timeSource.now())
+        dependencies.recentRequest.note(program: turnProgram.single, at: timeSource.now())
     }
 
     /// "Agora fecha ele", with the program of the request before still in front and nothing open over it: "fecha o <programa>", which is read, and
