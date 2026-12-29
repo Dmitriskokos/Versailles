@@ -245,6 +245,7 @@ public enum OpenMicrophoneFilter {
         var words = CalledByName.words(text)
         while let first = words.first, words.count > 1, leadIns.contains(first) || ["nao", "no", "sim", "yes", "isso"].contains(first) { words.removeFirst() }
         guard let first = words.first else { return false }
+        if isVideoCallScreenQuestion(words) { return true }
         if words.count == 1, vocatives.contains(first) || family.contains(first) { return true }
         if telling.contains(first) {
             let told = words.dropFirst().first { !["pra", "para", "pro", "com", "ao", "a", "o", "to"].contains($0) } ?? ""
@@ -499,7 +500,7 @@ public enum OpenMicrophoneFilter {
     }
 
     /// Questions addressed to the assistant about what it sees or whether it can stop ("você enxerga o que eu estou vendo?",
-    /// "e se eu quiser que você pare?", "can you see my screen?").
+    /// "e se eu quiser que você pare?"). Common video-call lines like "can you see my screen?" or "você vê a tela?" stay room talk.
     private static func asksAboutItself(_ words: [String]) -> Bool {
         guard house.isDisjoint(with: words), family.isDisjoint(with: words), outside.isDisjoint(with: words) else { return false }
         var rest = words[...]
@@ -515,14 +516,14 @@ public enum OpenMicrophoneFilter {
             let softTail: Set<String> = ["agora", "ai", "now", "please", "por", "favor"]
             if let verb = tail.first, stopActions.contains(verb), tail.dropFirst().allSatisfy(softTail.contains) { return true }
         }
-        // Asking whether the assistant can see or read the user's screen.
+        // Asking whether the assistant perceives what the user is seeing ("você enxerga …?", "can you see what I'm seeing?").
         let softEnd: Set<String> = ["agora", "ai", "aqui", "now", "here"]
         while let last = rest.last, softEnd.contains(last) { rest = rest.dropLast() }
         var pt = rest
         if let first = pt.first, ["voce", "vc", "ce", "tu"].contains(first) {
             pt = pt.dropFirst()
             if let aux = pt.first, ["consegue", "pode"].contains(aux) { pt = pt.dropFirst() }
-            if let verb = pt.first, ["enxerga", "enxergar", "ve", "ver", "le", "ler"].contains(verb) {
+            if let verb = pt.first, ["enxerga", "enxergar"].contains(verb) {
                 let target = Array(pt.dropFirst())
                 if [["o", "que", "eu", "estou", "vendo"], ["o", "que", "eu", "to", "vendo"], ["o", "que", "estou", "vendo"], ["o", "que", "to", "vendo"],
                     ["tela"], ["a", "tela"], ["minha", "tela"], ["a", "minha", "tela"], ["essa", "tela"], ["esta", "tela"]].contains(target) {
@@ -535,8 +536,7 @@ public enum OpenMicrophoneFilter {
             en = en.dropFirst(2)
             if let verb = en.first, ["see", "read"].contains(verb) {
                 let target = Array(en.dropFirst())
-                if [["what", "i'm", "seeing"], ["what", "i", "am", "seeing"], ["what", "i", "see"],
-                    ["screen"], ["my", "screen"], ["the", "screen"], ["this", "screen"]].contains(target) {
+                if [["what", "i'm", "seeing"], ["what", "i", "am", "seeing"], ["what", "i", "see"]].contains(target) {
                     return true
                 }
             }
@@ -602,6 +602,26 @@ public enum OpenMicrophoneFilter {
               ["custar", "demorar", "durar", "pesar", "medir", "sair", "ficar", "dar"].contains(words[1]),
               ["quanto", "quanta", "quantos", "quantas"].contains(words.last ?? "") else { return false }
         return house.isDisjoint(with: words) && family.isDisjoint(with: words)
+    }
+
+    /// Common video-call check-ins ("can you see my screen?", "do you see my screen?", "você vê a tela?", "você consegue ver minha tela?"):
+    /// stay room talk when heard without the assistant's name.
+    private static func isVideoCallScreenQuestion(_ words: [String]) -> Bool {
+        let screens: [[String]] = [["tela"], ["a", "tela"], ["minha", "tela"], ["a", "minha", "tela"], ["essa", "tela"], ["esta", "tela"]]
+        var pt = words[...]
+        if let first = pt.first, ["voce", "vc", "ce", "tu"].contains(first) {
+            pt = pt.dropFirst()
+            if let aux = pt.first, ["consegue", "pode"].contains(aux) { pt = pt.dropFirst() }
+            if let verb = pt.first, ["ve", "ver"].contains(verb), screens.contains(Array(pt.dropFirst())) { return true }
+        }
+        var en = words[...]
+        if [["can", "you"], ["could", "you"], ["do", "you"]].contains(where: { en.starts(with: $0) }) {
+            en = en.dropFirst(2)
+            if en.first == "see", [["screen"], ["my", "screen"], ["the", "screen"], ["this", "screen"]].contains(Array(en.dropFirst())) {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - Words

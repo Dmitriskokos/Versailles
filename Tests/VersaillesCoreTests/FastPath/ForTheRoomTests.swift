@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import VersaillesCore
 
@@ -87,9 +88,11 @@ struct ForTheRoomTests {
 
     /// Questions asked to the app itself about what it sees or how to stop it are not room talk.
     @Test("questions asked to the app itself", arguments: [
-        ("você enxerga o que eu estou vendo?", false), ("e se eu quiser que você pare?", false), ("can you see my screen?", false),
-        ("você vê minha tela?", false), ("você enxerga a minha tela?", false), ("e se eu quiser que você cancele?", false),
+        ("você enxerga o que eu estou vendo?", false), ("e se eu quiser que você pare?", false),
+        ("você enxerga a minha tela?", false), ("e se eu quiser que você cancele?", false),
         ("can you see what I'm seeing?", false), ("what if I want you to stop?", false),
+        ("can you see my screen?", true), ("do you see my screen?", true),
+        ("você vê a tela?", true), ("você vê minha tela?", true), ("você consegue ver minha tela?", true),
         ("você enxerga a porta?", true), ("você viu meu casaco?", true), ("e se eu quiser que você feche a porta?", true),
         ("e se eu quiser que você pare de gritar?", true), ("você enxerga o Paulo?", true), ("você enxerga a cozinha?", true),
         ("can you see the door?", true), ("can you see my keys?", true), ("can you see the kids?", true),
@@ -97,6 +100,17 @@ struct ForTheRoomTests {
     ])
     func questionsAboutTheAppItself(_ text: String, _ isTheirs: Bool) {
         #expect(isForTheRoom(text) == isTheirs, "\(text)")
+    }
+
+    @Test("calling the app by name still answers video-call screen questions")
+    func calledByNameAnswersCanYouSeeMyScreen() {
+        let now = Date()
+        let transcript = Transcript(
+            id: UUID(), text: "Versailles, can you see my screen?", isFinal: true, locale: "en-US",
+            confidence: 0.9, startedAt: now, updatedAt: now, providerID: "test")
+        let decision = FastPathEngine(config: .default).evaluate(
+            transcript: transcript, sessionOpen: false, snapshot: nil, lastActionLine: nil)
+        #expect(decision.addressed)
     }
 
     /// A clear computer request followed by a comma and a reason mentioning somebody at home stays a request.
