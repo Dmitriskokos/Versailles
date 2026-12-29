@@ -103,18 +103,6 @@ public enum StopPhrases: Sendable {
     /// Whether `text`, said in silence while a request runs, stops it and asks for nothing else: "cancela isso", "interrompe tudo, por favor",
     /// "espera um pouco", "para o que você está fazendo". "Pausa" is the player's. "Cancela a reunião de amanhã" and "cancela isso e abre o
     /// Notas" are requests.
-    /// Strips leading "não" / "no" (including "não não," or "não, não,") when followed by punctuation,
-    /// so a correction before a stop stays a stop while "não cancela" and "não para de tocar" stay negated verbs.
-    private static func withoutLeadingNo(_ said: LiveSpeechTokens, after start: Int = 0) -> String? {
-        var index = start
-        while index < said.tokens.count, ["nao", "no"].contains(said.tokens[index].word) {
-            guard let end = said.tokens[index...].firstIndex(where: { !["nao", "no"].contains($0.word) }),
-                  said.tokens[end - 1].punctuationAfter else { return nil }
-            index = end
-        }
-        return index == start ? nil : said.text(from: index)
-    }
-
     public static func onlyStopsTheWork(_ text: String, config: FastPathConfig = .default) -> Bool {
         let name = Addressing.lengthOfTheName(TextNormalizer.words(TextNormalizer.normalize(text)), config: config)
         let asked = Courtesy.without(text, name: name, isWhole: true), said = LiveSpeechTokens(asked)
@@ -149,6 +137,19 @@ public enum StopPhrases: Sendable {
         if ["eu", "i"].contains(next), let verb = named.dropFirst().first { return requesting.contains(verb) || notAThing.contains(verb) }
         return !cancelsSomethingElse(["cancela"] + named) && !opensWithAnOrder(Array(named))
     }
+
+    /// Strips leading "não" / "no" (including "não não," or "não, não,") when followed by punctuation,
+    /// so a correction before a stop stays a stop while "não cancela" and "não para de tocar" stay negated verbs.
+    private static func withoutLeadingNo(_ said: LiveSpeechTokens, after start: Int = 0) -> String? {
+        var index = start
+        while index < said.tokens.count, ["nao", "no"].contains(said.tokens[index].word) {
+            guard let end = said.tokens[index...].firstIndex(where: { !["nao", "no"].contains($0.word) }),
+                  said.tokens[end - 1].punctuationAfter else { return nil }
+            index = end
+        }
+        return index == start ? nil : said.text(from: index)
+    }
+
     private static let requesting: Set<String> = ["pedi", "falei", "disse", "mandei", "mudei", "desisti", "asked", "said", "told", "changed", "made"]
     private static let takingBack: Set<String> = [
         "cancela", "cancele", "cancelar", "cancel", "interrompe", "interrompa", "interromper", "interrupt", "aborta", "aborte", "abortar", "abort", "halt",
