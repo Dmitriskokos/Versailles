@@ -395,7 +395,9 @@ extension WindowsSessionAssembly {
                 await requests.handle(event)
             }
             await conversation?.end()
+            let oldLive = called?.live
             called?.live = nil
+            await oldLive?.hasArrived()
         }
         let forwarding = source.map { source in
             Task { [eventBus] in
@@ -421,6 +423,7 @@ extension WindowsSessionAssembly {
         called.answers(.init(pending: { [weak coordinator] in await coordinator?.pendingQuestion },
                              isAnswer: { [weak coordinator] in await coordinator?.isAnswer($0) == true },
                              heard: { [weak coordinator] in await coordinator?.heard($0) }))
+        let live = called.live
         let hearing = Task { [weak self] in
             for await event in called.events {
                 if case let .transcript(words) = event, words.isFinal, called.isConversing, StopPhrases.endsTheConversation(words.text) {
@@ -434,18 +437,19 @@ extension WindowsSessionAssembly {
                     await coordinator.handleAnswer(words, to: question)
                 } else if case let .transcript(words) = event, words.isFinal, called.wasOverAReply(words), StopPhrases.stopsTheAssistant(words.text) {
                     // Said to the voice that was reading, and not to the music that plays.
-                    await coordinator.interrupt(source: .voice, keepsMicrophone: called.isConversing && self?.hearsHere == true)
+                    await coordinator.interrupt(source: .voice, keepsMicrophone: called.isConversing && self?.hearsHere == true, saidAt: words.updatedAt)
                 } else if case let .transcript(words) = event, words.isFinal, StopPhrases.stopsTheAssistant(words.text),
                           await self?.isBetweenRequests(coordinator) == true {
                     // Nothing runs, so there is nothing to stop, and the conversation listens on.
                 } else {
                     await coordinator.handleVoiceEvent(event)
                 }
-                if case let .transcript(words) = event, words.isFinal { await called.live?.handedOver() }
+                if case let .transcript(words) = event, words.isFinal { await called.live?.handedOver(words.id) }
                 // "Para" ends "Which one?" too, with nothing running to stop.
                 if case let .transcript(words) = event, words.isFinal, StopPhrases.stopsTheAssistant(words.text) { await coordinator.dropWhichOne() }
                 self?.stateLock.withLock { self?.voiceState.hearsForTheBar }?(event)
             }
+            await live?.hasArrived()
         }
         stateLock.withLock { voiceState.hearing = hearing }
     }
@@ -567,6 +571,7 @@ extension WindowsSessionAssembly {
 
     /// "Ativar escuta": listens, and goes on listening after each request until it is told otherwise.
     public func startListening() async {
+        noteHandOpened()
         await requests.begins(opensMicrophone: true)
         await listen(conversation: true)
     }
@@ -613,6 +618,7 @@ extension WindowsSessionAssembly {
     /// is false when nobody waits.
     @discardableResult
     public func listenForTheBar(held: Bool = false, inTurn: ((@escaping @Sendable () async -> Void) async -> Bool)? = nil) async -> Bool {
+        noteHandOpened()
         // Now, and not when the session is ready: the person speaks with the key.
         await requests.begins(opensMicrophone: true)
         // A held shortcut already opened it on key down. A plain invocation may still be waiting for the first session.
@@ -730,15 +736,15 @@ extension WindowsSessionAssembly {
 
     /// The bar closed, by hand or by itself: what runs of a sentence still being said stops too, as on the Mac.
     /// The mark of a voice too low dies with the request that set it: no ending carries it to the next one.
-    func closeTheRequest() async {
+    func closeTheRequest(byItself: Bool = false) async {
         stateLock.withLock { voiceState.wasTooLow = false }
         await endListening()
-        await stateLock.withLock { voiceState.called }?.live?.leave()
+        await stateLock.withLock { voiceState.called }?.live?.leave(byItself: byItself)
     }
 
     /// The microphone closes by itself, and the pill says why when there is something to say. Not over what came meanwhile.
     func closeUnused(_ why: String?) async {
-        await closeTheRequest()
+        await closeTheRequest(byItself: true)
         guard let why, await currentSession()?.state == .idle else { return }
         await overlay.show(state: .interrupted, detail: why)
     }
@@ -763,6 +769,7 @@ extension WindowsSessionAssembly {
         if await currentSession()?.state == .listening {
             await stopListening()
         } else {
+            noteHandOpened()
             await requests.begins(opensMicrophone: true)
             if await !listen(cutsARequest: true) { missedWords() }
         }

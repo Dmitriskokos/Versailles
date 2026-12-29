@@ -508,6 +508,8 @@ public actor SessionCoordinator {
     private var activeTurnID: UUID?
     private var activeTurnGeneration: UInt64 = 0
     private var activeTurnTask: Task<Void, Never>?
+    /// When the listening now open began (`beginListening`): a stop older than it is not for what the person says next.
+    private var listeningOpenedAt: Date?
     /// Finals received so far. A held partial still being speculated when one arrives is dropped.
     private var finalTranscriptsReceived = 0
     private var activeTurnClock: TurnClock?
@@ -621,6 +623,7 @@ public actor SessionCoordinator {
     /// segment that bumps the generation, so a concurrent duplicate interrupt observes the
     /// marker before the first interrupt reaches any `await` and publishes exactly once.
     private var lastInterruptedGeneration: UInt64?
+    private var lastInterruption = Date.distantPast
     /// Stops of a request so far: one that came while words were measured drops them.
     private var interruptions = 0 { didSet { measuringShortcuts = 0 } }
     /// Final shortcut requests waiting for their verdict, before they have a turn to interrupt.
@@ -1161,6 +1164,7 @@ public actor SessionCoordinator {
         latestPartialText = nil
 
         let generation = activeTurnGeneration
+        listeningOpenedAt = Date()
         await transition(to: .listening, detail: nil, expectedGeneration: generation)
         await emitTiming(stage: .trigger, detail: "listen")
 
@@ -1432,17 +1436,34 @@ public actor SessionCoordinator {
     ///
     /// `keepsMicrophone`: the person is still holding the shortcut and talking (a stop said in the middle of a held
     /// request). The microphone and the recognizer belong to that hold, so they stay open; only the turn stops.
-    public func interrupt(source: InterruptSource, keepsMicrophone: Bool = false) async {
-        await interrupt(source: source, keepsMicrophone: keepsMicrophone, saying: Self.interruptDetail(for: source))
+    /// `saidAt`: when the words of the stop were said. What was said after them is a new request, however late the stop got here.
+    public func interrupt(source: InterruptSource, keepsMicrophone: Bool = false, saidAt: Date? = nil) async {
+        await interrupt(source: source, keepsMicrophone: keepsMicrophone, saying: Self.interruptDetail(for: source), stop: saidAt ?? Date())
     }
 
     /// The person left: what stops says so, in the words of every other refusal for the screen. `nil`: the screen is not
-    /// known to be locked, as with its display off or the session gone to another computer.
-    public func interrupt(for reason: ScreenOutOfReach?) async {
-        await interrupt(source: .safety, keepsMicrophone: false, saying: reason?.message() ?? ScreenOutOfReach.awayMessage())
+    /// known to be locked, as asleep or with the session gone to another computer.
+    /// `saidAt`: when the person was seen leaving, for the same reason as in ``interrupt(source:keepsMicrophone:saidAt:)``.
+    public func interrupt(for reason: ScreenOutOfReach?, saidAt: Date? = nil) async {
+        await interrupt(source: .safety, keepsMicrophone: false, saying: reason?.message() ?? ScreenOutOfReach.awayMessage(),
+                        stop: saidAt ?? Date())
     }
 
-    private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String) async {
+    /// A hand stop older than the listening now open belongs to what it already stopped; a request reading its sound is never spared.
+    private func isOldHandStopForThisListening(_ source: InterruptSource, stop: Date) -> Bool {
+        let isByHand: Bool = switch source {
+        case .ui, .shortcut, .escapeKey: true
+        case .voice, .text, .userMouse, .userKeyboard, .safety: false
+        }
+        guard isByHand, measuringShortcuts == 0, state == .listening, activeTurnTask == nil, let opened = listeningOpenedAt else { return false }
+        // With the clock turned back, the open time is ahead of now: in doubt, stop.
+        return stop < opened && Date() >= opened
+    }
+
+    private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String, stop: Date) async {
+        if isOldHandStopForThisListening(source, stop: stop) { return }
+        // One more, with nothing begun since the last: it is for what was said until now.
+        if wasStopped { lastInterruption = max(lastInterruption, stop) }
         endVerification()
         interruptions &+= 1
         (isHearingLate, skippedOpenQuestion) = (false, nil)
@@ -1482,6 +1503,7 @@ public actor SessionCoordinator {
         let stoppedGeneration = interruptedGeneration &+ 1
         endVerification()
         lastInterruptedGeneration = activeTurnGeneration
+        lastInterruption = stop
         // A plan drafted for a request that stops here is never used; without waiting for its end.
         pendingPreparedRoute = nil
         turnItemText = nil
@@ -1706,6 +1728,8 @@ public actor SessionCoordinator {
 
     /// What ran last was stopped, and nothing began since: true from the first moment of the stop.
     public var wasStopped: Bool { lastInterruptedGeneration == activeTurnGeneration }
+    /// When that stop was said, or done by the hand. What is said after it is a new request.
+    public var stoppedAt: Date? { wasStopped ? lastInterruption : nil }
 
     /// A request runs (read by tests).
     var hasTurn: Bool { activeTurnTask != nil }
@@ -1726,11 +1750,15 @@ public actor SessionCoordinator {
 
     /// Whether `text` is said to that question. Once it is over, only another answer is: a second yes is no request.
     public func isSaid(_ text: String, to question: UUID) -> Bool {
-        if isUnanswered(question) { return true }
+        isUnanswered(question) || answers(text, to: question)
+    }
+
+    /// Whether `text` says something to that question, and is no other request.
+    public func answers(_ text: String, to question: UUID) -> Bool {
         guard let pending = pendingConfirmation, pending.id == question else {
             return ConfirmationMatcher.isAnswer(text, to: endedQuestion?.id == question ? endedQuestion?.act : nil)
         }
-        return pending.act?.isRefused(by: text) == true || classify(text, to: pending) != .bargeIn
+        return pending.act?.isCorrected(by: text) == true || pending.act?.isRefused(by: text) == true || classify(text, to: pending) != .bargeIn
     }
 
     /// Whether `text` can only be an answer to that question.
@@ -2105,7 +2133,8 @@ public actor SessionCoordinator {
             openQuestion = nil
             await dependencies.eventBus.publish(.transcript(transcript))
             if isInterruptibleState || activeTurnTask != nil {
-                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true)
+                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true,
+                                saidAt: transcript.updatedAt)
             } else if state == .idle {
                 await endRequestWithNothingToDo()
             }
@@ -2255,7 +2284,8 @@ public actor SessionCoordinator {
             (openQuestion, skippedOpenQuestion) = (nil, nil)
             await dependencies.eventBus.publish(.transcript(transcript))
             if isInterruptibleState || activeTurnTask != nil {
-                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true)
+                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true,
+                                saidAt: transcript.updatedAt)
             } else if state == .idle {
                 await endRequestWithNothingToDo()
             }
@@ -9175,7 +9205,8 @@ public actor SessionCoordinator {
                 && named.map { DragByReference.answers(for: $0, on: currentObservation) } != true
         }
         if !Self.isBlock(decision), let refusal = (seenButCut ? StepRefusal.unseenElement(at: step.action) : nil)
-            ?? StepRefusal.check(step.action, target: approvedTarget, application: gateContext.focusedApp) {
+            ?? StepRefusal.check(step.action, target: approvedTarget, application: gateContext.focusedApp,
+                                 on: currentObservation?.snapshot, of: system) {
             let outcome: ActionOutcome = .failed(reason: refusal.reason)
             await dependencies.journal.record(step: step, outcome: outcome, duration: .zero, effectApplied: false)
             await dependencies.eventBus.publish(.stepFinished(step, outcome))
@@ -11679,7 +11710,8 @@ public actor SessionCoordinator {
     /// Waits for it by event (`FrontApplicationWaiting`), then observes again so the gate and the executor
     /// see that app. If it never comes forward, the shortcut is not sent anywhere. Nil when the step may go on.
     private func ensureOpenedApplicationInFront(before step: ActionStep, generation: UInt64) async -> StepFlowResult? {
-        guard step.origin == .fastPath, case let .press(combo) = step.action, combo.targetsFrontApplication,
+        guard step.origin == .fastPath, case let .press(combo) = step.action,
+              combo.targetsFrontApplication(on: currentObservation?.snapshot, of: system),
               let opened = turnOpenedApplication else { return nil }
         if let refusedShortcut, refusedShortcut.step == step.id { return refusedShortcut.result }
         if Self.sameApplication(currentObservation?.metadata?.focusedApp ?? currentObservation?.snapshot.app, opened) {

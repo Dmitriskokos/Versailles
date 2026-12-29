@@ -1157,7 +1157,7 @@ public struct ActionExecutor: Sendable {
 
         // Foreground mode acts in front of the screen so the person can see it. Background mode brings the
         // window forward only when keystrokes or the mouse leave no other way (see `bringTargetToFront`).
-        if style.visibility == .foreground, Self.actsOnTargetApplication(action) {
+        if style.visibility == .foreground, actsOnTargetApplication(action, target: approvedTarget, application: approvedApplication) {
             try await bringTargetToFront(approvedTarget)
         }
 
@@ -1318,7 +1318,7 @@ public struct ActionExecutor: Sendable {
             await tracker.markEffectApplied()
 
         // One that deletes an item goes only to that item, whatever the key: on Windows it may be Ctrl+D.
-        case let .press(combo) where combo.targetsFrontApplication && deletedItem == nil:
+        case let .press(combo) where targetsFrontApplication(combo, target: approvedTarget, application: approvedApplication) && deletedItem == nil:
             guard let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
             }
@@ -1511,13 +1511,20 @@ public struct ActionExecutor: Sendable {
     }
 
     /// Whether the action is carried out on the application the approved element belongs to.
-    private static func actsOnTargetApplication(_ action: Action) -> Bool {
+    private func actsOnTargetApplication(_ action: Action, target: ScreenElement?, application: AppRef?) -> Bool {
         switch action {
         case .openApplication, .openURL, .activate, .wait: false
         // A shortcut goes to the application that was in front, which brings itself forward if needed.
-        case let .press(combo): !combo.targetsFrontApplication
+        case let .press(combo): !targetsFrontApplication(combo, target: target, application: application)
         default: true
         }
+    }
+
+    /// A deleting key is not a shortcut of the application in front where it would delete what it lands on.
+    private func targetsFrontApplication(_ combo: KeyCombo, target: ScreenElement?, application: AppRef?) -> Bool {
+        let app = application ?? target?.app
+        let isWebPage = target?.rawRole == "AXWebArea" || KnownApplications.isBrowser(app?.bundleID, on: system)
+        return combo.targetsFrontApplication(landingOn: target, in: app, isWebPage: isWebPage, of: system)
     }
 
     // MARK: Front application and visible pointer

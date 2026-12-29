@@ -248,6 +248,13 @@ struct ChainedStepsTests {
         #expect(AfterStep.needsNoElement(.press(combo("n", [.command])), on: .windows))
     }
 
+    @Test("Zoom out waits as any shortcut, not as a key that deletes", arguments: [HostSystem.windows, .linux])
+    func zoomOutAfterStep(_ system: HostSystem) {
+        let zoom = Action.press(combo("minus", [.command]))
+        #expect(AfterStep.goesToTheFocus(zoom, on: system))
+        #expect(AfterStep.needsNoElement(zoom, on: system))
+    }
+
     @Test func whichNextStepsNeedNoElement() {
         #expect(AfterStep.needsNoElement(.press(combo("n", [.command]))))
         #expect(AfterStep.needsNoElement(.press(combo("q", [.command]))))

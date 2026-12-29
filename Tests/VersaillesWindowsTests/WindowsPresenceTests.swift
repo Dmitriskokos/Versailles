@@ -34,7 +34,11 @@ struct WindowsPresenceTests {
 
         @MainActor func lock() {
             facts.locked = true
-            for sink in sinks { sink(.screenLocked) }
+            send(.screenLocked)
+        }
+
+        @MainActor func send(_ signal: SessionPresence.Signal) {
+            for sink in sinks { sink(signal) }
         }
 
         @MainActor func unlock() {
@@ -53,6 +57,60 @@ struct WindowsPresenceTests {
         }
         func route(transcript: Transcript, context: RoutingContext, preparedRoute: PreparedRoute?) async throws -> TurnRoute {
             .local(steps: [step])
+        }
+    }
+
+    /// The request it is given goes on until it is let go, or stopped.
+    private actor HeldRouter: TurnRouter {
+        private(set) var asked: [String] = []
+        private(set) var stopped: [String] = []
+        private var isHeld = true
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private var askedWaiters: [CheckedContinuation<Void, Never>] = []
+        private var stoppedWaiters: [CheckedContinuation<Void, Never>] = []
+
+        func waitUntilAsked() async {
+            guard asked.isEmpty else { return }
+            await withCheckedContinuation { askedWaiters.append($0) }
+        }
+
+        func waitUntilStopped() async {
+            guard stopped.isEmpty else { return }
+            await withCheckedContinuation { stoppedWaiters.append($0) }
+        }
+
+        func letGo() {
+            isHeld = false
+            let pending = waiters
+            waiters = []
+            for waiter in pending { waiter.resume() }
+        }
+
+        func route(transcript: Transcript, context: RoutingContext) async throws -> TurnRoute {
+            asked.append(transcript.text)
+            let pendingAsked = askedWaiters
+            askedWaiters = []
+            for waiter in pendingAsked { waiter.resume() }
+            if isHeld {
+                do {
+                    try await withTaskCancellationHandler {
+                        await withCheckedContinuation { continuation in
+                            guard isHeld else { continuation.resume(); return }
+                            waiters.append(continuation)
+                        }
+                        try Task.checkCancellation()
+                    } onCancel: {
+                        Task { await self.letGo() }
+                    }
+                } catch {
+                    stopped.append(transcript.text)
+                    let pendingStopped = stoppedWaiters
+                    stoppedWaiters = []
+                    for waiter in pendingStopped { waiter.resume() }
+                    throw error
+                }
+            }
+            return .local(steps: [])
         }
     }
 
@@ -184,6 +242,80 @@ struct WindowsPresenceTests {
         #expect(await assembly.confirmSessionPresent() == true)
     }
 
+    /// The person may be right there, waiting for it: only a lock, sleep or another user stop what was asked, and empty the line.
+    @Test(arguments: [SessionPresence.Signal.screenLocked, .willSleep, .sessionResigned], [false, true])
+    func onlyThePersonLeavingStopsWhatWasAsked(gone: SessionPresence.Signal, withTheDisplayOff: Bool) async throws {
+        let harness = PresenceHarness(), router = HeldRouter()
+        let assembly = WindowsSessionAssembly(
+            secrets: InMemorySecretStore(),
+            configurationStore: ConfigurationStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString)),
+            microphone: WindowsAudioInput(device: FakeWindowsMicrophone().opened), voicesFolder: folderWithNoVoices(), presence: { harness.makePresence() })
+        var hooks = WindowsSessionAssembly.TestHooks()
+        (hooks.router, hooks.observer, hooks.executor) = (router, NotepadInFront(), HandsThatOnlyCount())
+        assembly.use(hooks)
+        await assembly.start()
+        await assembly.ensureSession()
+        let live = try #require(assembly.voiceState.called?.live)
+        assembly.recentRequest.conversation.note(.init(said: "quanto é 20 vezes 30", outcome: .answered("600"), thread: .sum(.init(value: 600))), at: .now)
+        let now = Date()
+        let requests = ["abre a pintura", "abre as fotos"].map {
+            LiveSpeechRequest(kind: .finalTurn(Transcript(id: Foundation.UUID(), text: $0, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                          providerID: "teste")), detail: $0, clause: .other)
+        }
+        await MainActor.run { live.live.enqueue(requests) }
+        await router.waitUntilAsked()
+
+        if withTheDisplayOff {
+            await MainActor.run { harness.send(.displayOff) }
+            #expect(await assembly.confirmSessionPresent())
+            #expect(!assembly.recentRequest.conversation.exchanges().isEmpty)
+            #expect(await router.stopped.isEmpty)
+            #expect(await MainActor.run { live.live.hasOneWaiting })
+        }
+        await MainActor.run { harness.send(gone) }
+        #expect(await assembly.confirmSessionPresent() == false)
+        await router.waitUntilStopped()
+        await live.live.queueTask?.value
+        #expect(await router.asked == ["abre a pintura"], "what waited for it never begins")
+        #expect(assembly.recentRequest.conversation.exchanges().isEmpty)
+        await assembly.stop()
+    }
+
+    /// The person leaving reaches the request without waiting for the screen's thread.
+    @Test(.timeLimit(.minutes(1))) func thePersonLeavingReachesTheRequestWithoutWaitingForTheScreen() async throws {
+        let harness = PresenceHarness(), router = HeldRouter()
+        let assembly = WindowsSessionAssembly(
+            secrets: InMemorySecretStore(),
+            configurationStore: ConfigurationStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString)),
+            microphone: WindowsAudioInput(device: FakeWindowsMicrophone().opened), voicesFolder: folderWithNoVoices(), presence: { harness.makePresence() })
+        var hooks = WindowsSessionAssembly.TestHooks()
+        (hooks.router, hooks.observer, hooks.executor) = (router, NotepadInFront(), HandsThatOnlyCount())
+        assembly.use(hooks)
+        await assembly.start()
+        await assembly.ensureSession()
+        let live = try #require(assembly.voiceState.called?.live)
+        let now = Date()
+        await MainActor.run {
+            live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(Transcript(id: Foundation.UUID(), text: "abre a pintura", isFinal: true, locale: "pt-BR",
+                                                                             startedAt: now, updatedAt: now, providerID: "teste")),
+                                                 detail: "abre a pintura", clause: .other)])
+        }
+        await router.waitUntilAsked()
+        let queued = await MainActor.run { live.live.queueTask }
+        await MainActor.run {
+            let stopped = DispatchSemaphore(value: 0)
+            Task.detached {
+                while await router.stopped.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+                stopped.signal()
+            }
+            harness.lock()
+            #expect(stopped.wait(timeout: .now() + 3) == .success, "the request was not stopped while the screen was busy")
+        }
+        await queued?.value
+        #expect(await router.stopped == ["abre a pintura"])
+        await assembly.stop()
+    }
+
     /// Turned on or off, the listening for the name takes nothing from the session, and hears of the lock itself.
     @Test(arguments: [true, false]) @MainActor func theListeningForTheNameHasItsOwnPresence(_ isOn: Bool) async throws {
         let harness = PresenceHarness()
@@ -207,6 +339,49 @@ struct WindowsPresenceTests {
         #expect(!assembly.presenceForWake.isPresent)
         #expect(await assembly.confirmSessionPresent() == false)
         await assembly.stop()
+    }
+
+    /// With only the display off, the wake microphone closes and no new wake listening opens, while the session stays present.
+    @Test @MainActor func displayOffClosesWakeAndOpensNoNewListening() async {
+        let settings = WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"])
+        let openHarness = PresenceHarness()
+        let openAssembly = WindowsSessionAssembly(
+            secrets: InMemorySecretStore(),
+            microphone: AgentTestAudioInput(recording: AgentTestWAV(samples: [Int16](repeating: 0, count: 1_600))),
+            voicesFolder: folderWithNoVoices(),
+            presence: { openHarness.makePresence() }
+        )
+        var hooks = WindowsSessionAssembly.TestHooks()
+        hooks.recognizer = WindowsParakeetProvider(hear: { _ in "" }, reserve: nil)
+        openAssembly.use(hooks)
+        openAssembly.applyWakeNow(settings)
+        await openAssembly.start()
+        await pollWhile { !openAssembly.presenceForWake.isObserving || !openAssembly.tail.isKept }
+        #expect(openAssembly.tail.isKept)
+
+        openHarness.send(.displayOff)
+        #expect(!openAssembly.presenceForWake.isPresent)
+        await pollWhile { openAssembly.tail.isKept }
+        #expect(!openAssembly.tail.isKept)
+        #expect(await openAssembly.confirmSessionPresent())
+        await openAssembly.stop()
+
+        let darkHarness = PresenceHarness()
+        darkHarness.facts = .init(locked: false, onScreen: true, displayAsleep: true)
+        let darkAssembly = WindowsSessionAssembly(
+            secrets: InMemorySecretStore(),
+            microphone: AgentTestAudioInput(recording: AgentTestWAV(samples: [Int16](repeating: 0, count: 1_600))),
+            voicesFolder: folderWithNoVoices(),
+            presence: { darkHarness.makePresence() }
+        )
+        darkAssembly.use(hooks)
+        darkAssembly.applyWakeNow(settings)
+        await darkAssembly.start()
+        await pollWhile { !darkAssembly.presenceForWake.isObserving }
+        #expect(!darkAssembly.presenceForWake.isPresent)
+        #expect(!darkAssembly.tail.isKept)
+        #expect(await darkAssembly.confirmSessionPresent())
+        await darkAssembly.stop()
     }
 
     /// Off, and only then: another name, or the same settings again, take nothing from the conversation.

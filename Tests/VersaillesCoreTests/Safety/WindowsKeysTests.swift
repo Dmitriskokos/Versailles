@@ -143,6 +143,23 @@ struct WindowsKeysTests {
         }
     }
 
+    @Test("What may delete is known before the screen is read")
+    func mayDelete() throws {
+        for system in HostSystem.allCases {
+            #expect(try Desk.key("delete").mayDelete(on: system))
+            #expect(try Desk.key("forward-delete").mayDelete(on: system))
+            #expect(try Desk.key("cmd+delete").mayDelete(on: system))
+            let offTheMac = system != .mac
+            for line in ["ctrl+d", "cmd+d"] {
+                #expect(try Desk.key(line).mayDelete(on: system) == offTheMac, "\(line) \(system)")
+            }
+            for line in ["ctrl+minus", "cmd+minus"] {
+                #expect(try !Desk.key(line).mayDelete(on: system), "\(line) \(system)")
+            }
+            #expect(try !Desk.key("cmd+w").mayDelete(on: system))
+        }
+    }
+
     @Test("Ctrl+- takes away the lines chosen in a spreadsheet, and only makes the rest smaller")
     func controlMinus() throws {
         for (app, role, does, verdict) in [

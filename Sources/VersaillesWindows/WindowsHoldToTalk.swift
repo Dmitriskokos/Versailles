@@ -62,6 +62,8 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
     private var waiting: Task<Void, Never>?
     /// Pressed again meanwhile: that request is stopped, and what is said listens only after that.
     private var stopping: Task<Void, Never>?
+    /// It was this shortcut that stopped it, to be heard. Any other stop is for what waits too.
+    private var clearedTheWay = false
     /// `microphone.holdDrops` when the current hold began, so a lock-screen drop ends any wait that outlived it.
     private var holdDrops: UInt64 = 0
     private var lastKey: UInt64 = 0
@@ -101,10 +103,12 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
                     waiting?.cancel()
                     waiting = nil
                     stopping = nil
+                    clearedTheWay = false
                     hold.closed()
                 }
                 // It stops the request, as a press always does. What was said before keeps its place, and this goes on with it.
                 if waiting != nil, hold.pressInLine(at: now) {
+                    clearedTheWay = true
                     let before = stopping
                     stopping = Task { [stopsTheRequest] in
                         await before?.value
@@ -174,7 +178,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
         // Together: a key that comes as `turn` begins finds it already.
         let task = lock.withLock {
             let task = Task { await turn() }
-            waiting = task
+            (waiting, clearedTheWay) = (task, false)
             return task
         }
         _ = goesOnWaiting()
@@ -192,6 +196,9 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
             await stopping.value
         }
     }
+
+    /// `wasStopped`: the request it waited for did not come to its end. Who stops it wants everything quiet, unless it was to be heard.
+    func isStillWanted(wasStopped: Bool) -> Bool { !wasStopped || lock.withLock { clearedTheWay } }
 
     /// A question came up: the shortcut is needed for the answer, which is never what was said before it. True: something was said, and
     /// nobody will hear it any more.

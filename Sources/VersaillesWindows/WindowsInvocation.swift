@@ -121,8 +121,13 @@ public final class WindowsInvocation: @unchecked Sendable {
             host.showInvocation(focusVoice: true)
             onShortcut { [self] in
                 guard let keys else { return }
-                let listens = await assembly.listenForTheBar(held: true, inTurn: {
-                    if await keys.waits(for: $0) { return true }
+                let listens = await assembly.listenForTheBar(held: true, inTurn: { [assembly] in
+                    // One that was stopped before this began, and is still ending, says nothing of what is said now.
+                    let before = await assembly.currentSession()?.wasStopped == true
+                    if await keys.waits(for: $0) {
+                        let isStopped = await assembly.currentSession()?.wasStopped == true
+                        return keys.isStillWanted(wasStopped: isStopped && !before)
+                    }
                     // Still said, and there is no waiting for its turn: the request asks something, or it was too long.
                     if keys.isSpeaking { self.missedWords() }
                     return false
