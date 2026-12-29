@@ -9366,7 +9366,7 @@ public actor SessionCoordinator {
             let stepExecutor = dependencies.executor
             let stepDrop = approvedDropTarget
             let stepApp = step.expectedApplication ?? gateContext.focusedApp
-            let stepOpenURLWith = urlApplication(for: step)
+            let stepOpenURLWith = urlApplication(for: step, focused: gateContext.focusedApp)
             let stepScrollPoint = scroll?.point
             let isLastClick = reobserveAfter && afterwards.endsTheRequest && AfterStep.isClick(step.action)
             return await personIntervention.runStep(revision: stepRevision) {
@@ -11132,10 +11132,14 @@ public actor SessionCoordinator {
 
     /// The request's own local `open-url` right after its own opening ("open <app>, go to <site>…")
     /// goes to the app it opened, which the platform uses only when that app opens such URLs (a browser).
+    /// With no browser named, it goes to the frontmost app when that is a browser; otherwise the system default.
     /// Every other `open-url`, the planner's included, keeps its default handler.
-    private func urlApplication(for step: ActionStep) -> AppRef? {
+    private func urlApplication(for step: ActionStep, focused: AppRef? = nil) -> AppRef? {
         guard step.origin == .fastPath, case .openURL = step.action else { return nil }
-        return turnOpenedApplication
+        if let opened = turnOpenedApplication { return opened }
+        guard let front = focused ?? currentObservation?.metadata?.focusedApp ?? currentObservation?.snapshot.app,
+              KnownApplications.isBrowser(front.bundleID, on: system) else { return nil }
+        return front
     }
 
     /// The journal's reason for a step kept from writing into the item already open (M8).

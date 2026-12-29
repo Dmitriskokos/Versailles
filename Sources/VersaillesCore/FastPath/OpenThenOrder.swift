@@ -16,7 +16,7 @@ extension FastPathEngine {
             guard case let .local(folder)? = grammar.folderNamed(rest: (saysFolder ? [] : ["pasta"]) + words[place]) else { return nil }
             return folder
         }
-        guard KnownApplications.isBrowser(app) else { return nil }
+        guard KnownApplications.isBrowser(app, on: system) else { return nil }
         if let place {
             let object = OriginalAlignment(words: words, original: rest).originalText(wordRange: place)
             guard case let .local(actions) = grammar.parse(
