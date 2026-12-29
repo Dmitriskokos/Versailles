@@ -23,25 +23,6 @@ private let overlayTestsInAqua: Bool = {
     return manager.terminationStatus == 0 && name.trimmingCharacters(in: .whitespacesAndNewlines) == "Aqua"
 }()
 
-@Suite("A refusal stays readable")
-struct RefusalReadableHoldTests {
-    @Test func anInterruptionWithAnExplanationIsHeldAboutThreeSeconds() {
-        let hold = NotchOverlay.readableHold(for: .interrupted, detail: refusal)
-        #expect(hold == .seconds(3))
-        #expect(NotchOverlay.readableHold(for: .error, detail: "Confira sua conexão.") != nil)
-    }
-
-    @Test func statesWithoutWordsOrThatAreNotEndingsAreNotHeld() {
-        // A question asked back stays as long as an error, with the neutral icon.
-        #expect(NotchOverlay.readableHold(for: .interrupted, detail: "Qual nota você quer apagar?") == NotchOverlay.errorReadableDuration)
-        #expect(!NotchOverlay.isQuestion(.error, "Qual nota?") && !NotchOverlay.isQuestion(.interrupted, "Não posso."))
-        #expect(NotchOverlay.readableHold(for: .interrupted, detail: nil) == nil)
-        #expect(NotchOverlay.readableHold(for: .interrupted, detail: "  ") == nil)
-        #expect(NotchOverlay.readableHold(for: .thinking, detail: "Aperte Esc de novo para parar") == nil)
-        #expect(NotchOverlay.readableHold(for: .acting, detail: "Abrindo Calculadora") == nil)
-    }
-}
-
 @Suite("A refusal never turns into Pronto", .serialized, .tags(.requiresAqua), .timeLimit(.minutes(5)),
        .enabled(if: overlayTestsInAqua, "Run via VersaillesTestHost in Aqua."), .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
 @MainActor

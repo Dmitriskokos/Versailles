@@ -150,6 +150,14 @@ struct ParakeetOnboardingTests {
         #expect(noANEMacOS26.options.first { $0.option == .parakeetLocal }?.isAvailableNow == false)
         #expect(noANEMacOS26.options.first { $0.option == .parakeetLocal }?.badge == "indisponível")
 
+        let intelPt = SpeechRecommendation.recommend(
+            for: hardware(chip: "Intel i7", arch: "x86_64", hasNeuralEngine: false, major: 15, minor: 4),
+            locale: .ptBR
+        )
+        #expect(intelPt.recommended == .cloudBYOK)
+        #expect(intelPt.options.first { $0.option == .appleSpeech }?.isAvailableNow == false)
+        #expect(intelPt.options.first { $0.option == .parakeetLocal }?.isAvailableNow == false)
+
         let intel = SpeechRecommendation.recommend(
             for: hardware(chip: "Intel i7", arch: "x86_64", hasNeuralEngine: false, major: 15, minor: 4),
             locale: .en
@@ -192,6 +200,7 @@ struct ParakeetOnboardingTests {
         let parakeet8 = eightGB.options.first { $0.option == .parakeetLocal }
         #expect(parakeet8?.isAvailableNow == true)
         #expect(parakeet8?.isRecommended == false)
+        #expect(parakeet8?.badge == nil)
         #expect(parakeet8?.note?.contains("1.3 GB") == true)
         #expect(parakeet8?.note?.contains("compact") == false)
 
