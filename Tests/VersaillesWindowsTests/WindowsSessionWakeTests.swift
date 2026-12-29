@@ -46,7 +46,7 @@ struct WindowsSessionWakeTests {
             return false
         }
         let state = try #require(listening, "the listening for the name did not come back")
-        #expect(state == .followUp || state == .dormant, "the listening for the name did not come back: \(state)")
+        expectTheListeningCameBack(state, "the listening for the name did not come back")
         await assembly.stop()
     }
 
@@ -181,9 +181,16 @@ struct WindowsSessionWakeTests {
             // Without a previous window, requestDismissed only leaves the listener dormant.
             #expect(state == .dormant)
         } else {
-            #expect(state == .followUp || state == .dormant, "after a request the listening did not come back: \(state)")
+            expectTheListeningCameBack(state, "after a request the listening did not come back")
         }
         await assembly.stop()
+    }
+
+    private func expectTheListeningCameBack(_ state: WakeListeningState, _ message: String) {
+        switch state {
+        case .followUp, .dormant: break
+        default: Issue.record("\(message): \(state)")
+        }
     }
 
     @MainActor private func makeAssembly(_ microphone: AgentTestAudioInput, overlay: (any Overlay)? = nil) -> WindowsSessionAssembly {
