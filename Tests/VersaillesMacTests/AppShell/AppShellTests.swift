@@ -3122,6 +3122,7 @@ struct SilentPermissionRequestTests {
         defer { fixture.clean() }
         await fixture.model.request(.microphone)
         #expect(fixture.permissions.recordedOpenedSettings().isEmpty)
+        #expect(fixture.permissions.recordedRequests() == [.microphone])
     }
 
     @Test func theLineFollowsTheSystemLanguage() {

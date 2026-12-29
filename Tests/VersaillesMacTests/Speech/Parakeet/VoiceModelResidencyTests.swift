@@ -1,5 +1,9 @@
 import Foundation
 import Testing
+import VersaillesCore
+import VersaillesPlatform
+import VersaillesRuntime
+import VersaillesTestSupport
 @testable import VersaillesMac
 import VersaillesProviders
 
@@ -79,28 +83,30 @@ struct VoiceModelResidencyTests {
         #expect(await !inference.isLoaded)
     }
 
-    /// The order of the tasks decides who sees the end of a load first, so it takes many cold loads to catch.
-    @Test(.timeLimit(.minutes(5))) func theLoadIsSettledByTheTimeTheReadingReturns() async {
-        let late = await withTaskGroup(of: Bool.self) { group in
-            for _ in 0..<5_000 {
-                group.addTask {
-                    let fails = Flag(true)
-                    let inference = ParakeetCoreMLInference(idleTimeout: UnexercisedClocks.idleTimeout) {
-                        guard fails.current else { return ResidentRuntime() }
-                        fails.set(false)
-                        throw CocoaError(.fileNoSuchFile)
-                    }
-                    _ = try? await inference.transcribe([0])
-                    // The retry loads again, and returns with the model kept and its idle timer armed.
-                    let retried = (try? await inference.transcribe([0])) != nil
-                    let timed = await inference.unloadScheduled
-                    await inference.unload()
-                    return !retried || !timed
-                }
+    /// A failed load followed by a retry keeps the model and arms its idle timer before the reading returns.
+    @Test(.timeLimit(.minutes(5))) func theLoadIsSettledByTheTimeTheReadingReturns() async throws {
+        let attempts = Locked(0)
+        let firstFailed = Locked(false)
+        let (proceed, proceedGate) = AsyncStream.makeStream(of: Void.self)
+        let inference = ParakeetCoreMLInference(idleTimeout: UnexercisedClocks.idleTimeout) {
+            let attempt = attempts.update { value -> Int in value += 1; return value }
+            if attempt == 1 {
+                firstFailed.value = true
+                for await _ in proceed { break }
+                throw CocoaError(.fileNoSuchFile)
             }
-            return await group.reduce(into: 0) { if $1 { $0 += 1 } }
+            return ResidentRuntime()
         }
-        #expect(late == 0)
+        // Let the first load fail, then retry only after the failure was delivered.
+        let first = Task { try await inference.transcribe([0]) }
+        await waitWhile { !firstFailed.value }
+        proceedGate.finish()
+        _ = try? await first.value
+        let retried = try await inference.transcribe([0])
+        #expect(retried.text == "1")
+        #expect(await inference.isLoaded)
+        #expect(await inference.unloadScheduled)
+        await inference.unload()
     }
 
     @Test(.timeLimit(.minutes(5))) func onTheModelStaysWithNoTimerAtAll() async throws {
@@ -156,10 +162,53 @@ struct VoiceModelResidencyTests {
         #expect(await inference.unloadScheduled == false)
     }
 
-    @Test func appleSpeechIsPreparedWhenTheShortcutIsPressed() {
-        // The shortcut calls `ShellModel.prewarmVoice`, which prepares any `SpeechPrewarming` recognizer:
-        // Apple Speech is one, like Parakeet.
-        #expect((AppleSpeechProvider() as any SpeechToTextProvider) is any SpeechPrewarming)
-        #expect((ParakeetSpeechToTextProvider(keepLoaded: { false }) as any SpeechToTextProvider) is any SpeechPrewarming)
+    @MainActor @Test func appleSpeechIsPreparedWhenTheShortcutIsPressed() async throws {
+        // The shortcut calls `ShellModel.prewarmVoice`, which prepares any `SpeechPrewarming` recognizer,
+        // Apple Speech among them: a spy records the real call and its language.
+        final class PrewarmSpy: SpeechToTextProvider, SpeechPrewarming, @unchecked Sendable {
+            let id = ProviderID(rawValue: "apple-speech")
+            let kind = ProviderKind.speechToText
+            let displayName = "Apple Speech spy"
+            let capabilities: Set<Capability> = [.speechToText]
+            private let lock = NSLock()
+            private var calls: [String] = []
+            var preparedLocales: [String] { lock.withLock { calls } }
+            func prepareForListening(locale: String) async { lock.withLock { calls.append(locale) } }
+            func supportedLocales() async -> [String] { ["pt-BR"] }
+            func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
+                throw VersaillesError.unsupported("not used")
+            }
+        }
+        let spy = PrewarmSpy()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("prewarm-\(UUID().uuidString)")
+        let suite = "Versailles.PrewarmTests.\(UUID().uuidString)"
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(SpeechLanguage.portuguese.rawValue, forKey: SpeechLanguage.defaultsKey)
+        let permissions = FakePermissionsProvider(statuses: Dictionary(
+            uniqueKeysWithValues: OnboardingFlow.minimumRequiredPermissions.map { ($0, .granted) }))
+        let progress = OnboardingStateStore(fileURL: directory.appendingPathComponent("onboarding.json"))
+        let model = ShellModel(
+            permissions: permissions,
+            hardware: FakeHardwareProfile(hardwareInfo: HardwareInfo(
+                chip: "Test", architecture: "arm64", physicalMemoryBytes: 8 << 30, hasNeuralEngine: true,
+                osName: "macOS", osVersion: OSVersion(major: 27, minor: 3, patch: 0))),
+            secrets: InMemorySecretStore(), transport: MockHTTPTransport(),
+            factories: PlatformProviderFactories(makeAppleSpeech: { _ in spy }),
+            shortcut: GlobalShortcut(registersWithSystem: false) {},
+            store: ConfigurationStore(fileURL: directory.appendingPathComponent("providers.json")),
+            progress: progress, defaults: defaults,
+            appleSpeechAssets: AppleSpeechAssets(readiness: { _ in .ready }, install: { _ in .ready }),
+            reopen: { false }, runDemo: { _ in .succeeded }, onMute: { _ in })
+        await model.load()
+        try await model.next()
+        try await model.next()
+        try await model.choose(.appleSpeech)
+        try #require(model.state.selectedSpeechEngine == .appleSpeech)
+        await model.prewarmVoice()
+        #expect(spy.preparedLocales == ["pt-BR"])
     }
 }

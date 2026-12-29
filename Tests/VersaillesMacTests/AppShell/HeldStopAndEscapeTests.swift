@@ -490,6 +490,17 @@ struct HeldStopAndEscapeTests {
         // The new note waited for Notes in front and gave up: it and every clause after it go to the final turn,
         // so the turn queued behind it must not also run now.
         #expect(await f.coordinator.started == ["abre as notas"])
+        f.controller.endHold(.talk)
+        f.voice.emit(.transcript(transcript("Abre as notas, crie uma nova nota, take me to X, rola.", final: true)))
+        f.voice.emit(.endpointReached)
+        await pollWhile { await f.coordinator.started.count < 2 }
+        await settle()
+        let started = await f.coordinator.started
+        #expect(started.count == 2, "\(started)")
+        let final = started.last ?? ""
+        let clauses = ["crie uma nova nota", "take me to X", "rola"]
+        let positions = clauses.compactMap { final.lowercased().range(of: $0.lowercased())?.lowerBound }
+        #expect(positions.count == clauses.count && positions == positions.sorted(), "the final turn has the queued clauses in order: \(final)")
         await f.controller.shutdown()
     }
 }

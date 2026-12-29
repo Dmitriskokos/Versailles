@@ -10,6 +10,7 @@ import VersaillesRuntime
 struct ConfirmationSettingsViewSnapshotTests {
     @Test func rendersFourLinesInLightAndDark() throws {
         let folder = ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_SNAPSHOTS"]
+        var rendered: [(scheme: ColorScheme, png: Data)] = []
         for scheme in [ColorScheme.light, .dark] {
             let view = ConfirmationSettingsView(locale: .ptBR, store: InMemoryConfirmationPreferencesStore())
                 .buttonStyle(SetupButtonStyle())
@@ -23,10 +24,14 @@ struct ConfirmationSettingsViewSnapshotTests {
             renderer.scale = 2
             let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
             #expect(bitmap.pixelsWide == 2 * (548 + 48))
+            #expect(bitmap.pixelsHigh >= 2 * 300, "the four lines and the rest of the page are drawn, not an empty view")
+            let png = try #require(bitmap.representation(using: .png, properties: [:]))
+            rendered.append((scheme, png))
             if let folder {
                 let url = URL(fileURLWithPath: folder).appendingPathComponent("confirmations-\(scheme).png")
-                try #require(bitmap.representation(using: .png, properties: [:])).write(to: url)
+                try png.write(to: url)
             }
         }
+        #expect(rendered.count == 2 && rendered[0].png != rendered[1].png, "light and dark are not the same picture")
     }
 }
