@@ -99,6 +99,17 @@ struct ReplacingFieldTextTests {
         ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "coloca 14", true),
         ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "mais 2 pontos, deixa 14", true),
         ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "aumenta para 14", true),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "4", "coloca mais 4", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "4", "põe mais 4", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "4", "escreve mais 4", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "4", "bota mais 4", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "4", "põe 4 a mais", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "4", "put 4 more", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "4", "write 4 more", false),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "troca para 14 depois do que eu falei", true),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "o resto fica 12, muda para 14", true),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "continua 12 mas troca para 14", true),
+        ("Tamanho da fonte", .textField, "AXTextField", "12", "14", "põe 14 em vez de mais 4", true),
     ])
     func shortNumericFieldIsReplacedInTheLoop(
         system: HostSystem,
