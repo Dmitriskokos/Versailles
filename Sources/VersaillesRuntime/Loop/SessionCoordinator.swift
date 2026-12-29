@@ -125,8 +125,9 @@ public actor SessionCoordinator {
     public struct Dependencies: Sendable {
         public var controls: SystemControls
         public var router: any TurnRouter
-        /// Whether the `claude` program is on this computer, answered at once (`ClaudeName`; the app is asked of the resolver).
-        public var claudeIsHere: @Sendable () -> Bool = { false }
+        /// Whether the `claude` program is on this computer, in the usual folders or in the person's shell PATH (`ClaudeName`; the app
+        /// is asked of the resolver).
+        public var claudeIsHere: @Sendable () async -> Bool = { false }
         public var gate: any StepGate
         public var executor: any StepExecutor
         public var observer: any Observer
@@ -1826,7 +1827,7 @@ public actor SessionCoordinator {
         if !transcript.isFinal {
             // The draft starts from the words the final will be read as.
             let isAnswer = pendingConfirmation != nil || openQuestion != nil
-            await handlePartialTranscript(isAnswer ? transcript : FastPathEngine(appResolver: applicationResolver).asAnOrder(FastPathEngine().restored(commandWords(transcript))))
+            await handlePartialTranscript(isAnswer ? transcript : FastPathEngine(appResolver: applicationResolver).asAnOrder(FastPathEngine().restored(await commandWords(transcript))))
             return
         }
 
@@ -2094,7 +2095,7 @@ public actor SessionCoordinator {
 
         // "Resumo que está escrito aqui": from here on, the model and the safety gate read it as it was said. The answer to a
         // question stays as it was heard.
-        let said = continuedQuestion == nil && whichOne == nil ? commandWords(rightAfter(transcript)) : transcript
+        let said = continuedQuestion == nil && whichOne == nil ? await commandWords(rightAfter(transcript)) : transcript
         // Nor is an order read into words that nobody knows whom they are for.
         let goesOn = isUnaddressed || continuedQuestion == nil && !pausesPlayer && whichOne == nil
             && dependencies.recentRequest.conversation.mayAnswer(transcript.text, locale: transcript.locale, now: timeSource.now())
@@ -2296,15 +2297,23 @@ public actor SessionCoordinator {
 
     /// The words of a command a recognizer wrote as others that sound the same (`ClaudeName`, `EnterKey`). Not what was typed,
     /// nor what may be the loudspeaker's. Claude's name only where Claude is, and no application is called "cloud".
-    private func commandWords(_ transcript: Transcript) -> Transcript {
+    private func commandWords(_ transcript: Transcript) async -> Transcript {
         guard transcript.origin != .typed, transcript.origin.isDeliberate || !transcript.mayBeTheLoudspeaker else { return transcript }
         var said = transcript
         said.text = EnterKey.restored(in: said.text)
-        if applicationResolver?.application(wholeNamed: "cloud") == nil,
-           dependencies.claudeIsHere() || applicationResolver?.application(wholeNamed: "claude") != nil {
+        if applicationResolver?.application(wholeNamed: "cloud") == nil, await claudeIsAtHand() {
             said.text = ClaudeName.restored(in: said.text, terminalInFront: KnownApplications.isTerminal(applicationResolver?.frontBundleID(), on: system))
         }
         return said
+    }
+
+    /// Whether a program called Claude is here: the `claude` program on this computer (`claudeIsHere`) or an application named
+    /// Claude, installed or running.
+    private func claudeIsAtHand() async -> Bool {
+        if await dependencies.claudeIsHere() { return true }
+        if applicationResolver?.application(wholeNamed: "claude") != nil { return true }
+        let running = (try? await dependencies.applications?.runningApplications()) ?? []
+        return running.contains { TextNormalizer.normalize($0.name) == "claude" }
     }
 
     /// Whether a yes to the model's question passes `AnswerGate`.

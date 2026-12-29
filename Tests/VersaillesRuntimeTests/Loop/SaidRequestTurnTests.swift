@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 /// What the recognizer wrote for a request reaches the model as the request it was.
 @Suite("A turn reads the request as it was said", .timeLimit(.minutes(5)))
@@ -47,6 +48,60 @@ struct SaidRequestTurnTests {
         #expect(await routed(heard, .typed, claude: true) == heard)
         #expect(await routed(heard, .openMicrophone, sound: true, claude: true) == heard)
     }
+
+    @Test("fecha o cloud is Claude's too, where Claude is", arguments: [
+        ("fecha o cloud", "fecha o Claude"), ("fecha o cloud.", "fecha o Claude."), ("fecha o Claudy", "fecha o Claude"),
+        ("encerra o cloud", "encerra o Claude"), ("close cloud", "close Claude"),
+    ])
+    func closingClaude(heard: String, written: String) async {
+        #expect(await routed(heard, .shortcut, claude: true) == written)
+        #expect(await routed(heard, .shortcut) == heard, "no Claude here")
+    }
+
+    @Test("with a program named Cloud, cloud is cloud here too", arguments: ["abre o cloud", "fecha o cloud"])
+    func cloudIsAnApp(heard: String) async {
+        // A resolver that has a Cloud application: cloud is its name.
+        let router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.control(.done)])) }
+        var dependencies = SessionCoordinator.Dependencies(
+            router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
+            observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .hang), journal: ActionJournal(),
+            eventBus: EventBus(), stopListener: FakeStopListener())
+        dependencies.claudeIsHere = { true }
+        let coordinator = SessionCoordinator(dependencies: dependencies, applicationResolver: CloudAppResolver())
+        var transcript = LoopTestFixtures.transcript(heard)
+        transcript.origin = .shortcut
+        await coordinator.runTurn(transcript: transcript)
+        #expect(await router.routedTranscripts.first?.text == heard)
+    }
+    @Test("a program called Claude that is running is Claude's name too", arguments: ["abre o cloud", "fecha o cloud"])
+    func runningClaude(heard: String) async {
+        struct NoApps: FastPathApplicationResolving {
+            func resolveApplication(named name: String) -> FastPathApplication? { nil }
+            func resolveExactApplication(named name: String) -> FastPathApplication? { nil }
+        }
+        let claude = AppRef(bundleID: "com.anthropic.claudefordesktop", name: "Claude", pid: 5)
+        let router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.control(.done)])) }
+        var dependencies = SessionCoordinator.Dependencies(
+            router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
+            observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .hang), journal: ActionJournal(),
+            eventBus: EventBus(), stopListener: FakeStopListener())
+        dependencies.applications = FakeApplicationController(runningApplications: [claude])
+        let coordinator = SessionCoordinator(dependencies: dependencies, applicationResolver: NoApps(), system: .linux)
+        var transcript = LoopTestFixtures.transcript(heard)
+        transcript.origin = .shortcut
+        await coordinator.runTurn(transcript: transcript)
+        let written = heard.replacingOccurrences(of: "cloud", with: "Claude")
+        #expect(await router.routedTranscripts.first?.text == written)
+    }
+}
+
+/// Installed applications where a program called Cloud exists, and no Claude.
+private struct CloudAppResolver: FastPathApplicationResolving {
+    func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
+    func resolveExactApplication(named name: String) -> FastPathApplication? {
+        TextNormalizer.normalize(name) == "cloud" ? FastPathApplication(displayName: "Cloud", bundleID: "com.example.cloud") : nil
+    }
+    func isApplicationRunning(bundleID: String) -> Bool? { false }
 }
 
 /// The whole turn: what reaches the keyboard when the recognizer ends the words with a stop.

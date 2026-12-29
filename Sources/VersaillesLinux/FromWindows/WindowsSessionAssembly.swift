@@ -325,6 +325,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     let extensionTurnedOff = ExtensionTurnedOff()
     /// Of every microphone of the app, and of what is typed.
     let onTheirWay = WordsOnTheirWay()
+    /// Whether the `claude` program is on this computer, asked again only after a while (`ClaudeName`).
+    let claudeOnThisComputer = ClaudeCodeOnThisComputer()
     public let eventBus = EventBus()
     public let catalog: InstalledAppsCatalog
     public let screenObserver: ScreenObserver
@@ -559,7 +561,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         )
         connectScreen(to: &dependencies)
         connectVoice(to: &dependencies)
-        dependencies.claudeIsHere = { ClaudeCodeDiscovery().isInAUsualPlace }
+        dependencies.claudeIsHere = { [claudeOnThisComputer] in await claudeOnThisComputer.isHere }
         connectPresence(to: &dependencies)
         let configuration = sessionConfiguration()
         let coordinator = hooks.coordinator?(dependencies, configuration, resolver)
