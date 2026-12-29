@@ -366,8 +366,15 @@ struct WindowRequestTests {
         // In small letters it is read only by who knows that application is open: the wait does not hang on that.
         let (opened, another) = scene, andAnother = !another.isEmpty
         let observer = FakeObserver(snapshot: Self.screen()), menu = Menu(.pressed), generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        // Keep `frontNow()` aligned with the snapshot so a stale `verifyBehind` read cannot pass `isStillInFront`.
+        let show: @Sendable (AppRef) async -> Void = { app in
+            let screen = Self.screen(front: app)
+            await observer.setSnapshot(screen)
+            await observer.answerFront(ObservationUpdate(snapshot: screen, metadata: ObservationMetadata(focusedApp: app)))
+        }
+        await show(Self.front)
         let coming = Coming { app in
-            if opened != "never comes" { await observer.setSnapshot(Self.screen(front: app)) }
+            if opened != "never comes" { await show(app) }
             return opened != "never comes"
         }
         let executor = FakeStepExecutor { step in
@@ -389,7 +396,11 @@ struct WindowRequestTests {
         (beginning.origin, beginning.providerID) = (.shortcut, LiveSpeechCoordinator.clauseProviderID)
         await first.runTurn(transcript: beginning)
         if !inOneSession { await second.goesOn(with: first.lastTurnDid) }
-        await observer.setSnapshot(Self.screen(front: opened == "is there" ? Self.windy : Self.front))
+        // Wait for `verifyBehind` to capture the old front window before moving focus, so the stale-read path is always exercised.
+        if inOneSession, opened == "is there" {
+            #expect(await waitUntil { await observer.reobserveActions == [.openApplication(name: "Ventaniax")] })
+        }
+        await show(opened == "is there" ? Self.windy : Self.front)
         // The second one is of the application that is in front meanwhile.
         var rest = RoutingFixtures.transcript("e coloca ele na direita" + (andAnother ? " e o \(another) na esquerda" : ""))
         (rest.origin, rest.providerID, rest.startedAt) = (.shortcut, "final-call", beginning.startedAt.addingTimeInterval(-1))
