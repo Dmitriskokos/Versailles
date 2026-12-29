@@ -114,6 +114,7 @@ struct InvocationLiveSpeechTests {
     private final class Host: InvocationLiveSpeechHost {
         var actsOnPartials = true
         var isConversing = false
+        var isCalledByVoice = false
         var finalCharacters = 0
         private(set) var corrections: [String] = []
         private(set) var shown: [String] = []
@@ -356,6 +357,7 @@ struct InvocationLiveSpeechTests {
         for (soundWhileSaid, ran) in [(true, 0), (false, 1)] as [(Bool, Int)] {
             let bench = Bench()
             bench.host.isConversing = true
+            bench.host.isCalledByVoice = true
             bench.say("abre as notas, rola", origin: .wakePhrase, soundWhileSaid: soundWhileSaid)
             await bench.settle()
             #expect(await bench.session.turns.count == ran, "soundWhileSaid=\(soundWhileSaid)")

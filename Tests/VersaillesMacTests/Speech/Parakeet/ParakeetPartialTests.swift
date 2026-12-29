@@ -193,22 +193,6 @@ struct ParakeetPartialTests {
         await session.cancel()
     }
 
-    /// The first partial starts at `firstInterval` of speech, before the pace of the rest, and the Mac policy asks for it.
-    @Test(.timeLimit(.minutes(5))) func theFirstPartialComesAtTheFirstInterval() async throws {
-        #expect(ParakeetPartialPolicy.mac.firstInterval == .milliseconds(300))
-        var policy = ParakeetPartialPolicy.standard
-        policy.interval = .milliseconds(600)
-        policy.firstInterval = .milliseconds(300)
-        let transcriber = CountingTranscriber()
-        let session = session(transcriber, partials: policy, clock: RecordingClock())
-        var published = session.transcripts.makeAsyncIterator()
-        try await append(6, loud: false, to: session)  // 600 ms of room: the pace starts over there
-        try await append(5, to: session)  // 500 ms of speech: the first partial is due at 300 ms
-        _ = try #require(try await published.next())
-        #expect(await transcriber.calls == [14_400], "the first partial starts 300 ms into the speech, not at the 600 ms pace")
-        await session.cancel()
-    }
-
     /// While one reading runs, however long, no other starts.
     @Test(.timeLimit(.minutes(5))) func theMacNeverReadsTwiceAtOnce() async throws {
         let transcriber = CountingTranscriber(delays: [.seconds(3_600)])

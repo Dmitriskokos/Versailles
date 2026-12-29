@@ -176,8 +176,6 @@ public final class ParakeetSpeechToTextProvider: SpeechToTextProvider, SpeechPre
 struct ParakeetPartialPolicy: Sendable {
     /// New audio needed before the next partial.
     var interval: Duration = .seconds(1)
-    /// New audio needed before the very first partial of an utterance. Nil: the same as `interval`.
-    var firstInterval: Duration?
     /// This much silence after new speech is a pause: the partial comes then, without waiting for `interval`.
     var pause: Duration = .milliseconds(200)
     /// Where music hides the silences, the words are what stops: the audio is read this often while they change, and
@@ -211,7 +209,6 @@ struct ParakeetPartialPolicy: Sendable {
     static let mac: ParakeetPartialPolicy = {
         var policy = standard
         policy.interval = .milliseconds(600)
-        policy.firstInterval = .milliseconds(300)
         policy.marksCutWords = true
         return policy
     }()
@@ -312,9 +309,6 @@ actor ParakeetSpeechSession: SpeechToTextSession {
     /// Samples already covered by the last partial (or found silent).
     private var samplesAtLastPartial = 0
     private var partialIntervalSamples = 16_000
-    /// Samples needed before the very first partial of an utterance.
-    private var firstPartialIntervalSamples = 16_000
-    private var hasPublishedAPartial = false
     /// New audio the last partial's cost asks for before the next one, a pause included (`loadFactor`).
     private var loadSamples = 0
     private var lastPartialText = ""
@@ -354,10 +348,7 @@ actor ParakeetSpeechSession: SpeechToTextSession {
         self.words = words
         self.partials = partials
         levels = ParakeetSpeechLevels(fixedLevel: (partials ?? .standard).speechLevel)
-        if let partials {
-            partialIntervalSamples = ParakeetPartialPolicy.samples(partials.interval)
-            firstPartialIntervalSamples = ParakeetPartialPolicy.samples(partials.firstInterval ?? partials.interval)
-        }
+        if let partials { partialIntervalSamples = ParakeetPartialPolicy.samples(partials.interval) }
     }
 
     func append(_ chunk: AudioChunk) async throws {
@@ -448,7 +439,7 @@ actor ParakeetSpeechSession: SpeechToTextSession {
             let changed = samplesAtLastPartial == standingSince
             guard fresh >= ParakeetPartialPolicy.samples(changed ? partials.changingInterval : partials.standingInterval) else { return }
         } else if !pauses {
-            guard fresh >= (hasPublishedAPartial ? partialIntervalSamples : firstPartialIntervalSamples) else { return }
+            guard fresh >= partialIntervalSamples else { return }
             // Silence or noise only: nothing new to read, nothing spent.
             guard levels.hasSpeech(after: samplesAtLastPartial, threshold: threshold) else {
                 samplesAtLastPartial = samples.count
@@ -544,7 +535,6 @@ actor ParakeetSpeechSession: SpeechToTextSession {
     }
 
     private func publishPartial(_ text: String, confidence: Double?, wasRaised: Bool, endsSegment: Bool, isCut: Bool = false) {
-        hasPublishedAPartial = true
         pauseIsPublished = endsSegment
         lastPartialConfidence = confidence
         lastPartialWasRaised = wasRaised
@@ -583,7 +573,6 @@ actor ParakeetSpeechSession: SpeechToTextSession {
         aheadMisses = 0
         samplesAtLastPartial = 0
         samplesAtLastPause = 0
-        hasPublishedAPartial = false
         lastPartialText = ""
         pauseIsPublished = false
         pauseIsInTheWords = false

@@ -20,8 +20,9 @@ struct CompoundLocalStepsTests {
     private let engine = FastPathEngine(appResolver: NotesAndBrowser())
     private let cmdN = try! KeyCombo(key: "n", modifiers: [.command])
 
-    private func evaluate(_ text: String, providerID: String = "keyboard") -> FastPathDecision {
+    private func evaluate(_ text: String, providerID: String = "keyboard", system: HostSystem? = nil) -> FastPathDecision {
         let now = Date()
+        let engine = system.map { FastPathEngine(appResolver: NotesAndBrowser(), system: $0) } ?? self.engine
         return engine.evaluate(
             transcript: Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR",
                                    startedAt: now, updatedAt: now, providerID: providerID),
@@ -30,10 +31,12 @@ struct CompoundLocalStepsTests {
     }
 
     /// A known window order at the start of the final runs locally, with its place, and only the rest goes to the model.
-    @Test func aKnownWindowGoesToItsPlaceAndOnlyTheRestGoesToTheModel() throws {
-        let decision = evaluate("Abre o Terminal na direita e abre o Fulano na esquerda")
+    @Test(arguments: HostSystem.allCases)
+    func aKnownWindowGoesToItsPlaceAndOnlyTheRestGoesToTheModel(system: HostSystem) throws {
+        let decision = evaluate("Abre o Terminal na direita e abre o Fulano na esquerda", system: system)
         #expect(decision.route == .planner)
-        #expect(decision.actions == [.openApplication(name: "Terminal"), .press(try KeyCombo(key: "right", modifiers: [.control, .function]))])
+        let keys = try #require(WindowPlace.right.keys(on: system))
+        #expect(decision.actions == [.openApplication(name: "Terminal"), .press(keys)])
         #expect(decision.remainder == "abre o Fulano na esquerda")
     }
 

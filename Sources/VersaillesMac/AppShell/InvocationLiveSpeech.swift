@@ -11,6 +11,8 @@ protocol InvocationLiveSpeechHost: AnyObject {
     var actsOnPartials: Bool { get }
     /// No key is held: only this computer's own commands run before the final (`InvocationLiveSpeech.localClausesOnly`).
     var isConversing: Bool { get }
+    /// The call came by the assistant's name, with no key held and no conversation open: the name gives the final its authority.
+    var isCalledByVoice: Bool { get }
     /// How long the final was, for the log.
     var finalCharacters: Int { get }
 
@@ -32,6 +34,10 @@ protocol InvocationLiveSpeechHost: AnyObject {
     /// The final changed what already ran.
     func corrected(_ detail: String)
     func queueEnded() async
+}
+
+extension InvocationLiveSpeechHost {
+    var isCalledByVoice: Bool { false }
 }
 
 /// Speech that runs before its end: takes the partials, waits for words that stopped changing, puts each order in a queue of one at a
@@ -191,7 +197,7 @@ final class InvocationLiveSpeech {
         judge(transcript)
         let requests = speech?.ingest(transcript) ?? []
         if transcript.isFinal { logFinal(requests, finalCharacters: transcript.text.count) }
-        enqueue(host.isConversing ? localClausesOnly(requests) : requests)
+        enqueue(host.isConversing ? localClausesOnly(requests, isFinal: transcript.isFinal) : requests)
         guard !transcript.isFinal, host.actsOnPartials else { return }
         let paused = transcript.endsSegment
         if paused {
@@ -269,21 +275,37 @@ final class InvocationLiveSpeech {
 
     /// Nothing but local commands acts before the final in a conversation: talk must not become a turn halfway. Over sound
     /// only "pare" does: who spoke is told by the whole sentence.
-    func localClausesOnly(_ requests: [LiveSpeechRequest]) -> [LiveSpeechRequest] {
+    func localClausesOnly(_ requests: [LiveSpeechRequest], isFinal: Bool = false) -> [LiveSpeechRequest] {
         var local: [LiveSpeechRequest] = []
+        var stopped = false
         for request in requests {
+            if stopped {
+                // Called by name, a stop after anything set aside still passes: sound never filters it.
+                if case .stop = request.kind, host?.isCalledByVoice == true { local.append(request) }
+                continue
+            }
+            if host?.isCalledByVoice == true {
+                if case .stop = request.kind { local.append(request); continue }
+                if isFinal {
+                    // The name gives the authority: only what the loudspeaker said bars the final.
+                    if transcript(of: request)?.measured == .loudspeaker { _ = speech?.revoke(request) } else { local.append(request) }
+                    stopped = true
+                    continue
+                }
+            }
             switch request.kind {
             case let .immediate(transcript) where isOverSoundUnmeasured(transcript):
                 _ = speech?.revoke(request)
-                return local
+                stopped = true
             case .clauseTurn, .deferred:
                 // Taken back, and with it everything after: the final turn carries these words.
                 _ = speech?.revoke(request)
-                return local
+                stopped = true
             default:
-                guard passesOverSound(request) else {
+                guard passesOverSound(request, isFinal: isFinal) else {
                     _ = speech?.revoke(request)
-                    return local
+                    stopped = true
+                    continue
                 }
                 local.append(request)
             }
@@ -291,8 +313,19 @@ final class InvocationLiveSpeech {
         return local
     }
 
+    private func transcript(of request: LiveSpeechRequest) -> Transcript? {
+        switch request.kind {
+        case let .immediate(transcript), let .clauseTurn(transcript), let .finalTurn(transcript): return transcript
+        default: return nil
+        }
+    }
+
     /// Whether a request cut from an utterance said over sound may run by itself.
-    func passesOverSound(_ request: LiveSpeechRequest) -> Bool {
+    func passesOverSound(_ request: LiveSpeechRequest, isFinal: Bool = false) -> Bool {
+        if host?.isCalledByVoice == true {
+            if case .stop = request.kind { return true }
+            if isFinal { return transcript(of: request)?.measured != .loudspeaker }
+        }
         func isRequest(_ transcript: Transcript) -> Bool { host?.isRequestOverSound(transcript) == true }
         switch request.kind {
         case let .immediate(transcript), let .clauseTurn(transcript), let .finalTurn(transcript):
