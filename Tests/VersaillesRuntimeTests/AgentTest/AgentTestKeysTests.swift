@@ -90,19 +90,6 @@ struct AgentTestKeysTests {
 #if os(Windows)
     // POSIX mode bits do not exist on Windows filesystems; the loader
     // substitutes a profile-containment check (see rejectsKeysFileOutsideUserProfile).
-    @Test(.disabled("keys-file permission bits are POSIX-only; Windows loader requires the file inside the user profile instead"))
-    func rejectsWrongPermissions() throws {
-        for badMode in [0o644, 0o660, 0o666, 0o400, 0o700] {
-            let (dir, file) = try makeTempKeysFile(content: "VERSAILLES_GEMINI_API_KEY=secret\n",
-                                                   permissions: badMode)
-            defer { try? FileManager.default.removeItem(at: dir) }
-
-            #expect(throws: (any Error).self) {
-                try AgentTestKeys.loadEnvironment(from: file)
-            }
-        }
-    }
-
     @Test func rejectsKeysFileOutsideUserProfile() throws {
         let outside = URL(fileURLWithPath: "C:\\Users\\Public", isDirectory: true)
             .appendingPathComponent("versailles-keys-outside-\(UUID().uuidString).env")

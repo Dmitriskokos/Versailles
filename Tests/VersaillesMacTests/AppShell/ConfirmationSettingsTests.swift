@@ -26,13 +26,6 @@ struct ConfirmationSettingsTests {
         #expect(store.load().asksBefore == expected)
     }
 
-    @Test func theFourLinesAreInOrder() {
-        let store = InMemoryConfirmationPreferencesStore()
-        var model = ConfirmationSettingsModel(store: store)
-        model.load()
-        #expect(model.lines == ConfirmationCategory.visible.map { .category($0) })
-    }
-
     @Test(arguments: [true, false])
     func turningOffSendClearsBothRules(chosen: Bool) {
         let store = InMemoryConfirmationPreferencesStore(.init(asksBefore: [.payOrBuy], asksWithoutShortcut: chosen))

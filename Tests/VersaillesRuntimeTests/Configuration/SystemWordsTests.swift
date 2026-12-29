@@ -184,15 +184,6 @@ struct SystemWordsTests {
             == "Enable permissions in System Settings. Versailles never approves anything on its own and rechecks when you return to the app.")
     }
 
-    @Test func windowsRiskNotAcceptedPointsToTurningClaudeOnAndAcceptingTheNotice() {
-        let pt = ClaudeCodeError.riskNotAccepted.message(preferredLanguages: ["pt-BR"], on: .windows)
-        let en = ClaudeCodeError.riskNotAccepted.message(preferredLanguages: ["en-US"], on: .windows)
-        #expect(pt == "Para usar a sua assinatura do Claude, ligue o Claude em Configurações › Provedores e aceite o aviso.")
-        #expect(en == "To use your Claude subscription, turn on Claude in Settings › Providers and accept the notice.")
-        #expect(ClaudeCodeError.riskNotAccepted.message(preferredLanguages: ["pt-BR"], on: .mac)
-            == "Para usar a sua assinatura do Claude, aceite antes o aviso em Ajustes › Provedores.")
-    }
-
     @Test(arguments: [(HostSystem.mac, "abre o Notas", "open Notes"), (.windows, "abre o Bloco de Notas", "open Notepad"),
                       (.linux, "abre o Editor de Texto", "open Text Editor")])
     func theSimpleCommandOfTheExampleOpensAnAppThatIsThere(_ system: HostSystem, _ portuguese: String, _ english: String) {

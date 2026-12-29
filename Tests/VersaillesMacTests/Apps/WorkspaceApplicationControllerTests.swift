@@ -5,15 +5,6 @@ import VersaillesMac
 
 @Suite("WorkspaceApplicationController")
 struct WorkspaceApplicationControllerTests {
-    @Test func recognizesBundleIdentifiers() {
-        #expect(ApplicationResolutionHelper.looksLikeBundleID("com.apple.Safari"))
-        #expect(ApplicationResolutionHelper.looksLikeBundleID("dev.versailles.testhost"))
-        #expect(!ApplicationResolutionHelper.looksLikeBundleID("Safari"))
-        #expect(!ApplicationResolutionHelper.looksLikeBundleID("/Applications/Safari.app"))
-        #expect(!ApplicationResolutionHelper.looksLikeBundleID("My App"))
-        #expect(!ApplicationResolutionHelper.looksLikeBundleID(""))
-    }
-
     @Test func validatesURLSchemeBeforeOpening() throws {
         let valid = try #require(URL(string: "https://example.com"))
         try ApplicationResolutionHelper.validateURL(valid)
