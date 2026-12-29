@@ -740,4 +740,368 @@ struct PersonInterventionTests {
                 == "When off, the request goes on from the screen as you left it after using the mouse or the keyboard. Esc and “Versailles, stop” always stop it."
         )
     }
+
+    // MARK: - Review follow-up tests (points 1 and 4)
+
+    private func typedTranscript(_ text: String) -> Transcript {
+        var transcript = LoopTestFixtures.transcript(text)
+        transcript.origin = .typed
+        return transcript
+    }
+
+    private func collectTurnFinishDetails(from coordinator: SessionCoordinator) async -> (Box<[String?]>, Task<Void, Never>) {
+        let details = Box<[String?]>([])
+        let timing = await coordinator.subscribeTiming()
+        let task = Task {
+            for await event in timing where event.stage == .turnFinished {
+                details.value.append(event.detail)
+            }
+        }
+        return (details, task)
+    }
+
+    @Test func succeededSingleLocalStepFinishesWithoutTargetChanged() async {
+        let firstScreen = snapshot(windowTitle: "App", elements: [element("e1", title: "Spotify")])
+        let observer = FakeObserver(snapshot: firstScreen)
+        let overlay = LoopFakeOverlay()
+        let coordinatorBox = Box<SessionCoordinator?>(nil)
+        let step = ActionStep(
+            id: UUID(),
+            action: .openApplication(name: "Spotify"),
+            origin: .fastPath
+        )
+        let executor = FakeStepExecutor { executed in
+            if let coordinator = coordinatorBox.value {
+                await coordinator.handleUserInputEvent(.scrollWheel)
+            }
+            return ActionExecutionResult(
+                step: executed,
+                outcome: .success,
+                duration: .zero,
+                effectApplied: true
+            )
+        }
+        let harness = LoopTestHarness(
+            observer: observer,
+            router: FakeTurnRouter(routeHandler: { _, _ in .local(steps: [step], spokenReply: "Abri o Spotify.") }),
+            executor: executor,
+            overlay: overlay,
+            stopsOnUserInput: { false }
+        )
+        coordinatorBox.value = harness.coordinator
+        let (details, timingTask) = await collectTurnFinishDetails(from: harness.coordinator)
+
+        await harness.coordinator.start()
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("abre o Spotify"))
+        timingTask.cancel()
+
+        #expect(await harness.executor.executedSteps.count == 1)
+        let errors = await overlay.states.filter { $0.0 == .error }
+        #expect(errors.isEmpty)
+        #expect(details.value == ["done"])
+        await harness.coordinator.stop()
+    }
+
+    @Test func succeededLocalStepContinuesWithRemainingSteps() async {
+        let btn1 = element("e1", title: "Abrir", frame: Rect(x: 100, y: 200, width: 80, height: 32))
+        let btn2 = element("e2", title: "Fechar", frame: Rect(x: 200, y: 200, width: 80, height: 32))
+        let movedBtn2 = element("e9", title: "Fechar", frame: Rect(x: 200, y: 200, width: 80, height: 32))
+        let firstScreen = snapshot(windowTitle: "App", elements: [btn1, btn2])
+        let secondScreen = snapshot(windowTitle: "App", elements: [btn1, movedBtn2])
+        let observer = FakeObserver(snapshot: firstScreen)
+        let overlay = LoopFakeOverlay()
+        let box = EventBox()
+        let coordinatorBox = Box<SessionCoordinator?>(nil)
+        let steps = [stepOn("e1", generation: 1, origin: .fastPath), stepOn("e2", generation: 1, origin: .fastPath)]
+        let executor = FakeStepExecutor { executed in
+            if executed.id == steps[0].id, let coordinator = coordinatorBox.value {
+                await observer.setObservation(ObservationUpdate(snapshot: secondScreen, generation: 2))
+                await coordinator.handleUserInputEvent(.scrollWheel)
+                await box.markSent()
+            }
+            return ActionExecutionResult(
+                step: executed,
+                outcome: .success,
+                duration: .zero,
+                effectApplied: true
+            )
+        }
+        let harness = LoopTestHarness(
+            observer: observer,
+            router: FakeTurnRouter(routeHandler: { _, _ in .local(steps: steps) }),
+            executor: executor,
+            overlay: overlay,
+            stopsOnUserInput: { false }
+        )
+        coordinatorBox.value = harness.coordinator
+        let (details, timingTask) = await collectTurnFinishDetails(from: harness.coordinator)
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("abre e fecha")) }
+        await settle(in: harness.time, after: box)
+        await turn.value
+        timingTask.cancel()
+
+        let executed = await harness.executor.executedSteps
+        #expect(executed.count == 2)
+        #expect(executed.last?.action == .click(target: .element(ElementID(rawValue: "e9")), button: .left, count: 1))
+        let errors = await overlay.states.filter { $0.0 == .error }
+        #expect(errors.isEmpty)
+        #expect(details.value == ["done"])
+        await harness.coordinator.stop()
+    }
+
+    @Test func partiallyAppliedLocalStepReportsTargetChanged() async {
+        let firstScreen = snapshot(windowTitle: "App", elements: [element("e1", title: "Enviar")])
+        let observer = FakeObserver(snapshot: firstScreen)
+        let overlay = LoopFakeOverlay()
+        let coordinatorBox = Box<SessionCoordinator?>(nil)
+        let step = stepOn("e1", generation: 1, origin: .fastPath)
+        let executor = FakeStepExecutor { executed in
+            if let coordinator = coordinatorBox.value {
+                await coordinator.handleUserInputEvent(.scrollWheel)
+            }
+            return ActionExecutionResult(
+                step: executed,
+                outcome: .cancelled,
+                duration: .zero,
+                effectApplied: true
+            )
+        }
+        let harness = LoopTestHarness(
+            observer: observer,
+            router: FakeTurnRouter(routeHandler: { _, _ in .local(steps: [step]) }),
+            executor: executor,
+            overlay: overlay,
+            stopsOnUserInput: { false }
+        )
+        coordinatorBox.value = harness.coordinator
+        let (details, timingTask) = await collectTurnFinishDetails(from: harness.coordinator)
+
+        await harness.coordinator.start()
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("envia"))
+        timingTask.cancel()
+
+        let errors = await overlay.states.filter { $0.0 == .error }
+        #expect(!errors.isEmpty)
+        #expect(details.value == ["target-changed"])
+        await harness.coordinator.stop()
+    }
+
+    @Test func typedRequestIgnoresSingleSubmissionKeyRightAfterStart() async {
+        let screen = snapshot(windowTitle: "App", elements: [element("e1", title: "Abrir")])
+        let observer = FakeObserver(snapshot: screen)
+        let (holdStream, holdWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(routeHandler: { _, _ in .planner(stream: holdStream) })
+        let harness = LoopTestHarness(observer: observer, router: router, stopsOnUserInput: { false })
+        let step = stepOn("e1", generation: 1)
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: typedTranscript("abre isso")) }
+        #expect(await waitUntil { await router.routedContexts.count == 1 })
+
+        await harness.coordinator.handleUserInputEvent(.keyPressed)
+        holdWrite.yield(.action(step))
+        holdWrite.yield(.control(.done))
+        holdWrite.finish()
+        let hung = await waitUntil(timeout: .seconds(2)) {
+            await harness.coordinator.state == .idle || harness.time.nextWake != nil
+        }
+        if hung, harness.time.nextWake != nil { harness.time.advance(by: .milliseconds(700)) }
+        await turn.value
+
+        #expect(await router.routedContexts.count == 1)
+        #expect(await harness.executor.executedSteps.count == 1)
+        #expect(harness.time.elapsed == .zero)
+        await harness.coordinator.stop()
+    }
+
+    @Test func typedRequestIgnoresSingleSubmissionClickRightAfterStart() async {
+        let screen = snapshot(windowTitle: "App", elements: [element("e1", title: "Abrir")])
+        let observer = FakeObserver(snapshot: screen)
+        let (holdStream, holdWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(routeHandler: { _, _ in .planner(stream: holdStream) })
+        let harness = LoopTestHarness(observer: observer, router: router, stopsOnUserInput: { false })
+        let step = stepOn("e1", generation: 1)
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: typedTranscript("abre isso")) }
+        #expect(await waitUntil { await router.routedContexts.count == 1 })
+
+        await harness.coordinator.handleUserInputEvent(.mouseClicked)
+        holdWrite.yield(.action(step))
+        holdWrite.yield(.control(.done))
+        holdWrite.finish()
+        let hung = await waitUntil(timeout: .seconds(2)) {
+            await harness.coordinator.state == .idle || harness.time.nextWake != nil
+        }
+        if hung, harness.time.nextWake != nil { harness.time.advance(by: .milliseconds(700)) }
+        await turn.value
+
+        #expect(await router.routedContexts.count == 1)
+        #expect(await harness.executor.executedSteps.count == 1)
+        #expect(harness.time.elapsed == .zero)
+        await harness.coordinator.stop()
+    }
+
+    @Test func typedRequestIntervenesOnSecondKeyRightAfterStart() async {
+        let firstScreen = snapshot(windowTitle: "Antes", elements: [element("e1", title: "Abrir")])
+        let secondScreen = snapshot(windowTitle: "Depois", elements: [element("e2", title: "Novo")])
+        let observer = FakeObserver(snapshot: firstScreen)
+        let box = EventBox()
+        let (oldStream, oldWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let freshStep = stepOn("e2", generation: 2)
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in .planner(stream: oldStream) },
+            continueHandler: { _, context in
+                await box.recordContinuation(note: context.plannerNote)
+                return makePlannedStream([.action(freshStep), .control(.done)])
+            }
+        )
+        let harness = LoopTestHarness(observer: observer, router: router, stopsOnUserInput: { false })
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: typedTranscript("abre isso")) }
+        #expect(await waitUntil { await router.routedContexts.count == 1 })
+
+        await harness.coordinator.handleUserInputEvent(.keyPressed)
+        await observer.setObservation(ObservationUpdate(snapshot: secondScreen, generation: 2))
+        await harness.coordinator.handleUserInputEvent(.keyPressed)
+        oldWrite.yield(.action(stepOn("e1", generation: 1)))
+        oldWrite.finish()
+        await settle(in: harness.time)
+        await turn.value
+
+        #expect(await box.continuationCount == 1)
+        #expect(await harness.executor.executedSteps.map(\.provenance?.snapshotGeneration) == [2])
+        await harness.coordinator.stop()
+    }
+
+    @Test func typedRequestIntervenesOnScrollRightAfterStart() async {
+        let firstScreen = snapshot(windowTitle: "Antes", elements: [element("e1", title: "Abrir")])
+        let secondScreen = snapshot(windowTitle: "Depois", elements: [element("e2", title: "Novo")])
+        let observer = FakeObserver(snapshot: firstScreen)
+        let box = EventBox()
+        let (oldStream, oldWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let freshStep = stepOn("e2", generation: 2)
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in .planner(stream: oldStream) },
+            continueHandler: { _, context in
+                await box.recordContinuation(note: context.plannerNote)
+                return makePlannedStream([.action(freshStep), .control(.done)])
+            }
+        )
+        let harness = LoopTestHarness(observer: observer, router: router, stopsOnUserInput: { false })
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: typedTranscript("abre isso")) }
+        #expect(await waitUntil { await router.routedContexts.count == 1 })
+
+        await observer.setObservation(ObservationUpdate(snapshot: secondScreen, generation: 2))
+        await harness.coordinator.handleUserInputEvent(.scrollWheel)
+        oldWrite.yield(.action(stepOn("e1", generation: 1)))
+        oldWrite.finish()
+        await settle(in: harness.time)
+        await turn.value
+
+        #expect(await box.continuationCount == 1)
+        #expect(await harness.executor.executedSteps.map(\.provenance?.snapshotGeneration) == [2])
+        await harness.coordinator.stop()
+    }
+
+    @Test func typedRequestIntervenesOnKeyAfterSubmissionGrace() async {
+        let firstScreen = snapshot(windowTitle: "Antes", elements: [element("e1", title: "Abrir")])
+        let secondScreen = snapshot(windowTitle: "Depois", elements: [element("e2", title: "Novo")])
+        let observer = FakeObserver(snapshot: firstScreen)
+        let box = EventBox()
+        let (oldStream, oldWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let freshStep = stepOn("e2", generation: 2)
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in .planner(stream: oldStream) },
+            continueHandler: { _, context in
+                await box.recordContinuation(note: context.plannerNote)
+                return makePlannedStream([.action(freshStep), .control(.done)])
+            }
+        )
+        let harness = LoopTestHarness(observer: observer, router: router, stopsOnUserInput: { false })
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: typedTranscript("abre isso")) }
+        #expect(await waitUntil { await router.routedContexts.count == 1 })
+
+        harness.time.advance(by: .milliseconds(260))
+        await observer.setObservation(ObservationUpdate(snapshot: secondScreen, generation: 2))
+        await harness.coordinator.handleUserInputEvent(.keyPressed)
+        oldWrite.yield(.action(stepOn("e1", generation: 1)))
+        oldWrite.finish()
+        await settle(in: harness.time)
+        await turn.value
+
+        #expect(await box.continuationCount == 1)
+        #expect(await harness.executor.executedSteps.map(\.provenance?.snapshotGeneration) == [2])
+        await harness.coordinator.stop()
+    }
+
+    @Test func typedRequestIgnoresEventOccurredBeforeTurnBegan() async {
+        let screen = snapshot(windowTitle: "App", elements: [element("e1", title: "Abrir")])
+        let observer = FakeObserver(snapshot: screen)
+        let (holdStream, holdWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let router = FakeTurnRouter(routeHandler: { _, _ in .planner(stream: holdStream) })
+        let harness = LoopTestHarness(observer: observer, router: router, stopsOnUserInput: { false })
+        let beforeTurn = Date().addingTimeInterval(-10)
+        let step = stepOn("e1", generation: 1)
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: typedTranscript("abre isso")) }
+        #expect(await waitUntil { await router.routedContexts.count == 1 })
+
+        harness.time.advance(by: .milliseconds(260))
+        let startElapsed = harness.time.elapsed
+        await harness.coordinator.handleUserInputEvent(.keyPressed, occurredAt: beforeTurn)
+        holdWrite.yield(.action(step))
+        holdWrite.yield(.control(.done))
+        holdWrite.finish()
+        let hung = await waitUntil(timeout: .seconds(2)) {
+            await harness.coordinator.state == .idle || harness.time.nextWake != nil
+        }
+        if hung, harness.time.nextWake != nil { harness.time.advance(by: .milliseconds(700)) }
+        await turn.value
+
+        #expect(await router.routedContexts.count == 1)
+        #expect(await harness.executor.executedSteps.count == 1)
+        #expect(harness.time.elapsed == startElapsed)
+        await harness.coordinator.stop()
+    }
+
+    @Test func shortcutRequestIntervenesOnKeyRightAfterStart() async {
+        let firstScreen = snapshot(windowTitle: "Antes", elements: [element("e1", title: "Abrir")])
+        let secondScreen = snapshot(windowTitle: "Depois", elements: [element("e2", title: "Novo")])
+        let observer = FakeObserver(snapshot: firstScreen)
+        let box = EventBox()
+        let (oldStream, oldWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
+        let freshStep = stepOn("e2", generation: 2)
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in .planner(stream: oldStream) },
+            continueHandler: { _, context in
+                await box.recordContinuation(note: context.plannerNote)
+                return makePlannedStream([.action(freshStep), .control(.done)])
+            }
+        )
+        let harness = LoopTestHarness(observer: observer, router: router, stopsOnUserInput: { false })
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("abre isso")) }
+        #expect(await waitUntil { await router.routedContexts.count == 1 })
+
+        await observer.setObservation(ObservationUpdate(snapshot: secondScreen, generation: 2))
+        await harness.coordinator.handleUserInputEvent(.keyPressed)
+        oldWrite.yield(.action(stepOn("e1", generation: 1)))
+        oldWrite.finish()
+        await settle(in: harness.time)
+        await turn.value
+
+        #expect(await box.continuationCount == 1)
+        #expect(await harness.executor.executedSteps.map(\.provenance?.snapshotGeneration) == [2])
+        await harness.coordinator.stop()
+    }
 }

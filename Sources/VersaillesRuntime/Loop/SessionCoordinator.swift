@@ -356,7 +356,7 @@ public actor SessionCoordinator {
         case stopTurnCleanly
         case stopTurnInterrupted
         case stopTurnLimitReached
-        case intervened(effectApplied: Bool)
+        case intervened(effectApplied: Bool, succeeded: Bool = false)
         /// `targetChanged`: nothing was done because the approved element is no longer there, so the
         /// request can be decided again from the new observation.
         /// `refused`: the step was turned down before anyone was asked, and the person must hear why.
@@ -1462,7 +1462,7 @@ public actor SessionCoordinator {
     }
 
     /// Exposed for `InputDriver.userActivity` consumers and unit tests.
-    public func handleUserInputEvent(_ event: UserInputEvent) async {
+    public func handleUserInputEvent(_ event: UserInputEvent, occurredAt: Date? = nil) async {
         if event == .mouseClicked || event == .keyPressed { lastTouch = Date() }
         // Always track Escape presses so Esc×2 stays accurate across rapid transitions.
         if case .escapePressed = event {
@@ -1488,7 +1488,8 @@ public actor SessionCoordinator {
             guard activeTurnTask != nil,
                   !isAwaitingPermission,
                   state == .acting || state == .thinking || state == .awaitingConfirmation,
-                  PersonIntervention.isIntervention(event) else { return }
+                  PersonIntervention.isIntervention(event),
+                  !personIntervention.shouldIgnore(event, at: timeSource.now(), occurredAt: occurredAt) else { return }
             await recordPersonIntervention()
             return
         }
@@ -2262,6 +2263,7 @@ public actor SessionCoordinator {
                 )
             }
         }
+        personIntervention.beginTurn(isTyped: transcript.origin == .typed, at: timeSource.now())
         activeTurnTask = turnTask
 
         if awaitCompletion {
@@ -4903,8 +4905,13 @@ public actor SessionCoordinator {
             case .stopTurnInterrupted:
                 launchDetachedTeardownIfActive(generation: generation)
                 return nil
-            case let .intervened(effectApplied):
-                if effectApplied {
+            case let .intervened(effectApplied, succeeded):
+                if succeeded && index + 1 >= steps.count {
+                    plannedScreen = currentObservation?.snapshot ?? plannedScreen
+                    index += 1
+                    continue
+                }
+                if !succeeded && effectApplied {
                     launchDetachedTeardownIfActive(generation: generation)
                     await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
                     guard canContinueGeneration(generation) else { return nil }
@@ -4912,10 +4919,11 @@ public actor SessionCoordinator {
                     await transition(to: .idle, detail: nil, expectedGeneration: generation)
                     return nil
                 }
+                let nextIndex = succeeded ? index + 1 : index
                 guard await settleAfterIntervention(turnDeadline: turnDeadline, generation: generation) else { return nil }
                 guard let before = plannedScreen, let fresh = currentObservation,
                       let carried = PersonIntervention.carryRemainingLocalSteps(
-                          Array(steps[index...]), from: before, to: fresh.snapshot, generation: fresh.generation ?? 0
+                          Array(steps[nextIndex...]), from: before, to: fresh.snapshot, generation: fresh.generation ?? 0
                       ) else {
                     launchDetachedTeardownIfActive(generation: generation)
                     await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
@@ -6265,11 +6273,16 @@ public actor SessionCoordinator {
             return true
         case .stopTurnInterrupted:
             launchDetachedTeardownIfActive(generation: generation)
-        case .intervened:
+        case let .intervened(effectApplied, succeeded):
+            if succeeded { return true }
             launchDetachedTeardownIfActive(generation: generation)
-            await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
-            guard canContinueGeneration(generation) else { return false }
-            await emitTiming(stage: .turnFinished, detail: "target-changed")
+            if effectApplied {
+                await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
+                guard canContinueGeneration(generation) else { return false }
+                await emitTiming(stage: .turnFinished, detail: "target-changed")
+            } else {
+                await emitTiming(stage: .turnFinished, detail: "stopped")
+            }
             await transition(to: .idle, detail: nil, expectedGeneration: generation)
         case .stopTurnCleanly, .stopTurnLimitReached:
             launchDetachedTeardownIfActive(generation: generation)
@@ -9278,7 +9291,7 @@ public actor SessionCoordinator {
 
         if personIntervention.hasChanged(since: stepRevision), !executionResult.stoppedHalfway {
             clearPendingApprovals()
-            return .intervened(effectApplied: executionResult.effectApplied || executionResult.outcome == .success)
+            return .intervened(effectApplied: executionResult.effectApplied, succeeded: executionResult.outcome == .success)
         }
 
         if executionResult.outcome == .cancelled {
@@ -11540,11 +11553,20 @@ public actor SessionCoordinator {
             case .stopTurnInterrupted:
                 launchDetachedTeardownIfActive(generation: generation)
                 return .stopped
-            case .intervened:
+            case let .intervened(effectApplied, succeeded):
                 launchDetachedTeardownIfActive(generation: generation)
-                await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
-                guard canContinueGeneration(generation) else { return .stopped }
-                await emitTiming(stage: .turnFinished, detail: "target-changed")
+                if succeeded {
+                    await emitTiming(stage: .turnFinished, detail: "done")
+                    await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                    return .stopped
+                }
+                if effectApplied {
+                    await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
+                    guard canContinueGeneration(generation) else { return .stopped }
+                    await emitTiming(stage: .turnFinished, detail: "target-changed")
+                } else {
+                    await emitTiming(stage: .turnFinished, detail: "stopped")
+                }
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return .stopped
             case let .failure(reason, _, _, _) where reason.contains(ExistingTextProtection.lineBreakReason):

@@ -8,6 +8,8 @@ import VersaillesPlatform
 final class PersonIntervention: @unchecked Sendable {
     /// Quiet period after the person's last click, key or scroll before reading the screen again.
     static let settleDuration: Duration = .milliseconds(700)
+    /// Brief window after a typed request starts in which its single submit key or click is ignored.
+    static let typedSubmissionGrace: Duration = .milliseconds(250)
     /// Maximum time a request waits while the person keeps acting before ending with a notice.
     static let waitCeiling: Duration = .seconds(60)
     /// Single runtime line telling the planner to continue from the screen the person left.
@@ -28,6 +30,9 @@ final class PersonIntervention: @unchecked Sendable {
         var revision: UInt64 = 0
         var firstEventAt: ContinuousClock.Instant?
         var lastEventAt: ContinuousClock.Instant?
+        var turnStartedAt: ContinuousClock.Instant?
+        var turnStartedWallAt: Date?
+        var typedSubmissionGracePending = false
         var activeCancels: [UUID: @Sendable () -> Void] = [:]
     }
 
@@ -67,6 +72,42 @@ final class PersonIntervention: @unchecked Sendable {
         lock.withLock {
             state.firstEventAt = nil
             state.lastEventAt = nil
+        }
+    }
+
+    /// Marks when a turn began so events from before it, or the single submit key/click of a typed request, are ignored.
+    func beginTurn(isTyped: Bool, at now: ContinuousClock.Instant, wallAt: Date = Date()) {
+        lock.withLock {
+            state.firstEventAt = nil
+            state.lastEventAt = nil
+            state.turnStartedAt = now
+            state.turnStartedWallAt = wallAt
+            state.typedSubmissionGracePending = isTyped
+        }
+    }
+
+    /// Returns `true` when an event occurred before the turn began or is the single submit key/click of a typed request.
+    func shouldIgnore(_ event: UserInputEvent, at now: ContinuousClock.Instant, occurredAt: Date?) -> Bool {
+        lock.withLock {
+            if let occurredAt, let wallStart = state.turnStartedWallAt, occurredAt < wallStart {
+                return true
+            }
+            guard state.typedSubmissionGracePending else { return false }
+            guard let started = state.turnStartedAt,
+                  now < started.advanced(by: Self.typedSubmissionGrace) else {
+                state.typedSubmissionGracePending = false
+                return false
+            }
+            switch event {
+            case .keyPressed, .mouseClicked:
+                state.typedSubmissionGracePending = false
+                return true
+            case .scrollWheel:
+                state.typedSubmissionGracePending = false
+                return false
+            case .mouseMoved, .escapePressed:
+                return false
+            }
         }
     }
 
