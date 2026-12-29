@@ -159,13 +159,16 @@ public struct ChatGPTSession: ChatGPTTokenSource {
     /// whether OpenAI confirmed the revocation; the tokens are gone either way.
     @discardableResult
     public func signOut() async throws -> Bool {
-        let removed = try await gate.run {
-            let tokens = try? await tokens() // An unreadable record still has to be deleted.
+        let removed: (isAbsent: Bool, tokens: ChatGPTTokens?) = try await gate.run {
+            let stored = try? await readStored(TokenRecord.self, .session)
+            let tokens: ChatGPTTokens? = if case let .value(record)? = stored { record.value } else { nil }
+            let isAbsent = if case .absent? = stored { true } else { false }
+            // An unreadable record still has to be deleted.
             try await storage { try await store.removeValue(for: .session) }
-            return tokens
+            return (isAbsent, tokens)
         }
-        guard let removed else { return true }
-        return await revoke(removed.refresh, clientID: removed.clientID)
+        guard let tokens = removed.tokens else { return removed.isAbsent }
+        return await revoke(tokens.refresh, clientID: tokens.clientID)
     }
 
     // MARK: - Records
@@ -253,10 +256,22 @@ public struct ChatGPTSession: ChatGPTTokenSource {
 
     // MARK: - Storage
 
+    private enum StoredRecord<Record> {
+        case absent
+        case unreadable
+        case value(Record)
+    }
+
+    private func readStored<Record: Decodable>(_ type: Record.Type, _ slot: ChatGPTCredentialSlot) async throws -> StoredRecord<Record> {
+        guard let secret = try await storage({ try await store.value(for: slot) }) else { return .absent }
+        guard let record = try? JSONDecoder().decode(type, from: Data(secret.reveal().utf8)) else { return .unreadable }
+        return .value(record)
+    }
+
     private func read<Record: Decodable>(_ type: Record.Type, _ slot: ChatGPTCredentialSlot) async throws -> Record? {
-        guard let secret = try await storage({ try await store.value(for: slot) }) else { return nil }
         // A record this build cannot read is the same as none: the person signs in again.
-        return try? JSONDecoder().decode(type, from: Data(secret.reveal().utf8))
+        if case let .value(record) = try await readStored(type, slot) { return record }
+        return nil
     }
 
     private func write(_ record: some Encodable, _ slot: ChatGPTCredentialSlot) async throws {
