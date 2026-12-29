@@ -156,7 +156,10 @@ jobs:
                   echo "::error::Too little time left to cancel and retry run $RUN safely."
                   exit 1
                 fi
-                gh api -X POST "$run/cancel"
+                # The server may have accepted a cancellation even if its response was lost.
+                if ! timeout 15s gh api -X POST "$run/cancel" > /dev/null; then
+                  echo "::warning::No confirmation for cancellation of run $RUN. Checking its state before retrying."
+                fi
                 status=cancelled
                 break ;;
               *) exit 0 ;;
