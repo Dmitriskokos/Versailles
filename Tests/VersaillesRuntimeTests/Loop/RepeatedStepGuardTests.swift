@@ -57,6 +57,27 @@ struct RepeatedStepGuardTests {
         #expect(refuses(on: .mac) == line.hasSuffix("+delete"))
     }
 
+    @Test("Diminuir o zoom em duas respostas seguidas não é barrado", arguments: [HostSystem.windows, .linux])
+    func zoomOutIsNotHeldBack(_ system: HostSystem) throws {
+        let action = Action.press(try KeyCombo(key: "minus", modifiers: [.command]))
+        let refused = RepeatedStepGuard.refuses(
+            action, scene: StepScene(), focusTakesText: false,
+            after: .init(action: action, scene: StepScene(), changedScreen: true, round: 0), round: 1,
+            request: "diminui o zoom", on: system)
+        #expect(!refused)
+    }
+
+    @Test("Ctrl+- on a cell of a spreadsheet still goes once", arguments: [HostSystem.windows, .linux])
+    func spreadsheetMinusOnce(_ system: HostSystem) throws {
+        let action = Action.press(try KeyCombo(key: "minus", modifiers: [.command]))
+        let cell = StepScene(targetRole: .cell)
+        let refused = RepeatedStepGuard.refuses(
+            action, scene: cell, focusTakesText: false,
+            after: .init(action: action, scene: cell, changedScreen: true, round: 0), round: 1,
+            request: "apaga a linha", on: system)
+        #expect(refused)
+    }
+
     private func box(_ name: String, y: Double, _ role: ElementRole = .checkbox) -> StepScene {
         var scene = button(name, role)
         scene.targetFrame = Rect(x: 40, y: y, width: 16, height: 16)

@@ -9175,7 +9175,8 @@ public actor SessionCoordinator {
                 && named.map { DragByReference.answers(for: $0, on: currentObservation) } != true
         }
         if !Self.isBlock(decision), let refusal = (seenButCut ? StepRefusal.unseenElement(at: step.action) : nil)
-            ?? StepRefusal.check(step.action, target: approvedTarget, application: gateContext.focusedApp) {
+            ?? StepRefusal.check(step.action, target: approvedTarget, application: gateContext.focusedApp,
+                                 on: currentObservation?.snapshot, of: system) {
             let outcome: ActionOutcome = .failed(reason: refusal.reason)
             await dependencies.journal.record(step: step, outcome: outcome, duration: .zero, effectApplied: false)
             await dependencies.eventBus.publish(.stepFinished(step, outcome))
@@ -11679,7 +11680,8 @@ public actor SessionCoordinator {
     /// Waits for it by event (`FrontApplicationWaiting`), then observes again so the gate and the executor
     /// see that app. If it never comes forward, the shortcut is not sent anywhere. Nil when the step may go on.
     private func ensureOpenedApplicationInFront(before step: ActionStep, generation: UInt64) async -> StepFlowResult? {
-        guard step.origin == .fastPath, case let .press(combo) = step.action, combo.targetsFrontApplication,
+        guard step.origin == .fastPath, case let .press(combo) = step.action,
+              combo.targetsFrontApplication(on: currentObservation?.snapshot, of: system),
               let opened = turnOpenedApplication else { return nil }
         if let refusedShortcut, refusedShortcut.step == step.id { return refusedShortcut.result }
         if Self.sameApplication(currentObservation?.metadata?.focusedApp ?? currentObservation?.snapshot.app, opened) {

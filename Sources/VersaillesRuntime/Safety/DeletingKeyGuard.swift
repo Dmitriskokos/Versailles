@@ -20,9 +20,17 @@ enum DeletingKeyGuard {
     /// applications open, which `screen` tells.
     static func deletes(_ combo: KeyCombo, on screen: AccessibilitySnapshot? = nil, of system: HostSystem = .current) -> Bool {
         if combo.key == "delete" || combo.key == "forward-delete" { return true }
-        guard combo.mayDelete(on: system), let screen else { return false }
-        var target = TargetContext(app: screen.app, element: screen.elements.first(where: \.isFocused),
-                                   isWebPage: screen.elements.contains { $0.rawRole == "AXWebArea" })
+        guard let screen else { return false }
+        return deletes(combo, at: focus(in: screen), in: screen.app,
+                       isWebPage: screen.elements.contains { $0.rawRole == "AXWebArea" }, of: system)
+    }
+
+    /// The same for whoever has the element and the application at hand, without a whole reading of the screen.
+    /// Ctrl+- is read here too, where the spreadsheet is known: outside it, it only makes the text smaller.
+    static func deletes(_ combo: KeyCombo, at element: ScreenElement?, in app: AppRef?, isWebPage: Bool,
+                        of system: HostSystem = .current) -> Bool {
+        if combo.key == "delete" || combo.key == "forward-delete" { return true }
+        var target = TargetContext(app: app, element: element, isWebPage: isWebPage)
         target.system = system
         return combo.meaning(at: target).key == "delete"
     }
@@ -102,12 +110,14 @@ enum DeletingKeyGuard {
         FieldFinder.withTheFocus(on: snapshot).map { $0.id != focused.id } == true
     }
 
-    /// Whether `action` selects text in the field with the focus: ⌘A, or ⇧ with an arrow, Home or End.
+    /// Whether `action` selects text in the field with the focus: ⌘A, or ⇧ with an arrow, Home or End, with Control too for up and down, as Windows and Linux keep it.
     static func selectsText(_ action: Action) -> Bool {
         guard case let .press(combo) = action else { return false }
         if combo.key == "a" { return combo.modifiers == [.command] }
-        return ["up", "down", "left", "right", "home", "end"].contains(combo.key) && combo.modifiers.contains(.shift)
-            && combo.modifiers.isSubset(of: [.shift, .option, .command])
+        guard ["up", "down", "left", "right", "home", "end"].contains(combo.key), combo.modifiers.contains(.shift) else { return false }
+        let allowed: Set<Modifier> = ["up", "down"].contains(combo.key)
+            ? [.shift, .option, .command, .control] : [.shift, .option, .command]
+        return combo.modifiers.isSubset(of: allowed)
     }
 
     /// The field with the focus, when it holds ordinary text: no secret, no payment, no terminal, nothing of Versailles itself.

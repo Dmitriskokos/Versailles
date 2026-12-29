@@ -14,7 +14,10 @@ struct StepRefusal: Equatable, Sendable {
     /// - Parameters:
     ///   - target: the element approved for the step; nil when none is known.
     ///   - application: the application in front when the step was checked.
-    static func check(_ action: Action, target: ScreenElement?, application: AppRef?) -> StepRefusal? {
+    ///   - screen: the reading the step was judged on, when there is one.
+    ///   - system: the system whose names the keys have.
+    static func check(_ action: Action, target: ScreenElement?, application: AppRef?,
+                      on screen: AccessibilitySnapshot? = nil, of system: HostSystem = .current) -> StepRefusal? {
         if case let .typeText(text, _) = action, ControlCharacterPolicy.containsForbidden(text) {
             return StepRefusal(
                 reason: ActionExecutor.controlCharacterReason,
@@ -39,7 +42,7 @@ struct StepRefusal: Equatable, Sendable {
             }
         }
         switch action {
-        case let .press(combo) where combo.targetsFrontApplication:
+        case let .press(combo) where combo.targetsFrontApplication(on: screen, of: system):
             guard application == nil else { return nil }
             return StepRefusal(
                 reason: "No application known to be in front",
@@ -121,8 +124,19 @@ extension KeyCombo {
     /// deleting key (Cmd+Delete moves the selected file to the Trash) acts on what has the focus, so it goes only to
     /// the element approved to take it, checked live (`DeletingKeyGuard`). A media key acts on whatever plays and
     /// never on a field, so it needs no focused element either.
-    var targetsFrontApplication: Bool {
-        !isPaste && !DeletingKeyGuard.deletes(self)
-            && (!modifiers.isDisjoint(with: [.command, .control]) || isSystemKey)
+    var targetsFrontApplication: Bool { targetsFrontApplication(on: nil, of: .current) }
+
+    func targetsFrontApplication(on screen: AccessibilitySnapshot? = nil, of system: HostSystem = .current) -> Bool {
+        frontShortcut(deletes: DeletingKeyGuard.deletes(self, on: screen, of: system))
+    }
+
+    /// The same for whoever holds the approved element and its application, without a whole reading of the screen.
+    func targetsFrontApplication(landingOn element: ScreenElement?, in app: AppRef?, isWebPage: Bool,
+                                 of system: HostSystem = .current) -> Bool {
+        frontShortcut(deletes: DeletingKeyGuard.deletes(self, at: element, in: app, isWebPage: isWebPage, of: system))
+    }
+
+    private func frontShortcut(deletes: Bool) -> Bool {
+        !isPaste && !deletes && (!modifiers.isDisjoint(with: [.command, .control]) || isSystemKey)
     }
 }
