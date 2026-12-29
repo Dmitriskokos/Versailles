@@ -220,6 +220,8 @@ public struct CommandGrammar: Sendable {
         guard words.count >= 5 else { return false }
         // "abre as configurações de data e hora": one page of the Settings, not two requests.
         if (1...2).contains(where: { settingsPage(Array(words[$0...])) != nil }) { return false }
+        // "digita ls e aperta enter": the key that closes a dictation, and not a second order.
+        if FieldTypingRequest.typingVerbs.contains(words[0]), RequestSpans.keyAfterConnector(words) { return false }
         // "abre o Safari e digita ..." / "open Safari and type ..."
         let joins = words.indices.filter { words[$0] == "e" || words[$0] == "and" }
         guard !joins.isEmpty else { return false }
@@ -1512,9 +1514,29 @@ public struct CommandGrammar: Sendable {
         if name.count > 1, name.last == "key" { name = name.dropLast() }
         guard name.count == 1, let key = name.first, ["enter", "return", "tab", "esc", "escape"].contains(key),
               let action = spokenKeyAction(key: key, modifiers: []) else { return nil }
-        let head = said[..<tokens.tokens[verb].range.lowerBound].trimmingCharacters(in: .whitespaces)
+        var head = said[..<tokens.tokens[verb].range.lowerBound].trimmingCharacters(in: .whitespaces)
+        // "Digita ls e dá Enter": the connectors that join the key to the dictation are no part of the text.
+        if verb >= 2, CompoundRequest.connectors.contains(words[verb - 1]),
+           let cut = Self.beforeTheConnector(head) { head = cut }
         // The stop is the recognizer's mark of the end, not a letter of the text.
         return (inTerminal ? Self.withoutTheClosingStop(head) : head.hasSuffix(".") ? String(head.dropLast()) : head, action)
+    }
+
+    /// `head` without the connectors that close it, and the comma or the stop the recognizer put before them. Nil when none is there.
+    private static func beforeTheConnector(_ head: String) -> String? {
+        var rest = head
+        var removed = false
+        while true {
+            let trimmed = rest.trimmingCharacters(in: .whitespaces)
+            let words = LiveSpeechTokens(trimmed).words
+            guard let last = words.last, CompoundRequest.connectors.contains(last) else { break }
+            let tokens = LiveSpeechTokens(trimmed).tokens
+            rest = String(trimmed[..<tokens[tokens.count - 1].range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            removed = true
+        }
+        guard removed else { return nil }
+        let bare = rest.trimmingCharacters(in: CharacterSet(charactersIn: ",;."))
+        return bare.isEmpty ? nil : bare
     }
 
     /// `said` without the one stop the recognizer closes it with, which a terminal takes as part of the command. After a space, a slash
