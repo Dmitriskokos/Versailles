@@ -3946,7 +3946,7 @@ public actor SessionCoordinator {
                 let player = need == .position && !isAGuess ? PlayerControls.likelyPlayer(in: initialObservation.snapshot)
                     : PlayerControls.player(in: initialObservation.snapshot)
                 if let player {
-                    for action in PlayerControls.reveal(over: player, in: initialObservation.snapshot) {
+                    revealLoop: for action in PlayerControls.reveal(over: player, in: initialObservation.snapshot) {
                         let step = ActionStep(
                             id: UUID(), action: action, origin: .fastPath,
                             provenance: TurnRouterEngine.provenance(
@@ -3962,9 +3962,32 @@ public actor SessionCoordinator {
                         case .stopTurnInterrupted:
                             launchDetachedTeardownIfActive(generation: generation)
                             return .turnOver
-                        case .intervened:
-                            _ = await settleAfterIntervention(turnDeadline: turnDeadline, generation: generation)
-                            return .turnOver
+                        case let .intervened(effectApplied, succeeded):
+                            if !succeeded && effectApplied {
+                                launchDetachedTeardownIfActive(generation: generation)
+                                await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
+                                guard canContinueGeneration(generation) else { return .turnOver }
+                                await emitTiming(stage: .turnFinished, turnID: turnID, detail: "target-changed")
+                                await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                                return .turnOver
+                            }
+                            guard await settleAfterIntervention(turnDeadline: turnDeadline, generation: generation) else {
+                                return .turnOver
+                            }
+                            guard let fresh = currentObservation else {
+                                launchDetachedTeardownIfActive(generation: generation)
+                                await presentFailure(PersonIntervention.stoppedAfterInputMessage(), generation: generation)
+                                guard canContinueGeneration(generation) else { return .turnOver }
+                                await emitTiming(stage: .turnFinished, turnID: turnID, detail: "stopped")
+                                await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                                return .turnOver
+                            }
+                            routingObservation = fresh
+                            observationLacksPicture = true
+                            route = nil
+                            await dependencies.router.cancelSpeculation()
+                            if succeeded { revealed = true }
+                            break revealLoop
                         case .stopTurnCleanly, .stopTurnLimitReached:
                             launchDetachedTeardownIfActive(generation: generation)
                             await emitTiming(stage: .turnFinished, turnID: turnID,

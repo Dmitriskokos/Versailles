@@ -59,6 +59,14 @@ final class PersonIntervention: @unchecked Sendable {
         SpokenMessages.targetChanged(preferredLanguages: preferredLanguages)
     }
 
+    static func stoppedAfterInputMessage(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        appText(
+            "Parei o pedido porque você mexeu na tela.",
+            "I stopped the request because you changed the screen.",
+            preferredLanguages: preferredLanguages
+        )
+    }
+
     var currentRevision: UInt64 {
         lock.withLock { state.revision }
     }
