@@ -1515,9 +1515,12 @@ public struct CommandGrammar: Sendable {
         guard name.count == 1, let key = name.first, ["enter", "return", "tab", "esc", "escape"].contains(key),
               let action = spokenKeyAction(key: key, modifiers: []) else { return nil }
         var head = said[..<tokens.tokens[verb].range.lowerBound].trimmingCharacters(in: .whitespaces)
-        // "Digita ls e dá Enter": the connectors that join the key to the dictation are no part of the text.
-        if verb >= 2, CompoundRequest.connectors.contains(words[verb - 1]),
-           let cut = Self.beforeTheConnector(head) { head = cut }
+        // "Digita ls e dá Enter": the connectors that join the key to the dictation are no part of the text. A stop between them
+        // ends the dictation first, so "Digita a e. Aperta enter" types "a e", the connector included.
+        if verb >= 2, CompoundRequest.connectors.contains(words[verb - 1]) {
+            let gap = said[tokens.tokens[verb - 1].range.upperBound..<tokens.tokens[verb].range.lowerBound]
+            if !gap.contains(where: ".!?…".contains), let cut = Self.beforeTheConnector(head) { head = cut }
+        }
         // The stop is the recognizer's mark of the end, not a letter of the text.
         return (inTerminal ? Self.withoutTheClosingStop(head) : head.hasSuffix(".") ? String(head.dropLast()) : head, action)
     }
@@ -1535,7 +1538,11 @@ public struct CommandGrammar: Sendable {
             removed = true
         }
         guard removed else { return nil }
-        let bare = rest.trimmingCharacters(in: CharacterSet(charactersIn: ",;."))
+        // The comma and the stop are the recognizer's only where they stick to a word ("ls.", "ls,"). A dot set apart is the
+        // command's own: "git add ." and "cd .." keep it.
+        var bare = rest.trimmingCharacters(in: .whitespaces)
+        while bare.hasSuffix(",") || bare.hasSuffix(";") { bare = String(bare.dropLast()).trimmingCharacters(in: .whitespaces) }
+        bare = withoutTheClosingStop(bare).trimmingCharacters(in: .whitespaces)
         return bare.isEmpty ? nil : bare
     }
 
