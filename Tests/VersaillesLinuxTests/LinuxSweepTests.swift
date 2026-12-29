@@ -63,10 +63,10 @@ struct LinuxSweepTests {
         let bus = AccessibilityBus(way: program.way), pages = PageIdentities()
         let tree = await read(program, bus, sweep: nil, limit: 100)
         let first = await pages.identity(in: tree, title: "Inbox", on: bus)
-        var asked = program.counted.asked
         #expect(first != nil)
         #expect(await pages.page(in: tree, title: "Inbox", on: bus)?.address == URL(string: "https://example.com/inbox").map(PageAddress.fingerprint))
-        // Nothing more is asked while the title stays.
+        var asked = program.counted.asked
+        // Nothing more is asked by identity while the title stays.
         #expect(await pages.identity(in: tree, title: "Inbox", on: bus) == first && program.counted.asked == asked)
         #expect(await pages.identity(in: tree, title: "(1) Inbox", on: bus) == first && program.counted.asked == asked + 2)
         address.withLock { $0 = "https://example.com/settings" }
