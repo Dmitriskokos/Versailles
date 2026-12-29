@@ -7815,7 +7815,7 @@ public actor SessionCoordinator {
     private func isSeenDone(_ parts: SeenDone?, _ worked: [RepeatedStepGuard.Worked], before: AccessibilitySnapshot?) -> Bool {
         (observationIsPartial || currentObservation?.snapshot.isPageUnread != true)
             && parts?.isDone(.init(local: turnLocalSteps, worked: worked, written: lastStepWrittenField, opened: turnOpenedApplication,
-                                   before: before, now: currentObservation?.snapshot)) == true
+                                   newItem: turnItem?.isLost == false ? turnItem?.application : nil, before: before, now: currentObservation?.snapshot)) == true
     }
 
     /// Whether the screen in front is the one an answer that went on by name was written for (`NamesAhead`).

@@ -1465,7 +1465,8 @@ public struct ActionExecutor: Sendable {
             try await accessibility.setValue(written, on: element.id)
             await tracker.markEffectApplied()
             if readsBackText {
-                _ = try await confirmWritten(written, into: element, before: element.value, typed: false)
+                await tracker.setWrittenField(
+                    try await confirmWritten(written, into: element, before: element.value, typed: false))
             }
 
         case let .wait(milliseconds):
