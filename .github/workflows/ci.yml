@@ -198,6 +198,9 @@ jobs:
       # under HOME, and the tests look for them in the home of the user, as they are the same on a computer of a person.
       - name: Test the Linux desktop
         if: matrix.part == 'desktop' || matrix.part == 'all'
+        # At width 64 the microphone test waited over a minute on the main actor. Keep its deadline unchanged.
+        env:
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
         shell: bash
         run: |
           export HOME=/root
