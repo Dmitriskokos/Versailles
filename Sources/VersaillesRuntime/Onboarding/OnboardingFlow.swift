@@ -693,7 +693,7 @@ public actor OnboardingFlow {
     /// reason and never counted as "no key saved".
     private func readDecisionKey(in configuration: ProvidersConfiguration) async -> (present: Bool, problem: SecretAccessProblem?) {
         let decisionRefs = configuration.providers
-            .filter { $0.enabled && $0.effectiveKind == .decision }
+            .filter { $0.suppliesDecisionKey }
             .compactMap(\.secretRef)
         var problem: SecretAccessProblem?
         for ref in decisionRefs {
@@ -849,7 +849,7 @@ public actor OnboardingFlow {
         let config = try configurationStore.loadIfPresent() ?? .defaults
         try ConfigurationValidator.validate(config)
         let isRealEnabledDecisionRef = config.providers.contains {
-            $0.enabled && $0.effectiveKind == .decision && $0.secretRef == ref
+            $0.suppliesDecisionKey && $0.secretRef == ref
         }
 
         // A new key invalidates any earlier test of the providers that use it.
@@ -1315,7 +1315,7 @@ public actor OnboardingFlow {
             return .passed(providerID: decision.id, detail: "Decision provider ready")
         }
 
-        let enabledDecisionEntries = configuration.providers.filter { $0.enabled && $0.effectiveKind == .decision }
+        let enabledDecisionEntries = configuration.providers.filter { $0.suppliesDecisionKey }
         if let firstDecision = enabledDecisionEntries.first {
             let decisionIDs = Set(enabledDecisionEntries.map(\.id))
             if let decisionIssue = buildResult.issues.first(where: { decisionIDs.contains($0.providerID) }) {
