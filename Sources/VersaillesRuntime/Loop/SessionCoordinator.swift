@@ -3981,7 +3981,7 @@ public actor SessionCoordinator {
         turnSawItStarted = false
         turnAwaitsItsBar = false
         turnSkip = nil
-        if pausesPlayer { dependencies.recentRequest.pause.spend() }
+        if pausesPlayer { dependencies.recentRequest.pause.invalidateAttempt() }
         noteWhatIsAsked(continuedQuestion == nil && !pausesPlayer ? transcript : nil)
         turnEarlier = whatCameBefore(transcript)
         turnTexts = turnEarlier.compactMap(\.text)
@@ -9211,7 +9211,13 @@ public actor SessionCoordinator {
         case .some: false
         case nil: request.map { PlaybackRequest.asks($0.text, opened: []) } ?? false
         }
-        if turnIsMedia, request.map(FastPathEngine().saysResumeAlone) != true { dependencies.recentRequest.pause.spend() }
+        if turnIsMedia, request.map(FastPathEngine().saysResumeAlone) != true {
+            if turnIntent == .media(.pause) {
+                dependencies.recentRequest.pause.invalidateAttempt()
+            } else {
+                dependencies.recentRequest.pause.spend()
+            }
+        }
         turnFollowUpLine = decision.flatMap { FollowUpRequest.line(of: $0, saying: request?.text ?? "") }
     }
 
