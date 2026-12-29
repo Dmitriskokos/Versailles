@@ -207,7 +207,7 @@ struct SiteRequest {
 extension SearchSites {
     static let enterVerbs: Set<String> = ["entra", "entre", "entrar", "vai", "va", "acessa", "acesse", "abre", "abra", "go", "open"]
     /// Words that may sit between "entra" and the site: "entra no", "vai para a", "go to the".
-    static let enterArticles: Set<String> = ["no", "na", "o", "a", "em", "ao", "para", "pra", "to", "the", "on", "in"]
+    static let enterArticles: Set<String> = ["no", "na", "o", "a", "em", "ao", "para", "pra", "pro", "to", "the", "on", "in"]
     /// Verbs that ask for something to be played or put: the search runs locally, the choice stays with the model.
     static let playVerbs: Set<String> = ["coloca", "coloque", "toca", "toque", "poe", "ponha", "bota", "bote", "play", "put"]
     /// Verbs that only ask for the search: nothing is left for the model.
@@ -308,15 +308,35 @@ extension SearchSites {
             var index = 1
             while index < min(rest.count, 3), enterArticles.contains(rest[index]) { index += 1 }
             // "entra no site da <site>", "go to the page of <site>".
+            var saidSite = false
             if index + 2 < rest.count, ["site", "website", "pagina"].contains(rest[index]),
-               ["da", "do", "de", "of"].contains(rest[index + 1]) { index += 2 }
-            guard let found = site(at: index, in: rest) else { return nil }
+               ["da", "do", "de", "of"].contains(rest[index + 1]) {
+                index += 2
+                saidSite = true
+            }
+            let addressStart = index
+            func spokenAddress() -> (request: SiteRequest, remainderStart: Int?)? {
+                var target = addressStart
+                var targetSaidSite = saidSite
+                if !targetSaidSite, target + 1 < rest.count, ["site", "website", "pagina", "page"].contains(rest[target]) {
+                    target += 1
+                    targetSaidSite = true
+                }
+                guard target < rest.count,
+                      let url = WebAddress.spokenURL(
+                        words: Array(rest[target...]),
+                        original: alignment.originalText(wordRange: (target + start)..<(rest.count + start)),
+                        saidSite: targetSaidSite
+                      ) else { return nil }
+                return (SiteRequest(action: .openURL(url), remainder: nil), nil)
+            }
+            guard let found = site(at: index, in: rest) else { return spokenAddress() }
             index += found.count
             while index < rest.count, connectors.contains(rest[index]) { index += 1 }
             guard index < rest.count else { return (SiteRequest(action: .openURL(found.site.home), remainder: nil), nil) }
             let clauseStart = index
             let action = rest[index]
-            guard playVerbs.contains(action) || searchVerbs.contains(action) else { return nil }
+            guard playVerbs.contains(action) || searchVerbs.contains(action) else { return spokenAddress() }
             index += 1
             if index < rest.count, queryIntroducers.contains(rest[index]) { index += 1 }
             return search(found.site, index..<rest.count,
@@ -760,7 +780,8 @@ extension SearchSites {
         }
         let rest = Array(words[lower..<upper])
         guard let first = rest.first, !nonQueryStarts.contains(first), !rest.contains(where: sequencers.contains),
-              !pointsAtTheScreen(rest), !rest.contains("aqui"), !rest.contains("here") else { return nil }
+              !pointsAtTheScreen(rest), !rest.contains("aqui"), !rest.contains("here"),
+              !WebAddress.containsSpokenDomain(rest) else { return nil }
         let spelled = OriginalAlignment(words: words, original: original)
         if isOfOneInFront(rest, after: verb, isClear: isClear, spelled: { spelled.originalText(wordRange: (lower + $0)..<(lower + $0 + 1)) }) { return nil }
         if articles.contains(first), !isClear || rest.dropFirst().first.map(placeNouns.contains) == true {

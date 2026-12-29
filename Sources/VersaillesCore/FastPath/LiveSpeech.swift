@@ -1666,7 +1666,7 @@ public struct LiveSpeechCoordinator: Sendable {
                 skipped = first
             }
         } else if acted.last?.clause == .open, acted.last?.window == nil, !saidApart && !LiveSpeechSegmenter.actionVerbs.contains(words[cursor])
-            || SearchSites.request(words: Array(words[cursor...]), original: nil) != nil {
+            || SearchSites.request(words: Array(words[cursor...]), original: tokens.text(from: cursor)) != nil {
             // "abre as notas do trabalho": the opening ran on a stable name the person then went on qualifying.
             // Or "…, entra no <site> e coloca X": the page opens in the app just opened, which only the request
             // said whole, from the opening on, can do. Hand the whole clause over; opening an app that is already
@@ -1711,7 +1711,7 @@ public struct LiveSpeechCoordinator: Sendable {
         for (end, next) in joints where next < tokens.words.count {
             let rest = Array(tokens.words[next...])
             // A site said after the browser is opened by the request said whole.
-            guard CalledByName.imperatives.contains(rest[0]), SearchSites.request(words: rest, original: nil) == nil,
+            guard CalledByName.imperatives.contains(rest[0]), SearchSites.request(words: rest, original: tokens.text(from: next)) == nil,
                   classify(tokens.text(of: ran.lowerBound..<end), lastActionLine: done.lineBefore).action == action,
                   !classify(tokens.text(from: next), lastActionLine: done.lineBefore).isUnread else { continue }
             // A loose word that ran with the order ("abre o Notas aí e …") is not said again.

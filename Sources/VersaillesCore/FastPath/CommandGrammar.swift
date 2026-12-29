@@ -706,9 +706,18 @@ public struct CommandGrammar: Sendable {
             return .local([.openApplication(name: app.displayName)])
         }
 
-        // An address: "abre o site example.com", "abre example.com". Only the web opens; a scheme that is
-        // not http or https is refused with a sentence.
+        // An address: "abre o site example.com", "abre example.com", "abre o example ponto com". Only the web opens;
+        // a scheme that is not http or https is refused with a sentence. "vai pro / go to" accepts spoken https only.
         if isOpen, let address = addressMatch(rest: rest, original: originalObject) { return address }
+        if isGo {
+            var index = 1
+            while index < min(words.count, 3), SearchSites.enterArticles.contains(words[index]) || ["pro", "pra"].contains(words[index]) { index += 1 }
+            let target = withoutLooseEnd(stripPolitenessTail(Array(words[index...])))
+            let targetOriginal = OriginalAlignment(words: words, original: originalRemainder)
+                .originalText(wordRange: index..<(index + target.count))
+                .map(Self.trimmedObject)
+            if let address = addressMatch(rest: target, original: targetOriginal, spokenOnly: true) { return address }
+        }
 
         // The words have no signs: "Notepad++" is told from "Notepad" by how it was written, said to be an app or not.
         if let original = originalObject, original.contains(where: "+#".contains) {
@@ -1219,7 +1228,7 @@ public struct CommandGrammar: Sendable {
     /// default browser, through the same `open-url` as a search, and the step passes the safety gate as any
     /// other. Needs the word "site" or something shaped like a domain (a dot and a valid top-level domain).
     /// Only http and https: "javascript:", "file:", "data:" and any other scheme are refused with a sentence.
-    private func addressMatch(rest: [String], original: String?) -> CommandMatch? {
+    private func addressMatch(rest: [String], original: String?, spokenOnly: Bool = false) -> CommandMatch? {
         var words = rest
         var text = original
         var saidSite = false
@@ -1228,14 +1237,19 @@ public struct CommandGrammar: Sendable {
             words.removeFirst()
             text = text.flatMap { Self.droppingFirstToken($0) }
         }
-        // The address is one word in the original; "site do banco" is not one.
-        if let text, !text.contains(where: \.isWhitespace) {
-            if let scheme = Self.unsupportedScheme(of: text) { return .clarify(.unsupportedAddress(scheme: scheme)) }
-            if let url = WebAddress.url(from: text, saidSite: saidSite) { return .local([.openURL(url)]) }
-            return nil
+        if !spokenOnly {
+            // The address is one word in the original; "site do banco" is not one.
+            if let text, !text.contains(where: \.isWhitespace) {
+                if let scheme = Self.unsupportedScheme(of: text) { return .clarify(.unsupportedAddress(scheme: scheme)) }
+                if let url = WebAddress.url(from: text, saidSite: saidSite) { return .local([.openURL(url)]) }
+                return nil
+            }
+            // No original to read (a test, a recognizer): "example com" after the normalizer took the dot.
+            if text == nil, words.count == 2, let url = WebAddress.url(host: words[0] + "." + words[1], saidSite: saidSite) {
+                return .local([.openURL(url)])
+            }
         }
-        // No original to read (a test, a recognizer): "example com" after the normalizer took the dot.
-        if text == nil, words.count == 2, let url = WebAddress.url(host: words[0] + "." + words[1], saidSite: saidSite) {
+        if let url = WebAddress.spokenURL(words: words, original: text, saidSite: saidSite) {
             return .local([.openURL(url)])
         }
         return nil

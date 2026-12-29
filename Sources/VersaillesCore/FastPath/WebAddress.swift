@@ -28,6 +28,111 @@ enum WebAddress {
         url(from: host, saidSite: saidSite)
     }
 
+    /// An https URL for an address spoken aloud ("example ponto com", "github ponto com barra versailles",
+    /// "mercado livre ponto com ponto br") or written as a domain ("example.com", "example.com barra docs").
+    ///
+    /// Strictly https and domain-only: explicit http, other schemes, userinfo, ports, localhost, and IP addresses
+    /// return nil so they keep going through the existing paths.
+    static func spokenURL(words: [String], original: String? = nil, saidSite: Bool = false) -> URL? {
+        guard !words.isEmpty else { return nil }
+        let parts = words.split(omittingEmptySubsequences: false, whereSeparator: slashWords.contains).map(Array.init)
+        guard let hostWords = parts.first, !hostWords.isEmpty else { return nil }
+        let pathParts = Array(parts.dropFirst())
+
+        let trimmed = original?.trimmingCharacters(in: CharacterSet(charactersIn: ",;!?").union(.whitespacesAndNewlines))
+        let originalTokens = trimmed.map { $0.split(whereSeparator: \.isWhitespace).map(String.init) }
+        let rawHostParts = originalTokens?.prefix { !slashWords.contains(TextNormalizer.normalize(String($0))) }
+
+        let host: String
+        var basePath: String?
+        if let dotIndex = hostWords.firstIndex(where: { $0 == "ponto" || $0 == "dot" }) {
+            guard dotIndex >= 1, dotIndex <= 5,
+                  !hostWords.contains(where: spokenForbiddenWords.contains),
+                  !containsAdjacent(hostWords, "dois", "pontos") else { return nil }
+            if let rawHostParts, rawHostParts.joined().contains(where: ":@?#/\\".contains) { return nil }
+            let nameWords = Array(hostWords[..<dotIndex])
+            guard nameWords.allSatisfy({ !$0.isEmpty && $0.allSatisfy(isHostCharacter) }),
+                  !nameWords.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return nil }
+            let label = nameWords.joined()
+            guard !label.hasPrefix("-"), !label.hasSuffix("-") else { return nil }
+            let tail = Array(hostWords[(dotIndex + 1)...])
+            guard let tld = spokenTLDs.first(where: { $0.words == tail })?.tld else { return nil }
+            host = label + "." + tld
+            guard isDomain(host, allowFileLike: false) else { return nil }
+        } else {
+            guard let rawHostParts, rawHostParts.count == 1 else { return nil }
+            let candidate = rawHostParts[0].trimmingCharacters(in: CharacterSet(charactersIn: ".,;!?")).lowercased()
+            guard candidate.contains("."), !candidate.contains(where: ":@?#\\".contains),
+                  !candidate.contains("/") || pathParts.isEmpty,
+                  let parsed = url(from: candidate, saidSite: saidSite),
+                  let components = URLComponents(url: parsed, resolvingAgainstBaseURL: false),
+                  components.scheme == "https", components.user == nil, components.password == nil, components.port == nil,
+                  let parsedHost = components.host, parsedHost != "localhost",
+                  !parsedHost.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return nil }
+            host = parsedHost
+            if !components.percentEncodedPath.isEmpty { basePath = components.percentEncodedPath }
+        }
+
+        var encodedPath: [String] = []
+        if !pathParts.isEmpty {
+            let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#%"))
+            for segmentWords in pathParts {
+                guard !segmentWords.isEmpty, segmentWords.count <= 2 else { return nil }
+                let segment = segmentWords.joined(separator: "-")
+                guard segment != ".", segment != "..", !segment.contains(where: "@:?#/\\".contains),
+                      let encoded = segment.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+                encodedPath.append(encoded)
+            }
+        }
+
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = host
+        if !encodedPath.isEmpty {
+            components.percentEncodedPath = "/" + encodedPath.joined(separator: "/")
+        } else if let basePath {
+            components.percentEncodedPath = basePath
+        }
+        guard components.user == nil, components.password == nil, components.port == nil,
+              let url = components.url, url.scheme == "https" else { return nil }
+        return url
+    }
+
+    /// Whether `words` contain a spoken web domain ("edample ponto com", "example dot com"),
+    /// so search never sends those words to a search engine.
+    static func containsSpokenDomain(_ words: [String]) -> Bool {
+        for index in words.indices.dropFirst() where words[index] == "ponto" || words[index] == "dot" {
+            let tail = words[(index + 1)...]
+            if spokenTLDs.contains(where: { tail.starts(with: $0.words) }) { return true }
+        }
+        return false
+    }
+
+    private static func isHostCharacter(_ char: Character) -> Bool {
+        char.isASCII && (char.isLetter || char.isNumber || char == "-")
+    }
+
+    private static func containsAdjacent(_ words: [String], _ first: String, _ second: String) -> Bool {
+        zip(words, words.dropFirst()).contains { $0 == first && $1 == second }
+    }
+
+    private static let slashWords: Set<String> = ["barra", "slash"]
+    private static let spokenForbiddenWords: Set<String> = ["arroba", "at", "porta", "port", "localhost", "http", "https"]
+    private static let spokenTLDs: [(words: [String], tld: String)] = [
+        (["com", "ponto", "br"], "com.br"),
+        (["com", "dot", "br"], "com.br"),
+        (["gov", "ponto", "br"], "gov.br"),
+        (["gov", "dot", "br"], "gov.br"),
+        (["com"], "com"),
+        (["org"], "org"),
+        (["net"], "net"),
+        (["br"], "br"),
+        (["io"], "io"),
+        (["dev"], "dev"),
+        (["app"], "app"),
+        (["ai"], "ai"),
+    ]
+
     static func isDomain(_ host: String, allowFileLike: Bool) -> Bool {
         let labels = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         guard labels.count >= 2, host.count <= 253 else { return false }
