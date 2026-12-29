@@ -287,6 +287,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         /// The way of the extension, and what the system is asked to say.
         var shell: SessionBus?
         var tellSystem: (@Sendable ((title: String, body: String)) -> Void)?
+        /// Builds the coordinator in place of the app's own, for tests that control its clock or confirmation wait.
+        var coordinator: (@Sendable (SessionCoordinator.Dependencies, SessionCoordinatorConfiguration, any FastPathApplicationResolving) -> SessionCoordinator)?
     }
 
     /// One session, put together and not yet the one of the app.
@@ -559,8 +561,10 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         connectVoice(to: &dependencies)
         dependencies.claudeIsHere = { ClaudeCodeDiscovery().isInAUsualPlace }
         connectPresence(to: &dependencies)
-        return Parts(coordinator: SessionCoordinator(dependencies: dependencies, configuration: sessionConfiguration(), applicationResolver: resolver),
-                     voice: voice, fastPath: fastPath)
+        let configuration = sessionConfiguration()
+        let coordinator = hooks.coordinator?(dependencies, configuration, resolver)
+            ?? SessionCoordinator(dependencies: dependencies, configuration: configuration, applicationResolver: resolver)
+        return Parts(coordinator: coordinator, voice: voice, fastPath: fastPath)
     }
 
     func makeFastPath(over applications: any FastPathApplicationResolving) -> FastPathEngine {
