@@ -1433,6 +1433,10 @@ public struct CommandGrammar: Sendable {
 
     /// `front`: the name of the application in front, which is one whether or not it is installed.
     private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: String?) -> CommandMatch? {
+        if let originalRemainder, let placed = DictatedWords.barePlacement(originalRemainder),
+           placed.text.split(separator: " ").count <= Self.longestDictation {
+            return .local([.typeText(text: WordsToWrite.written(placed.text), into: nil)])
+        }
         guard let first = words.first, FieldTypingRequest.typingVerbs.contains(first) else { return nil }
         if let originalRemainder, let split = keyAfterDictation(originalRemainder) {
             let head = TextNormalizer.normalize(split.head)
@@ -1533,7 +1537,14 @@ public struct CommandGrammar: Sendable {
 
     /// Where the words of `actions` go, when they were dictated with a place: "embaixo: ligar pro João".
     func placement(of actions: [Action], dictatedIn request: String?) -> TextPlacement? {
-        guard case .typeText? = actions.first, case let .words(_, place?)? = request.flatMap({ dictated($0) }) else { return nil }
+        guard case .typeText? = actions.first, let request else { return nil }
+        let place: DictatedWords.Place?
+        if case let .words(_, found?)? = dictated(request) {
+            place = found
+        } else {
+            place = DictatedWords.barePlacement(request)?.place
+        }
+        guard let place else { return nil }
         return switch place {
         case .here: nil
         case .line: .ownLine

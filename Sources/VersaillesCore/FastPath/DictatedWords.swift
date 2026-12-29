@@ -31,6 +31,18 @@ enum DictatedWords: Equatable {
         return opensWithAPlace(said) || closesWithWhereOrHow(said) || sends(said) || tells(said, isWriting: isWriting) || points(said) ? .told : .words(said.text, at: nil)
     }
 
+    /// A bare field placement followed by a colon and dictated words ("Embaixo: comprar pão", "Below: buy bread", "Em cima: Compras").
+    /// Only unambiguous line/end placements count, never room words or ordinary labels ("lista:", "no sábado:", "obs:").
+    static func barePlacement(_ text: String) -> (text: String, place: Place)? {
+        let said = LiveSpeechTokens(text)
+        guard let colon = colon(in: said),
+              let place = ends(Array(said.words[...colon.word])),
+              colon.word + 1 < said.words.count else { return nil }
+        let rest = String(said.text[colon.after...]).trimmingCharacters(in: .whitespaces)
+        guard !rest.isEmpty, !thereIsBelow.contains(said.words[colon.word + 1]) else { return nil }
+        return (rest, place)
+    }
+
     /// "Bom dia no Notas": an application said last is where the text goes, and is never typed with it. Between quotes it is the text.
     private static func closesWithAnApplication(_ said: LiveSpeechTokens, isApplication: (String) -> Bool) -> Bool {
         var end = said.words.count
