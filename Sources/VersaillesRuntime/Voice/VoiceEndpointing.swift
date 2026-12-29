@@ -413,6 +413,12 @@ public struct VoiceEndpointingDetector: Sendable {
     /// speech-level audio) was observed since the last reset.
     public var sawSpeech: Bool { hasSpeech }
 
+    /// Whether the sound has been silent for at least `duration` after qualified speech was heard.
+    func hasBeenSilent(for duration: Duration) -> Bool {
+        guard hasSpeech, let started = silenceStartedAtNanos else { return false }
+        return elapsedNanos(since: started, at: lastChunkNanos) >= Self.nanos(of: duration)
+    }
+
     /// Speech-level audio now (somebody talks, or something plays), a silence after it, or nothing over the floor yet.
     var background: WordsEndpoint.Background {
         guard hasSpeech else { return .lowVoice }

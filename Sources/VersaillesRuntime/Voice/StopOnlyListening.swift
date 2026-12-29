@@ -385,6 +385,8 @@ enum RequestStopSpotter {
 ///   recognizer rewrites the same words.
 /// - A "para" that may still become "para cima" is a stop when no word follows it for `unfinishedStopDelay`: the
 ///   recognizer gives no final text in the middle of a scroll, so nothing else would decide it.
+/// - A "para" that may still become "para o Safari" stops after `unfinishedParaSilence` of silence following it; a
+///   voice that goes on keeps the whole `unfinishedStopDelay`.
 /// - When the recognizer or the microphone fails, both are opened again once, within `reopenLimit`. If that does not
 ///   work, or they fail again, the stream finishes and the microphone closes: a dead microphone never passes for one
 ///   that hears.
@@ -401,6 +403,9 @@ public actor StopOnlyListener: StopOnlyListening {
     static let silentMicrophoneLimit: Duration = .seconds(2)
     /// How long "role para" waits for "cima" or "baixo".
     static let unfinishedStopDelay: Duration = .milliseconds(700)
+    /// How long a silence after a "para" makes it a stop, when no word goes on after it; a voice that goes on waits the
+    /// whole `unfinishedStopDelay`.
+    static let unfinishedParaSilence: Duration = .milliseconds(300)
     /// No new word for this long is a silence, not the recognizer catching up.
     static let speechPause: Duration = .seconds(1)
     /// The recognizer writes a word up to this long after it is said.
@@ -927,6 +932,7 @@ public actor StopOnlyListener: StopOnlyListening {
         }
         wordlessSince = words.isEmpty && !everyVoice.sawSpeech ? wordlessSince + ReplyHeldAudio.duration(of: chunk) : .zero
         if let limit = session?.forgetsWordlessAudio, wordlessSince >= limit { wordsStart.forgetTheUnwritten() }
+        stopAfterShortSilence(in: opening)
         guard question != nil else { return false }
         let now = clock.now()
         if let ended = voiceEndedAt {
@@ -1057,6 +1063,14 @@ public actor StopOnlyListener: StopOnlyListening {
             guard (try? await clock.sleep(deadline)) != nil, !Task.isCancelled else { return }
             await self?.nothingFollowed(in: opening)
         }
+        stopAfterShortSilence(in: opening)
+    }
+
+    /// A "para" waiting for its next word stops when the voice after it has been gone for `unfinishedParaSilence`.
+    private func stopAfterShortSilence(in opening: UInt64) {
+        guard unfinishedTask != nil, unfinishedAnswer == nil, unfinishedCommand == .stop,
+              everyVoice.hasBeenSilent(for: Self.unfinishedParaSilence) else { return }
+        nothingFollowed(in: opening)
     }
 
     private func nothingFollowed(in opening: UInt64) {
