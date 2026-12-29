@@ -365,6 +365,24 @@ struct InvocationLiveSpeechTests {
         #expect(await bench.session.turns == ["Abre o Safari."])
     }
 
+    /// Said before the stop, even when the queue only sees it after the stop: it never runs.
+    @Test func aRequestSaidBeforeASeenStopNeverRuns() async {
+        let bench = Bench()
+        let moment = Date()
+        let before = Transcript(id: UUID(), text: "Abre o Safari.", isFinal: true, locale: "pt-BR",
+                                startedAt: moment.addingTimeInterval(-1), updatedAt: moment.addingTimeInterval(-1), providerID: "teste")
+        let after = Transcript(id: UUID(), text: "Abre as notas.", isFinal: true, locale: "pt-BR",
+                               startedAt: moment.addingTimeInterval(1), updatedAt: moment.addingTimeInterval(1), providerID: "teste")
+        bench.live.stopSeen(at: moment)
+        bench.live.enqueue([LiveSpeechRequest(kind: .finalTurn(before), detail: before.text, clause: .other)])
+        _ = bench.live.dropWhatWaits(saidUntil: moment)
+        #expect(bench.live.queue.isEmpty, "what was said before the stop never runs, even arriving after it")
+        bench.live.enqueue([LiveSpeechRequest(kind: .finalTurn(after), detail: after.text, clause: .other)])
+        _ = bench.live.dropWhatWaits(saidUntil: moment)
+        await bench.settle()
+        #expect(await bench.session.turns == ["Abre as notas."], "what was said after the stop still runs")
+    }
+
     @Test func theWordsMustStopChangingFirst() async {
         let bench = Bench()
         bench.say("abre as notas, rola", pause: false)

@@ -115,11 +115,11 @@ final class WindowsLiveSpeech {
         switch await session.state {
         case .thinking, .acting, .awaitingConfirmation: endSentence()
         // Between two requests of the queue the session is at rest too.
-        case .idle, .listening: if live.hasOneWaiting { endSentence() } else { giveUp() }
+        case .idle, .listening: if live.hasRequestRunning { endSentence() } else { giveUp() }
         // A stop closes it too, and what was said after the stop may be here already.
         case .interrupted:
             await live.dropWhatWasStopped()
-            if live.hasOneWaiting { endSentence() } else { giveUp() }
+            if live.hasRequestRunning { endSentence() } else { giveUp() }
         case .error: giveUp()
         }
         guard preparesForSpeech else { return }
@@ -190,9 +190,21 @@ final class WindowsLiveSpeech {
     private func takenAfterGivingUp(_ final: Transcript, endings: Int?, seenStop: Date?) async -> Bool {
         let conversationEnded = voice?.conversationsEnded != endings
         let stoppedAt = await session.stoppedAt
-        // Said after a stop this speech already saw: that stop is no reason to take it.
-        let afterSeenStop = seenStop != nil && stoppedAt == seenStop
-        let stopped = conversationEnded || stoppedAt.map { final.updatedAt <= $0 } == true && !afterSeenStop
+        let stopped: Bool
+        if conversationEnded {
+            stopped = true
+        } else if let stoppedAt {
+            if final.updatedAt < stoppedAt {
+                stopped = true
+            } else if final.updatedAt > stoppedAt {
+                stopped = false
+            } else {
+                // Same time: the order in which the queue saw them decides.
+                stopped = !(seenStop != nil && stoppedAt == seenStop)
+            }
+        } else {
+            stopped = false
+        }
         if stopped { ShortcutTrace.log("live: final stopped while waiting chars=\(final.text.count)") }
         return stopped
     }

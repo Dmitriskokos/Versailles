@@ -337,8 +337,11 @@ final class InvocationLiveSpeech {
     @discardableResult
     func dropWhatWaits(saidUntil stop: Date = .distantFuture) -> Bool {
         func isDropped(_ request: LiveSpeechRequest) -> Bool {
+            guard let said = Self.said(request) else { return false }
+            if said < stop { return true }
+            if said > stop { return false }
             if voiceStopAt == stop, let id = Self.requestID(request), afterVoiceStop.contains(id) { return false }
-            return Self.said(request).map { $0 <= stop } == true
+            return true
         }
         let wasStarting = starting.map(isDropped) == true
         if wasStarting { starting = nil }
@@ -449,12 +452,15 @@ final class InvocationLiveSpeech {
                     needsFinalTurn = true
                     continue
                 }
+                // The request is out of the queue: a microphone closed meanwhile must not throw it away.
+                starting = request
                 if let verdict = verdicts.removeValue(forKey: transcript.id) {
                     // A fast command does not wait for it past a moment. A turn, which may go to the model and ask, waits for all of it.
                     let isFast = if case .immediate = request.kind { true } else { false }
                     let isTheComputers = await verdict.saysSo(within: isFast ? ComputerVerdict.fastLimit : nil)
                     guard !Task.isCancelled else { return }
                     if isTheComputers {
+                        starting = nil
                         ShortcutTrace.log("live: set aside, this computer played it kind=\(request.clause.rawValue)")
                         hasSetAsideTheComputers = true
                         if case .finalTurn = request.kind {
@@ -467,12 +473,14 @@ final class InvocationLiveSpeech {
                     }
                     if isFast { await coordinator.holdQuestions(of: transcript.id, for: verdict) }
                 }
+                guard !Task.isCancelled else { return }
+                // Stopped before it began.
+                guard starting != nil else { continue }
                 if case .finalTurn = request.kind { finalHandled = true }
                 // A clause said while held runs now, as a turn of its own: a local one at once, any other one
                 // routed by the session with its safety gate. One at a time, each on the screen the previous
                 // one left (the session reads it again at the start of every turn).
                 let early = Self.isEarlyClause(request)
-                starting = request
                 host.show(request.detail)
                 if hadEarlyAction { needsFinalTurn = true }
                 await host.makeWay(early: early)
@@ -504,7 +512,6 @@ final class InvocationLiveSpeech {
                 } else if case .clauseTurn = request.kind {
                     ShortcutTrace.log("live: dispatched turn kind=\(request.clause.rawValue)")
                 }
-                starting = nil
                 if early { transcripts.record(.clause, transcript.text) }
                 let began = ContinuousClock.now
                 actionFailed = false
@@ -571,6 +578,7 @@ final class InvocationLiveSpeech {
         let maybeTheVideos = host.isConversing && transcript.conversation == .playing && transcript.measured == nil
         let mine = opening
         running = transcript
+        starting = nil
         if case .finalTurn = request.kind, let created = createdItem {
             // The session may write straight into the note this utterance created (the direct-writing
             // direct writing), once it checks the app is still in front with an empty field.
