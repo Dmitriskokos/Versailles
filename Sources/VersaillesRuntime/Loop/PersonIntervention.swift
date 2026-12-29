@@ -175,7 +175,7 @@ final class PersonIntervention: @unchecked Sendable {
                 reader.cancel()
             }
         }
-        return (wrapped, { await readerBox.wait() })
+        return (wrapped, { await readerBox.cancelAndWait() })
     }
 
     private final class LockedReader: @unchecked Sendable {
@@ -186,8 +186,9 @@ final class PersonIntervention: @unchecked Sendable {
             lock.withLock { self.task = task }
         }
 
-        func wait() async {
+        func cancelAndWait() async {
             let current = lock.withLock { task }
+            current?.cancel()
             await current?.value
         }
     }
