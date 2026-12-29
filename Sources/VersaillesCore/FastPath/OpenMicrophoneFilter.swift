@@ -269,7 +269,10 @@ public enum OpenMicrophoneFilter {
         if let next = words.dropFirst().first {
             if first == "go", ["get", "ask", "wash", "play", "outside", "upstairs", "downstairs", "home"].contains(next) { return true }
             if ["vai", "va"].contains(first), next == "buscar" || next.count > 2 && next.hasSuffix("r") && !CalledByName.imperatives.contains(next),
-               !["chover", "nevar", "ventar", "ter", "fazer"].contains(next) { return true }
+               !["chover", "nevar", "ventar", "ter", "fazer"].contains(next) {
+                if first == "vai", asksHowMuch(words) { return false }
+                return true
+            }
         }
         return ofTheBody.contains(first) || !bodyParts.isDisjoint(with: words) || zip(words, words.dropFirst()).contains { $0 == "com" && felt.contains($1) }
             || CommandGrammar.goesHome(words) || !subject.isTheHouse && namesTheHouse(words)
@@ -541,7 +544,6 @@ public enum OpenMicrophoneFilter {
         return false
     }
 
-
     /// "Risca o do lixo, meu marido já levou" / "abre o Spotify, minha filha quer ouvir": a clear request followed by a comma
     /// and a statement explaining why keeps being a request even when the reason mentions somebody at home.
     private static func isRequestFollowedByReason(_ text: String, after subject: Subject) -> Bool {
@@ -563,6 +565,14 @@ public enum OpenMicrophoneFilter {
         guard let first = words.first, listVerbs.contains(first), words.count >= 2 else { return false }
         if first == "cross" || first == "scratch" { return words.dropFirst().first == "off" && words.count >= 3 }
         return ["o", "a", "os", "as", "esse", "essa", "este", "esta", "isso"].contains(words[1])
+    }
+
+    /// "Vai custar quanto", "vai demorar quanto": asking about an amount, not sending somebody.
+    static func asksHowMuch(_ words: [String]) -> Bool {
+        guard words.count >= 3, words[0] == "vai",
+              ["custar", "demorar", "durar", "pesar", "medir", "sair", "ficar", "dar"].contains(words[1]),
+              ["quanto", "quanta", "quantos", "quantas"].contains(words.last ?? "") else { return false }
+        return house.isDisjoint(with: words) && family.isDisjoint(with: words)
     }
 
     // MARK: - Words
