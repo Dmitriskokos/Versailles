@@ -62,14 +62,21 @@ jobs:
           echo "Desktop timed out"
 
   windows:
-    name: Windows build and tests
+    name: Windows build and tests (${{ matrix.part }})
     needs: windows-instabox
+    # The desktop already ran every suite when it returned a verdict. Otherwise split on separate machines,
+    # keeping the two groups of window tests on the same desktop and never running them at the same time.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.windows-instabox.outputs.verdict && '["desktop"]' || '["desktop","runtime"]') }}
     if: ${{ !cancelled() }}
     runs-on: ${{ needs.windows-instabox.outputs.verdict && 'ubuntu-latest' || 'windows-2022' }}
     permissions:
       contents: read
     timeout-minutes: 90
     env:
+      VERSAILLES_KEPT_BUILD: 1
       SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 64
       # The tests run against an optimized VersaillesCore, as on the Mac: see Package.swift.
       VERSAILLES_FAST_TESTS: 1
@@ -87,6 +94,7 @@ jobs:
           persist-credentials: false
       # Also when the desktop gave the verdict, which does not run this one: PowerShell is all it needs.
       - name: Test what the Windows packaging refuses
+        if: matrix.part == 'desktop'
         shell: pwsh
         run: scripts/tests/package-windows.ps1
       - name: Install Swift 6.4.4
@@ -96,42 +104,64 @@ jobs:
           curl.exe -sSfL --retry 3 -o $installer https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe
           if ((Get-FileHash $installer).Hash -ne 'ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525') { throw 'This is not the Swift installer this job expects.' }
           exit (Start-Process $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru).ExitCode
+      # Only main writes a clean build. Match the image (including the SDK), checkout path, compiler and flags.
+      - name: Name the Windows build
+        if: runner.os == 'Windows'
+        id: kept
+        shell: bash
+        run: |
+          : "${ImageVersion:?Missing runner image version}"
+          what=$(printf '%s\n' "$ImageVersion" "$GITHUB_WORKSPACE" "$VERSAILLES_FAST_TESTS" | sha256sum | cut -c1-16)
+          echo "name=build-1-win-6.4.4-j4-$what-${{ hashFiles('Package.swift', 'scripts/build-windows.cmd') }}-" >> "$GITHUB_OUTPUT"
+      - name: Bring the Windows build of main
+        if: runner.os == 'Windows' && github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: .build
+          key: ${{ steps.kept.outputs.name }}${{ github.event.pull_request.base.sha }}
+          restore-keys: ${{ steps.kept.outputs.name }}
       # --build-tests so the per-target `swift test --skip-build` steps below
       # find prebuilt bundles; a single unfiltered `swift test` hangs on the
       # Swift 6.4 Windows toolchain when targets build/run in parallel.
       - name: Build all targets
         if: runner.os == 'Windows'
-        run: scripts\build-windows.cmd build --build-system native --build-tests -j 2
+        run: scripts\build-windows.cmd build --build-system native --build-tests -j 4
+      - name: Save the Windows build for pull requests
+        if: runner.os == 'Windows' && matrix.part == 'desktop' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: .build
+          key: ${{ steps.kept.outputs.name }}${{ github.sha }}
       - name: Test VersaillesCoreTests
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'desktop'
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-core.jsonl --filter VersaillesCoreTests
       - name: Test VersaillesPlatformTests
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'desktop'
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-platform.jsonl --filter VersaillesPlatformTests
       - name: Test VersaillesProvidersTests
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'desktop'
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-providers.jsonl --filter VersaillesProvidersTests
       # 8 at once, twice the cores. With the 64 of the job single tests ran for more than 3 minutes, long enough to
       # hit their own time limits, and with 8 they stay under half a minute. The step is not faster for it: the 15
       # minutes are what keeps a slow machine from failing a good run, which has taken 599 of the 600 s it had.
       - name: Test VersaillesRuntimeTests
         timeout-minutes: 15
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'runtime'
         env:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-runtime.jsonl --filter VersaillesRuntimeTests --skip wordsThatKeepChangingNeverPayForADraft
       - name: Test VersaillesWindowsTests, except the ones that open windows
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'desktop'
         env:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 4
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-windows.jsonl --filter VersaillesWindowsTests --skip WindowsPillTests
       - name: Test the ones that open windows, except on a real Edge, Explorer or Paint
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'desktop'
         run: >-
           scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-pill.jsonl --filter WindowsPillTests
           --skip reopeningBringsSettingsInFrontOfAnotherApp
