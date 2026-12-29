@@ -22,7 +22,7 @@ struct RefusalAnswerTests {
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
+                router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 userActivity: activity, mediaPlayback: FakeMediaPlayback()),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),
@@ -54,7 +54,7 @@ struct RefusalAnswerTests {
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
+                router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
                 observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus(),
                 userActivity: activity),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false))
@@ -76,7 +76,7 @@ struct RefusalAnswerTests {
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
+                router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 userActivity: activity),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),

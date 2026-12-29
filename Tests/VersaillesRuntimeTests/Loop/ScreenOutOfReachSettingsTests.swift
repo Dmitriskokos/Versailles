@@ -35,7 +35,7 @@ struct ScreenOutOfReachSettingsTests {
             let calls = calls
             coordinator = SessionCoordinator(dependencies: .init(
                 router: InvokedRouter(engine: TurnRouterEngine(settings: [.volume, .brightness, .darkMode, .wifi]),
-                                      agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+                                      agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
                 controls: SystemControls(
                     setVolume: { await calls.volume($0) },
                     setBrightness: { _ in await calls.bumpBrightness() },
@@ -43,7 +43,7 @@ struct ScreenOutOfReachSettingsTests {
                     isWiFiOn: { true },
                     setWiFi: { await calls.wifi($0) },
                     showWiFiSettings: { await calls.showSettings() }),
-                gate: SafetyStepGate(), executor: executor, observer: FakeObserver(),
+                gate: SafetyStepGate.forTests(), executor: executor, observer: FakeObserver(),
                 voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
         }
 
@@ -88,12 +88,12 @@ struct ScreenOutOfReachSettingsTests {
     func lockingDuringTheWiFiWarningStillChangesNothing(_ reason: ScreenOutOfReach) async {
         let calls = Calls(), executor = FakeStepExecutor(), voice = FakeVoiceIO(), overlay = LoopFakeOverlay()
         let coordinator = SessionCoordinator(dependencies: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(settings: [.wifi]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            router: InvokedRouter(engine: TurnRouterEngine(settings: [.wifi]), agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
             controls: SystemControls(
                 isWiFiOn: { executor.unreachable.value = reason; return true },
                 setWiFi: { await calls.wifi($0) },
                 showWiFiSettings: { await calls.showSettings() }),
-            gate: SafetyStepGate(), executor: executor, observer: FakeObserver(),
+            gate: SafetyStepGate.forTests(), executor: executor, observer: FakeObserver(),
             voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
         await coordinator.runTurn(transcript: LoopTestFixtures.asked("desliga o Wi-Fi"))
         let asked = await calls.wifi.isEmpty, opened = await calls.shownSettings == 0
@@ -108,12 +108,12 @@ struct ScreenOutOfReachSettingsTests {
     func wifiChangedBeforeTheScreenGoesOutOfReachIsReportedDone(_ reason: ScreenOutOfReach) async {
         let calls = Calls(), executor = FakeStepExecutor(), voice = FakeVoiceIO(), overlay = LoopFakeOverlay()
         let coordinator = SessionCoordinator(dependencies: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(settings: [.wifi]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            router: InvokedRouter(engine: TurnRouterEngine(settings: [.wifi]), agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
             controls: SystemControls(
                 isWiFiOn: { true },
                 setWiFi: { value in executor.unreachable.value = reason; return await calls.wifi(value) },
                 showWiFiSettings: { await calls.showSettings() }),
-            gate: SafetyStepGate(), executor: executor, observer: FakeObserver(),
+            gate: SafetyStepGate.forTests(), executor: executor, observer: FakeObserver(),
             voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
         await coordinator.runTurn(transcript: LoopTestFixtures.asked("desliga o Wi-Fi"))
         #expect(await calls.wifi == [false])
@@ -129,12 +129,12 @@ struct ScreenOutOfReachSettingsTests {
     func wifiFailedWhileTheScreenGoesOutOfReachStillStops(_ reason: ScreenOutOfReach) async {
         let calls = Calls(), executor = FakeStepExecutor(), voice = FakeVoiceIO(), overlay = LoopFakeOverlay()
         let coordinator = SessionCoordinator(dependencies: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(settings: [.wifi]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            router: InvokedRouter(engine: TurnRouterEngine(settings: [.wifi]), agent: .withoutProcessID, isOfOnePress: true, log: { _ in }),
             controls: SystemControls(
                 isWiFiOn: { true },
                 setWiFi: { value in executor.unreachable.value = reason; _ = await calls.wifi(value); return .failed },
                 showWiFiSettings: { await calls.showSettings() }),
-            gate: SafetyStepGate(), executor: executor, observer: FakeObserver(),
+            gate: SafetyStepGate.forTests(), executor: executor, observer: FakeObserver(),
             voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
         await coordinator.runTurn(transcript: LoopTestFixtures.asked("desliga o Wi-Fi"))
         #expect(await calls.wifi == [false])

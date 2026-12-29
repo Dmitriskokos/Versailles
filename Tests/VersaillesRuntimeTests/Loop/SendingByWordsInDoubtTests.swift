@@ -44,7 +44,7 @@ struct SendingByWordsInDoubtTests {
             routeHandler: { _, _ in .planner(stream: makePlannedStream([click, .control(.done)])) },
             continueHandler: { _, _ in makePlannedStream([.control(.done)]) })
         let coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
-            router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(choice)), executor: executor,
+            router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(choice)), executor: executor,
             observer: observer, voice: FakeVoiceIO(), overlay: overlay,
             journal: ActionJournal(), eventBus: EventBus(), gateContextEnrichmentProvider: Page(), mediaPlayback: Silent()),
             configuration: SessionCoordinatorConfiguration(reopenListeningOnAsk: false))

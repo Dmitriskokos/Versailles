@@ -33,7 +33,7 @@ struct EverydayUseTests {
             hit = snapshot.elements.filter { $0.frame?.contains(point) == true }
                 .min { $0.frame!.size.width * $0.frame!.size.height < $1.frame!.size.width * $1.frame!.size.height }
         }
-        return await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: SafetyStepGateInput(
+        return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, input: SafetyStepGateInput(
             snapshot: snapshot, focusedApp: app, elementOwner: app, clipboard: extra.clipboard, screenTextInPrompt: true, resolvedElement: hit,
             url: extra.url, sensitiveFlows: extra.sensitiveFlows, userRequestText: request, turnID: UUID(), isWebPage: extra.isWebPage))
     }

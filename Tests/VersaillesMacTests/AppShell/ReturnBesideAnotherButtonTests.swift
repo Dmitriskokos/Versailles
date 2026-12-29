@@ -53,7 +53,7 @@ struct ReturnBesideAnotherButtonTests {
             snapshot: screen, focusedApp: screen.app, screenTextInPrompt: origin == .planner, url: extra.url, sensitiveFlows: extra.sensitiveFlows,
             userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: extra.isWebPage)
         context.linkAddress = extra.linkAddress
-        return await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(preferences)).evaluate(step: step, context: context) == .allow
+        return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(preferences)).evaluate(step: step, context: context) == .allow
     }
 
     @Test("said out loud, with no model", arguments: [

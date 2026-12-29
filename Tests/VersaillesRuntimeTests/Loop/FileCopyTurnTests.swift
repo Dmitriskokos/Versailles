@@ -53,7 +53,7 @@ struct FileCopyTurnTests {
         let overlay = LoopFakeOverlay(confirmationBehavior: approves ? .approve() : .deny())
         let coordinator = SessionCoordinator(
             dependencies: .init(
-                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor, observer: observer, voice: FakeVoiceIO(),
+                router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor, observer: observer, voice: FakeVoiceIO(),
                 overlay: overlay, journal: ActionJournal(), eventBus: EventBus(), gateContextEnrichmentProvider: Clipboard(), mediaPlayback: Silent()),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(1), speakReplies: false, reopenListeningOnAsk: false),
             timeSource: ManualTimeSource().source)

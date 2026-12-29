@@ -19,7 +19,7 @@ struct MoneyOnTheControlTests {
         let context = StepGateContext(
             snapshot: screen, focusedApp: PostScreens.app, screenTextInPrompt: origin == .planner, url: URL(string: "https://site.example/inicio"),
             sensitiveFlows: flows, userRequestText: "clica em \(button.label)", turnID: UUID(), speaker: .person, isWebPage: true)
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
         return await gate.evaluate(step: LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: origin), context: context) != .allow
     }
 

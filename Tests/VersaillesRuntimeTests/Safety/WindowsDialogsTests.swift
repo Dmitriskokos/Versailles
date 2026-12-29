@@ -36,7 +36,7 @@ struct WindowsDialogsTests {
 
     /// As the app asks: it takes the Explorer for an application that sends nothing.
     private func decision(_ action: Action, on snapshot: AccessibilitySnapshot, said: String? = nil, system: HostSystem = .windows) async -> StepGateDecision {
-        await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).evaluate(
+        await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).evaluate(
             step: ActionStep(id: UUID(), action: action, origin: .planner),
             input: SafetyStepGateInput(snapshot: snapshot, focusedApp: snapshot.app, now: now,
                                        sensitiveFlows: snapshot.app.bundleID == Self.files ? [.documentEditing] : [], userRequestText: said))

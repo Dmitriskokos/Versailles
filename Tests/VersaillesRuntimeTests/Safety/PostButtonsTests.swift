@@ -29,7 +29,7 @@ struct PostButtonsTests {
         step.opensAReply = opensAReply
         step.finishesWhatWasApproved = approved
         step.mayBeAnotherItem = inDoubt
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
             step: step,
             context: StepGateContext(
                 snapshot: AccessibilitySnapshot(app: app, windowTitle: "Página", elements: elements, capturedAt: Date(timeIntervalSince1970: 1_000)),

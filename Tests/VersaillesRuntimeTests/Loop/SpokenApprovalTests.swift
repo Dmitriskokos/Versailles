@@ -64,7 +64,7 @@ struct SpokenApprovalTests {
             let observer = FakeObserver(snapshot: snapshot, reobserveHandler: { _, _ in read })
             await observer.setObservation(read)
             // The question also carries its deadline as a date: far enough that no wait before it is shown reaches it.
-            let gate = SafetyStepGate(confirmationTimeout: .seconds(3_600), preferencesStore: InMemoryConfirmationPreferencesStore())
+            let gate = SafetyStepGate.forTests(confirmationTimeout: .seconds(3_600), preferencesStore: InMemoryConfirmationPreferencesStore())
             coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
                 router: TurnRouterEngine(), gate: gate, executor: executor,
                 observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),

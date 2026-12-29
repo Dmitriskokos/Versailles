@@ -10,7 +10,7 @@ struct OrderInTheAddressTests {
 
     private func runs(_ label: String, _ said: String, _ speaker: RequestSpeaker, to address: String, origin: ActionOrigin = .fastPath) async -> Bool {
         let link = PostScreens.Node(id: "l", role: .link, raw: "AXLink", label: label, frame: Rect(x: 20, y: 300, width: 200, height: 40))
-        let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.default))
+        let gate = SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.default))
         var context = StepGateContext(
             snapshot: PostScreens.screen("Início", [link]), focusedApp: PostScreens.app, screenTextInPrompt: origin == .planner,
             url: URL(string: Self.page), userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: true)

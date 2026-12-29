@@ -87,7 +87,7 @@ struct HalfReadReplyTests {
         screen.offscreenLeftOut = leftOut
         var step = LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/reply"), name: "AXPress"), origin: .fastPath)
         step.opensAReply = true
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+        let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
             step: step,
             context: StepGateContext(
                 snapshot: screen, focusedApp: PostScreens.app, injectionProbability: nil, url: URL(string: "https://site.example/"),
@@ -122,7 +122,7 @@ struct HalfReadReplyTests {
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: engine,
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: executor, observer: page, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 mediaPlayback: Quiet()),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)), timeSource: NoWaits().source)

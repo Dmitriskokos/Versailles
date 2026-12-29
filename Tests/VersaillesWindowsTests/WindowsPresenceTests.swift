@@ -281,6 +281,41 @@ struct WindowsPresenceTests {
         await assembly.stop()
     }
 
+    /// The person leaving reaches the request without waiting for the screen's thread.
+    @Test(.timeLimit(.minutes(1))) func thePersonLeavingReachesTheRequestWithoutWaitingForTheScreen() async throws {
+        let harness = PresenceHarness(), router = HeldRouter()
+        let assembly = WindowsSessionAssembly(
+            secrets: InMemorySecretStore(),
+            configurationStore: ConfigurationStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString)),
+            microphone: WindowsAudioInput(device: FakeWindowsMicrophone().opened), voicesFolder: folderWithNoVoices(), presence: { harness.makePresence() })
+        var hooks = WindowsSessionAssembly.TestHooks()
+        (hooks.router, hooks.observer, hooks.executor) = (router, NotepadInFront(), HandsThatOnlyCount())
+        assembly.use(hooks)
+        await assembly.start()
+        await assembly.ensureSession()
+        let live = try #require(assembly.voiceState.called?.live)
+        let now = Date()
+        await MainActor.run {
+            live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(Transcript(id: Foundation.UUID(), text: "abre a pintura", isFinal: true, locale: "pt-BR",
+                                                                             startedAt: now, updatedAt: now, providerID: "teste")),
+                                                 detail: "abre a pintura", clause: .other)])
+        }
+        await router.waitUntilAsked()
+        let queued = await MainActor.run { live.live.queueTask }
+        await MainActor.run {
+            let stopped = DispatchSemaphore(value: 0)
+            Task.detached {
+                while await router.stopped.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+                stopped.signal()
+            }
+            harness.lock()
+            #expect(stopped.wait(timeout: .now() + 3) == .success, "the request was not stopped while the screen was busy")
+        }
+        await queued?.value
+        #expect(await router.stopped == ["abre a pintura"])
+        await assembly.stop()
+    }
+
     /// Turned on or off, the listening for the name takes nothing from the session, and hears of the lock itself.
     @Test(arguments: [true, false]) @MainActor func theListeningForTheNameHasItsOwnPresence(_ isOn: Bool) async throws {
         let harness = PresenceHarness()

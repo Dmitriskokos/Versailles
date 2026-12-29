@@ -26,7 +26,7 @@ struct MoreThanSendingTests {
             snapshot: screen, focusedApp: PostScreens.app, screenTextInPrompt: origin == .planner, url: URL(string: "https://site.example/inicio"),
             userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: true)
         context.linkAddress = link.flatMap { URL(string: $0) }
-        return await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(preferences))
+        return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(preferences))
             .evaluate(step: LoopTestFixtures.step(action, origin: origin), context: context) == .allow
     }
 

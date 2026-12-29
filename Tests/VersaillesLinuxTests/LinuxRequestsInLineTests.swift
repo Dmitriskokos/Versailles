@@ -128,12 +128,17 @@ private actor Silent: Overlay {
     private var shownWaiters: [CheckedContinuation<Void, Never>] = []
     private var holdNextShow: CheckedContinuation<Void, Never>?
     private var shouldHoldShow = false
+    private var heldDetail: String?
     private(set) var isAsking = false
 
-    func holdShow() { shouldHoldShow = true }
+    func holdShow(of detail: String? = nil) {
+        shouldHoldShow = true
+        heldDetail = detail
+    }
 
     func letShowGo() {
         shouldHoldShow = false
+        heldDetail = nil
         holdNextShow?.resume()
         holdNextShow = nil
     }
@@ -149,8 +154,9 @@ private actor Silent: Overlay {
     }
 
     func show(state: AgentState, detail: String?) async {
-        guard shouldHoldShow else { return }
+        guard shouldHoldShow, heldDetail == nil || detail == heldDetail else { return }
         shouldHoldShow = false
+        heldDetail = nil
         await withCheckedContinuation { continuation in
             holdNextShow = continuation
             let waiting = shownWaiters
@@ -348,6 +354,94 @@ struct LinuxRequestsInLineTests {
         await overlay.letShowGo()
         await live.live.queueTask?.value
         #expect(await requests.asked.isEmpty)
+        await assembly.stop()
+    }
+
+    // Between requests the session is at rest: stopping there never lets the next one act.
+    @Test func aStopBetweenTwoRequestsNeverStartsTheSecond() async throws {
+        let bench = try Bench(), overlay = Silent(), requests = Requests()
+        defer { bench.end() }
+        let (assembly, live) = try await makeAssembly(bench, overlay: overlay, router: requests)
+        let session = try #require(assembly.currentSession())
+        let now = Date()
+        await overlay.holdShow(of: Self.second)
+        await live.opened(runsEarly: true, held: false)
+        _ = await live.takes(Transcript(id: UUID(), text: "abre", isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                        providerID: "teste"), soundPlaying: false, saidTo: nil)
+        await MainActor.run {
+            live.live.enqueue([Self.first, Self.second].map {
+                LiveSpeechRequest(kind: .finalTurn(Transcript(id: UUID(), text: $0, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                               providerID: "teste")), detail: $0, clause: .other)
+            })
+        }
+        await requests.waitUntilDone(Self.first)
+        await overlay.waitUntilShown()
+        #expect(await session.state == .idle)
+        let queued = await MainActor.run { live.live.queueTask }
+        await assembly.interrupt()
+        await overlay.letShowGo()
+        await queued?.value
+        #expect(await requests.asked == [Self.first])
+        #expect(await requests.done == [Self.first])
+        await assembly.stop()
+    }
+
+    // Said after the stop, a request runs when its turn comes: the stop takes only what was said until it.
+    @Test func whatIsSaidAfterTheStopStillRuns() async throws {
+        let bench = try Bench(), overlay = Silent(), requests = Requests()
+        defer { bench.end() }
+        let (assembly, live) = try await makeAssembly(bench, overlay: overlay, router: requests)
+        let now = Date()
+        await requests.hold(Self.first)
+        await live.opened(runsEarly: true, held: false)
+        await MainActor.run {
+            live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR",
+                                                                             startedAt: now, updatedAt: now, providerID: "teste")),
+                                                 detail: Self.first, clause: .other)])
+        }
+        await requests.waitUntilAsked(count: 1)
+        let after = now.addingTimeInterval(60)
+        await MainActor.run {
+            live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(Transcript(id: UUID(), text: Self.second, isFinal: true, locale: "pt-BR",
+                                                                             startedAt: after, updatedAt: after, providerID: "teste")),
+                                                 detail: Self.second, clause: .other)])
+        }
+        let queued = await MainActor.run { live.live.queueTask }
+        await assembly.interrupt()
+        await queued?.value
+        #expect(await requests.asked == [Self.first, Self.second])
+        #expect(await requests.done == [Self.second])
+        await assembly.stop()
+    }
+
+    // Stopping reaches the request without waiting for the screen's thread.
+    @Test(.timeLimit(.minutes(1))) func stoppingDoesNotWaitForTheScreen() async throws {
+        let bench = try Bench(), overlay = Silent(), requests = Requests()
+        defer { bench.end() }
+        let (assembly, live) = try await makeAssembly(bench, overlay: overlay, router: requests)
+        let now = Date()
+        await requests.hold(Self.first)
+        await live.opened(runsEarly: true, held: false)
+        await MainActor.run {
+            live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR",
+                                                                             startedAt: now, updatedAt: now, providerID: "teste")),
+                                                 detail: Self.first, clause: .other)])
+        }
+        await requests.waitUntilAsked(count: 1)
+        let queued = await MainActor.run { live.live.queueTask }
+        let stopping = await MainActor.run {
+            let stopped = DispatchSemaphore(value: 0)
+            let stop = Task.detached { await assembly.interrupt() }
+            Task.detached {
+                while await requests.stopped.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+                stopped.signal()
+            }
+            #expect(stopped.wait(timeout: .now() + 3) == .success, "the request was not stopped while the screen was busy")
+            return stop
+        }
+        await stopping.value
+        await queued?.value
+        #expect(await requests.stopped == [Self.first])
         await assembly.stop()
     }
 

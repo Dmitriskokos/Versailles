@@ -41,7 +41,7 @@ struct PurchaseLineTests {
         context.linkAddress = scene.address.flatMap(URL.init(string:))
         var step = LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: origin)
         if let rationale = scene.rationale { step.rationale = rationale }
-        let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)))
+        let gate = SafetyStepGate.forTests(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)))
         return await gate.evaluate(step: step, context: context) != .allow
     }
 
@@ -262,7 +262,7 @@ struct PurchaseLineTests {
     @Test func theKeyIsJudgedAsWhatItPresses() async throws {
         func asks(_ node: PostScreens.Node, _ said: String, flows: Set<SensitiveFlow> = []) async throws -> Bool {
             let step = LoopTestFixtures.step(.press(try KeyCombo(key: "return")), origin: .fastPath)
-            return await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, context: StepGateContext(
+            return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, context: StepGateContext(
                 snapshot: PostScreens.screen("Loja", [node]), focusedApp: PostScreens.app, url: URL(string: "https://site.example/inicio"), sensitiveFlows: flows,
                 userRequestText: said, turnID: UUID(), speaker: .person, isWebPage: true)) != .allow
         }
@@ -276,7 +276,7 @@ struct PurchaseLineTests {
         let app = AppRef(bundleID: "com.apple.calculator", name: "Calculadora", pid: 9)
         let button = ScreenElement(id: ElementID(rawValue: "k"), role: .button, rawRole: "AXButton", label: key, frame: Rect(x: 0, y: 0, width: 40, height: 40), actions: ["AXPress"], app: app)
         for origin in Self.origins {
-            let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+            let decision = await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
                 step: LoopTestFixtures.step(.performElementAction(button.id, name: "AXPress"), origin: origin),
                 context: StepGateContext(snapshot: AccessibilitySnapshot(app: app, windowTitle: "Calculadora", elements: [button], capturedAt: Date(timeIntervalSince1970: 1)),
                                          focusedApp: app, userRequestText: "quanto é 7 mais 5 na calculadora", turnID: UUID(), speaker: .person))

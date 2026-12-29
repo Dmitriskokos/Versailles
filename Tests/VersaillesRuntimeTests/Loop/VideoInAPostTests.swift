@@ -226,7 +226,7 @@ struct VideoInAPostTests {
                 return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
             })
             var dependencies = SessionCoordinator.Dependencies(
-                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
+                router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: feed, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(), mediaPlayback: Sound(playing: sound),
                 recentRequest: recent, applications: applications)
             dependencies.players = players

@@ -333,7 +333,7 @@ struct DecideBeforeReadingTests {
                                   isFocused: true, parent: sheet.id, app: app)
         let snapshot = AccessibilitySnapshot(app: app, windowTitle: "Finder", elements: [sheet, allow], capturedAt: Date())
         func verdict(_ key: String, _ modifiers: Set<Modifier> = []) async throws -> StepGateDecision {
-            await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+            await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
                 step: LoopTestFixtures.step(.press(try KeyCombo(key: key, modifiers: modifiers)), origin: .fastPath),
                 context: StepGateContext(snapshot: snapshot, focusedApp: app))
         }
@@ -378,7 +378,7 @@ struct DecideBeforeReadingTests {
                     context.sensitiveFlows = flows
                     if action == .openApplication(name: "Terminal") { context.resolvedApplicationBundleID = "com.apple.Terminal" }
                     context.isWebPage = web
-                    let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+                    let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
                     return await gate.evaluate(step: step, context: context) == .allow
                 }
                 let onGlance = await verdict([elements[0]], [], web: false)
