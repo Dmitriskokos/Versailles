@@ -641,6 +641,13 @@ extension WindowsSessionAssembly {
     func whenClickedElsewhere(_ clicked: @escaping @Sendable () -> Void) { stateLock.withLock { voiceState.clickedElsewhere = clicked } }
     func whenWordsAreMissed(_ tell: @escaping @Sendable () -> Void) { stateLock.withLock { voiceState.missedWords = tell } }
     func missedWords() { stateLock.withLock { voiceState.missedWords }?() }
+    /// Whether what was said last came in too low to be read. Asked once: the next one may be another matter.
+    func takeWasTooLow() -> Bool {
+        stateLock.withLock {
+            defer { voiceState.wasTooLow = false }
+            return voiceState.wasTooLow
+        }
+    }
     func hearsForTheBar(_ heard: @escaping @Sendable (VoiceEvent) -> Void) { stateLock.withLock { voiceState.hearsForTheBar = heard } }
 
     // MARK: - An answer with the shortcut held

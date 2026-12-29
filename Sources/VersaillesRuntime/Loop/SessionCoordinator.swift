@@ -1193,6 +1193,8 @@ public actor SessionCoordinator {
     /// Nobody said anything else: the microphone closes, and nothing is told to be interrupted.
     public func endListening() async {
         guard state == .listening else { return }
+        // What was said while listening is over: a request that comes after is no late one.
+        isHearingLate = false
         let generation = activeTurnGeneration
         await dependencies.voice.stopListening()
         guard activeTurnGeneration == generation, state == .listening else { return }

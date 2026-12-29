@@ -23,8 +23,9 @@ final class HeldSpeech: @unchecked Sendable {
         var ends: UInt64?
         /// The next who listens to the requests does it for this.
         var isNext = false
-        /// Between the last two presses the shortcut was up. The sound of the first may still arrive after the second began.
-        var gap: Range<UInt64>?
+        /// Between two presses the shortcut was up: the sound of the first may still arrive after the second began. All of them,
+        /// for three quick presses in a row.
+        var gaps: [Range<UInt64>] = []
         /// How long it was up between all of them.
         var up: UInt64 = 0
 
@@ -35,9 +36,16 @@ final class HeldSpeech: @unchecked Sendable {
                 pieces += held(piece)
             }
         }
+        /// `piece` without the time the shortcut was up in between: that sound is nobody's.
         func held(_ piece: MicrophoneTail.Heard) -> [MicrophoneTail.Heard] {
-            guard let gap, piece.end > gap.lowerBound, piece.start < gap.upperBound else { return [piece] }
-            return [piece.until(gap.lowerBound), piece.since(gap.upperBound)].compactMap(\.self)
+            var parts = [piece]
+            for gap in gaps {
+                parts = parts.flatMap { part -> [MicrophoneTail.Heard] in
+                    guard part.end > gap.lowerBound, part.start < gap.upperBound else { return [part] }
+                    return [part.until(gap.lowerBound), part.since(gap.upperBound)].compactMap(\.self)
+                }
+            }
+            return parts
         }
     }
 
@@ -58,7 +66,7 @@ final class HeldSpeech: @unchecked Sendable {
                 now = first
                 // A quick second press reaches back over the end of the first.
                 let gap = ends..<max(from, ends)
-                (now.ends, now.gap, now.up) = (nil, gap, first.up + UInt64(gap.count))
+                (now.ends, now.gaps, now.up) = (nil, first.gaps + [gap], first.up + UInt64(gap.count))
                 now.pieces = first.pieces.flatMap(now.held)
             }
             now.hear(pieces)
@@ -69,8 +77,8 @@ final class HeldSpeech: @unchecked Sendable {
     /// The press that went on with it was for something else: only what was said before waits.
     func goBack() {
         lock.withLock {
-            guard var now = state, let gap = now.gap else { return }
-            (now.ends, now.gap, now.up) = (gap.lowerBound, nil, now.up - UInt64(gap.count))
+            guard var now = state, let gap = now.gaps.last else { return }
+            (now.ends, now.gaps, now.up) = (gap.lowerBound, now.gaps.dropLast(), now.up - UInt64(gap.count))
             state = now
         }
     }
@@ -99,18 +107,22 @@ final class HeldSpeech: @unchecked Sendable {
         lock.withLock {
             // In its place: a copy of all that was said, at each piece, is work for nothing.
             state?.hear(heard)
-            guard let now = state, let first = now.pieces.first, now.until > first.start + now.up + UInt64(Self.seconds) * 1_000_000_000 else { return }
+            // Counted to what was heard: the sound of the release's last syllable is not kept, and it is not a second more.
+            guard let now = state, let first = now.pieces.first, let last = now.pieces.last else { return }
+            let end = now.ends.map { min(last.end, $0) } ?? last.end
+            guard end > first.start + now.up + UInt64(Self.seconds) * 1_000_000_000 else { return }
             (state, isLost) = (nil, true)
         }
     }
 
-    /// For who listens now, if it is their turn. `isWhole`: the shortcut is up, and nothing more is to be heard.
+    /// For who listens now, if it is their turn. `isWhole`: the shortcut is up, and nothing more is to be heard: no microphone is
+    /// opened for it, even when nobody said anything.
     func take() -> (chunks: [AudioChunk], until: UInt64, isWhole: Bool)? {
         lock.withLock {
             guard let taken = state, taken.isNext else { return nil }
             state = nil
             let pieces = taken.ends.map { ends in taken.pieces.compactMap { $0.until(ends) } } ?? taken.pieces
-            return (pieces.map(\.chunk), taken.until, taken.ends != nil && !pieces.isEmpty)
+            return (pieces.map(\.chunk), taken.until, taken.ends != nil)
         }
     }
 }

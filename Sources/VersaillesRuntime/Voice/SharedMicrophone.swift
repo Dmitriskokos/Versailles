@@ -122,6 +122,8 @@ public actor SharedMicrophone {
         func end(_ failure: (any Error)?) {
             let before = lock.withLock { () -> Output? in
                 let left = tail.closed(.request)
+                // What it heard before it got into the line of the microphones: the shortcut held still gets it.
+                held.hear(left)
                 if !givesItsOwn { give(left) }
                 return output
             }
