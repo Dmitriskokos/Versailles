@@ -843,10 +843,13 @@ struct WindowRequestTests {
         private(set) var asked: [(titles: [String], submenus: [String], app: AppRef)] = []
         let refusal: ScreenOutOfReach?
         private(set) var moved: [WindowPlace] = [], watched: [WindowPlace] = [], forgotten = 0
+        /// Nil: the platform cannot tell. Asked before placing a window directly (`hasWindow`).
+        var hasWindow: Bool?
         init(_ outcome: MenuCommandOutcome, failure: WindowPlacementFailure? = nil, moves: Bool? = false, rests: Bool? = true, isAsked: Bool = false,
-             isFirst: Bool = false, keeps: Bool = false, refusal: ScreenOutOfReach? = nil) {
+             isFirst: Bool = false, keeps: Bool = false, refusal: ScreenOutOfReach? = nil, hasWindow: Bool? = nil) {
             (self.outcome, self.failure, self.moves, self.rests, self.isAsked, self.isFirst, self.keeps) = (outcome, failure, moves, rests, isAsked, isFirst, keeps)
             self.refusal = refusal
+            self.hasWindow = hasWindow
         }
 
         func mayPlaceWindow(of app: AppRef) async -> Bool { !isAsked }
@@ -858,6 +861,7 @@ struct WindowRequestTests {
             return keeps
         }
         func movesWindowsFirst(of app: AppRef) async -> Bool { isFirst }
+        func hasWindow(of app: AppRef) async -> Bool? { hasWindow }
         func lastPlacementFailure() async -> WindowPlacementFailure? { failure }
 
         func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? {

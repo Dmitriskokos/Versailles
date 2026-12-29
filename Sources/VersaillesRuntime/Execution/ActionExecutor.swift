@@ -1300,8 +1300,15 @@ public struct ActionExecutor: Sendable {
             do {
                 try await applications.perform(command, in: app)
             } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
-                guard let place = WindowPlace(combo) else { throw error }
-                throw TargetResolutionError.noWindowCommand(place)
+                // A program of the tray, or one running with no window: asked for one first, as "abre X" does, then once more.
+                guard combo.isFillOrPlace(on: system) else { throw error }
+                try await ensureAWindow(of: app)
+                do {
+                    try await applications.perform(command, in: app)
+                } catch let retry where !(retry is CancellationError || retry is ScreenOutOfReach) {
+                    guard let place = WindowPlace(combo) else { throw retry }
+                    throw TargetResolutionError.noWindowCommand(place)
+                }
             }
             await tracker.markEffectApplied()
 
@@ -1309,6 +1316,11 @@ public struct ActionExecutor: Sendable {
         case let .press(combo) where combo.targetsFrontApplication && deletedItem == nil:
             guard let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
+            }
+            // A running application with no window gets one before a key that fills or places its window: the same as "abre X".
+            if combo.isFillOrPlace(on: system), let menuCommand, await menuCommand.hasWindow(of: app) == false {
+                try await ensureAWindow(of: app)
+                guard await menuCommand.hasWindow(of: app) != false else { throw TargetResolutionError.noWindow(app.name) }
             }
             try await bringToFront(app)
             try Task.checkCancellation()

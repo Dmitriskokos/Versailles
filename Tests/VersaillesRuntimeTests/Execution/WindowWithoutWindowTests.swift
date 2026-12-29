@@ -1,0 +1,125 @@
+import Foundation
+import Testing
+import VersaillesCore
+import VersaillesProviders
+@testable import VersaillesRuntime
+import VersaillesTestSupport
+
+/// An application that is running with no window in sight: the place of its window asks for one first (the same as "abre X"), and only
+/// then moves it. A program that lives in the tray or a Mac app closed to the Dock has no window to move otherwise.
+@Suite("A window of an application that is running with none")
+struct WindowWithoutWindowTests {
+    private static func app(_ name: String, _ id: String) -> InstalledApp {
+        InstalledApp(displayName: name, bundleID: id, path: "/Applications/\(name).app", alternateNames: [])
+    }
+
+    private static let installed = InstalledAppsCatalog(initialApps: [
+        app("Lumora", "com.example.lumora"), app("Terminal", "com.example.terminal"),
+    ])
+
+    private static let front = AppRef(bundleID: "com.example.lumora", name: "Lumora", pid: 7)
+    private static let terminal = AppRef(bundleID: "com.example.terminal", name: "Terminal", pid: 9)
+
+    private static func screen(front: AppRef) -> AccessibilitySnapshot {
+        AccessibilitySnapshot(app: front, windowTitle: "projeto", elements: [
+            ScreenElement(id: ElementID(rawValue: "e1"), role: .textArea, rawRole: "AXTextArea", label: "Texto", isFocused: true, app: front),
+        ], capturedAt: Date(timeIntervalSince1970: 0), focusedElement: ElementID(rawValue: "e1"))
+    }
+
+    /// A menu of the Mac that answers whether the app has a window from a queue: one answer per question, the last repeating for ever.
+    private actor WindowlessMenu: MenuCommandPressing {
+        private var answers: [Bool]
+        private(set) var moved: [WindowPlace] = [], asked: [AppRef] = []
+        init(_ answers: [Bool]) { self.answers = answers }
+        func hasWindow(of app: AppRef) async -> Bool? {
+            guard !answers.isEmpty else { return nil }
+            return answers.count > 1 ? answers.removeFirst() : answers[0]
+        }
+        func mayPlaceWindow(of app: AppRef) async -> Bool { true }
+        func movesWindowsFirst(of app: AppRef) async -> Bool { true }
+        func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? {
+            moved.append(place)
+            return true
+        }
+        func keepWindow(of app: AppRef, at place: WindowPlace, isThere: Bool) async -> Bool { false }
+        func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
+            asked.append(app)
+            return .notPressed
+        }
+    }
+
+    private func route(_ request: String, menu: WindowlessMenu, front: AppRef, on system: HostSystem = .mac) async throws -> RouteDecision {
+        let generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: Self.installed, system: system), generator: generator,
+                                      plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux)))
+        engine.citedApplications = CitedApplicationFinder(applications: Self.installed, openBundleIDs: { ["com.example.lumora", "com.example.terminal"] })
+        engine.menuCommand = menu
+        var transcript = RoutingFixtures.transcript(request)
+        transcript.origin = .typed
+        return try await engine.route(transcript: transcript, snapshot: Self.screen(front: front), screenImage: nil,
+                                      context: RouterSessionContext(sessionOpen: true), speculated: nil)
+    }
+
+    @Test("The window in front of an app with none is not pressed by the menu: the loop gets a window first")
+    func routerLeavesPlacementToTheLoop() async throws {
+        let menu = WindowlessMenu([false])
+        let decision = try await route("agora põe na esquerda", menu: menu, front: Self.front)
+        guard case let .steps(steps, _, route) = decision else { Issue.record("not local"); return }
+        #expect(route == .local && steps.count == 1)
+        #expect(try steps[0].action.line(on: .mac) == "press ctrl+fn+left")
+        let (moved, asked) = (await menu.moved, await menu.asked)
+        #expect(moved.isEmpty && asked.isEmpty)
+    }
+
+    @Test("The executor asks a running app with no window for one, then places it")
+    func executorGetsAWindowFirst() async throws {
+        // The first question is about the app with no window; the second, after it was asked for one, finds the window there.
+        let menu = WindowlessMenu([false, true])
+        let applications = FakeApplicationController(runningApplications: [Self.front])
+        let reader = FakeAccessibilityReader(snapshots: [Self.screen(front: Self.front)], frontmost: Self.front)
+        let executor = ActionExecutor(
+            input: FakeInputDriver(), applications: applications, accessibility: reader,
+            clock: RecordingClock(), menuCommand: menu, style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) }, system: .mac)
+        let combo = try #require(WindowPlace.left.keys(on: .mac))
+        let step = ActionStep(id: UUID(), action: .press(combo), origin: .fastPath,
+                              provenance: StepProvenance(referencedElementIDs: [], textFromScreen: false, snapshotGeneration: 1))
+        let result = await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: Self.front)
+        #expect(result.outcome == .success, "\(result.outcome)")
+        #expect(applications.recordedOpenedApplications() == ["com.example.lumora"])
+        #expect(await menu.moved == [.left])
+    }
+
+    @Test("A place of a window that never comes is not pressed, and the person is told in one sentence")
+    func noWindowIsTold() async throws {
+        let menu = WindowlessMenu([false])
+        let applications = FakeApplicationController(runningApplications: [Self.front])
+        let reader = FakeAccessibilityReader(snapshots: [Self.screen(front: Self.front)], frontmost: Self.front)
+        let executor = ActionExecutor(
+            input: FakeInputDriver(), applications: applications, accessibility: reader,
+            clock: RecordingClock(), menuCommand: menu, style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) }, system: .mac)
+        let combo = try #require(WindowPlace.right.keys(on: .mac))
+        let step = ActionStep(id: UUID(), action: .press(combo), origin: .fastPath,
+                              provenance: StepProvenance(referencedElementIDs: [], textFromScreen: false, snapshotGeneration: 1))
+        let result = await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: Self.front)
+        guard case let .failed(reason) = result.outcome else { Issue.record("not a failure: \(result.outcome)"); return }
+        #expect(reason.hasPrefix(ApplicationOpenFailure.noWindowPrefix))
+        let (moved, asked) = (await menu.moved, await menu.asked)
+        #expect(moved.isEmpty && asked.isEmpty)
+        #expect(ApplicationOpenFailure.userMessage(appName: "Terminal", reason: reason, preferredLanguages: ["pt-BR"]) == "O Terminal está aberto, mas não abriu uma janela.")
+    }
+
+    @Test("An app that is not the one in front and has no window is opened first, then placed: the same on all three systems")
+    func openingThenPlacingWithoutAWindow() async throws {
+        let menu = WindowlessMenu([false])
+        for system in HostSystem.allCases {
+            let decision = try await route("abre o Terminal na direita", menu: menu, front: Self.front, on: system)
+            guard case let .steps(steps, _, route) = decision else { Issue.record("not local on \(system)"); continue }
+            #expect(route == .local && steps.count == 2)
+            let combo = try #require(WindowPlace.right.keys(on: system))
+            #expect(steps.compactMap { try? $0.action.line(on: system) } == ["open \"Terminal\"", try Action.press(combo).line(on: system)])
+        }
+        // The app that is not in front is opened by its own step: the menu of what is in front is never asked.
+        let (moved, asked) = (await menu.moved, await menu.asked)
+        #expect(moved.isEmpty && asked.isEmpty)
+    }
+}

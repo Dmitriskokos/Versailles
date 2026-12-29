@@ -311,4 +311,22 @@ struct LinuxApplicationsTests {
             try await LinuxApplicationController(entries: .shared, shell: GnomeShell(bus: gnome.way)).quit(app, launchedSince: .distantPast)
         }
     }
+
+    /// A program the shell has no window for, though it is installed: the person is told in one sentence, never given a pid of zero to act on.
+    @Test("A program that opens with no window is said, and the shell was asked to open it")
+    func aProgramWithNoWindow() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-nowin-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "[Desktop Entry]\nType=Application\nName=Somente Bandeja\nExec=true\n"
+            .write(to: root.appendingPathComponent("org.example.tray.desktop"), atomically: true, encoding: .utf8)
+        // The shell answers every question, and opens: no window ever shows up.
+        let gnome = FakeShell { method in
+            method == "Windows" ? #"{"windows":[],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"# : "null"
+        }
+        let entries = DesktopEntries(folders: [root.path])
+        let controller = LinuxApplicationController(entries: entries, shell: GnomeShell(bus: gnome.way), windowWait: .milliseconds(30))
+        await #expect(throws: VersaillesError.self) { _ = try await controller.open(application: "Somente Bandeja") }
+        #expect(gnome.everythingAsked.contains { $0.method == "Open" && $0.arguments.contains("org.example.tray") })
+    }
 }

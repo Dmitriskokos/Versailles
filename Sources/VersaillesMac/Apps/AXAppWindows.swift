@@ -15,8 +15,9 @@ enum AXAppWindows {
     /// What an application shows: none, some in sight, or only ones minimized or in the Dock.
     typealias Windows = AppWindowsState
     /// The window the person sees of `pid`, read through Accessibility, bounded so a busy program does not hold the caller.
+    /// Without the permission to read it, the answer is `.shown`: an application that may have its window is never asked for another.
     static func state(of pid: pid_t) -> Windows {
-        guard pid > 0, AXIsProcessTrusted() else { return .none }
+        guard pid > 0, AXIsProcessTrusted() else { return .shown }
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, 0.2)
         var value: CFTypeRef?
@@ -67,7 +68,7 @@ enum AXAppWindows {
 
     /// Waits until `pid` shows a window, by the AX notification that one was created and by the window already there when it comes back from
     /// the Dock: never by a fixed pause. `timeout` is only the ceiling. True when a window is shown by then.
-    static func waitForWindow(of pid: pid_t, timeout: Duration = .seconds(2)) async -> Bool {
+    static func waitForWindow(of pid: pid_t, timeout: Duration = .milliseconds(1_500)) async -> Bool {
         if state(of: pid) == .shown { return true }
         let (signals, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(4))
         let observation = observeWindowCreated(pid: pid, notify: { continuation.yield() })
@@ -107,7 +108,6 @@ enum AXAppWindows {
             Unmanaged<WindowObservationContext>.fromOpaque(pointer).release()
             return nil
         }
-        CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), .defaultMode)
         return Observation(observer: observer, context: pointer)
     }
 
@@ -226,5 +226,4 @@ extension AXAppWindows {
     static func hasWindow(_ pid: pid_t) -> Bool? {
         guard pid > 0, AXIsProcessTrusted() else { return nil }
         return state(of: pid) == .shown
-    }
-}
+    }}

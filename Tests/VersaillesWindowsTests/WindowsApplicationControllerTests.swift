@@ -266,6 +266,21 @@ struct WindowsOpenWindowTests {
         #expect(likeness(#"C:\Outra\notepad.exe"#, nil, Self.notepad) > likeness(#"C:\Windows\System32\win32calc.exe"#, nil, Self.notepad))
     }
 
+    /// A program of the tray has a process and no window: launched again as from the Start menu, it shows its window. One with a window is
+    /// only brought forward, and one that is not running at all is launched once.
+    @Test func aProgramWithNoWindowIsRunningInTheTray() {
+        let tray = Resolved(path: #"C:\Program Files\Tray\toast.exe"#, displayName: "Toast", isShortcut: false)
+        let windows = [WindowInfo(handle: HWND(bitPattern: 1)!, pid: 500, title: "Outro", frame: Rect(), isVisible: true, isForeground: false)]
+        let programs: [Int32: String] = [500: #"C:\Windows\explorer.exe"#, 700: tray.path]
+        #expect(WindowsApplicationController.runningProgram(of: tray, windows: windows, programs: programs) == 700)
+        // The same program with a window open is not the one of the tray: `openWindow` brings it forward.
+        let withWindow = windows + [WindowInfo(handle: HWND(bitPattern: 2)!, pid: 700, title: "Toast", frame: Rect(), isVisible: true, isForeground: false)]
+        #expect(WindowsApplicationController.runningProgram(of: tray, windows: withWindow, programs: programs) == nil)
+        // Another program's process is not it.
+        #expect(WindowsApplicationController.runningProgram(of: tray, windows: [], programs: [500: #"C:\Windows\notepad.exe"#]) == nil)
+        #expect(WindowsApplicationController.runningProgram(of: tray, windows: [], programs: [:]) == nil)
+    }
+
     /// The desktop and the taskbar belong to the Explorer, which was open for as long as the computer was on.
     @Test func theDesktopIsNoWindowOfAnApplication() {
         #expect(!applicationWindows().contains { ["Progman", "WorkerW", "Shell_TrayWnd"].contains(windowClass($0.handle)) })

@@ -183,6 +183,12 @@ public struct KeyCombo: Hashable, Codable, Sendable {
 
     /// Whether it is a key of the system's own (`KeyName.isSystemKey`, `WindowsCommand`): it goes to the system, and types nothing anywhere.
     public var isSystemKey: Bool { modifiers.isEmpty && KeyName(rawValue: key)?.isSystemKey == true || windowsCommand != nil || systemSetting != nil }
+
+    /// Whether it fills or places the window in front ("põe a janela em tela cheia", "maximiza a janela", a half or a corner): a program
+    /// running with no window has none to do it to, and is asked for one first (`ActionExecutor`).
+    public func isFillOrPlace(on system: HostSystem) -> Bool {
+        WindowPlace(self) != nil || self.windowsCommand == .maximizeWindow || CommonCommand.maximizeWindow.keys(on: system).contains(self)
+    }
 }
 
 /// The target of a high-level action.
