@@ -904,10 +904,14 @@ struct PersonInterventionTests {
         holdWrite.yield(.action(step))
         holdWrite.yield(.control(.done))
         holdWrite.finish()
-        let hung = await waitUntil(timeout: .seconds(2)) {
-            await harness.coordinator.state == .idle || harness.time.nextWake != nil
+        let settled = await waitUntil(timeout: .seconds(2)) {
+            if await harness.coordinator.state == .idle { return true }
+            guard let next = harness.time.nextWake else { return false }
+            return next - harness.time.elapsed <= .milliseconds(700)
         }
-        if hung, harness.time.nextWake != nil { harness.time.advance(by: .milliseconds(700)) }
+        if settled, let next = harness.time.nextWake, next - harness.time.elapsed <= .milliseconds(700) {
+            harness.time.advance(by: .milliseconds(700))
+        }
         await turn.value
 
         #expect(await router.routedContexts.count == 1)
@@ -932,10 +936,14 @@ struct PersonInterventionTests {
         holdWrite.yield(.action(step))
         holdWrite.yield(.control(.done))
         holdWrite.finish()
-        let hung = await waitUntil(timeout: .seconds(2)) {
-            await harness.coordinator.state == .idle || harness.time.nextWake != nil
+        let settled = await waitUntil(timeout: .seconds(2)) {
+            if await harness.coordinator.state == .idle { return true }
+            guard let next = harness.time.nextWake else { return false }
+            return next - harness.time.elapsed <= .milliseconds(700)
         }
-        if hung, harness.time.nextWake != nil { harness.time.advance(by: .milliseconds(700)) }
+        if settled, let next = harness.time.nextWake, next - harness.time.elapsed <= .milliseconds(700) {
+            harness.time.advance(by: .milliseconds(700))
+        }
         await turn.value
 
         #expect(await router.routedContexts.count == 1)
@@ -1061,10 +1069,14 @@ struct PersonInterventionTests {
         holdWrite.yield(.action(step))
         holdWrite.yield(.control(.done))
         holdWrite.finish()
-        let hung = await waitUntil(timeout: .seconds(2)) {
-            await harness.coordinator.state == .idle || harness.time.nextWake != nil
+        let settled = await waitUntil(timeout: .seconds(2)) {
+            if await harness.coordinator.state == .idle { return true }
+            guard let next = harness.time.nextWake else { return false }
+            return next - harness.time.elapsed <= .milliseconds(700)
         }
-        if hung, harness.time.nextWake != nil { harness.time.advance(by: .milliseconds(700)) }
+        if settled, let next = harness.time.nextWake, next - harness.time.elapsed <= .milliseconds(700) {
+            harness.time.advance(by: .milliseconds(700))
+        }
         await turn.value
 
         #expect(await router.routedContexts.count == 1)
