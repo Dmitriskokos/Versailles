@@ -116,15 +116,22 @@ public final class WorkspaceApplicationController: ApplicationController, @unche
                 ApplicationOpenFailure.launchFailedReason(trimmed, detail: error.localizedDescription)
             )
         }
-        // Already running: `openApplication` only brought it forward. An app with no window in sight is asked for one, and one in the Dock
-        // gets the window it has back. A window that was there already is left exactly as it is.
-        if wasRunning { try await windows.ensureWindow(of: Self.makeAppRef(from: opened, fallbackName: trimmed), named: trimmed) }
+        // Already running: `openApplication` only brought it forward. Menu-bar apps (`activationPolicy != .regular`, e.g. Raycast, 1Password)
+        // have no normal window to wait for and follow `main` directly.
+        if Self.shouldEnsureWindow(wasRunning: wasRunning, activationPolicy: opened.activationPolicy) {
+            try await windows.ensureWindow(of: Self.makeAppRef(from: opened, fallbackName: trimmed), named: trimmed)
+        }
         return Self.makeAppRef(from: opened, fallbackName: trimmed)
     }
 
     /// Whether any instance was already running and finished launching (one still launching must not be reopened or asked for a second window).
     static func isAlreadyRunning(_ instances: [(isTerminated: Bool, isFinishedLaunching: Bool)]) -> Bool {
         instances.contains { !$0.isTerminated && $0.isFinishedLaunching }
+    }
+
+    /// Menu-bar apps (`activationPolicy != .regular`) never get a window wait, a "New Window" press, or a no-window failure.
+    static func shouldEnsureWindow(wasRunning: Bool, activationPolicy: NSApplication.ActivationPolicy) -> Bool {
+        wasRunning && activationPolicy == .regular
     }
 
     /// Opens a URL in its default macOS handler.

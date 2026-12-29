@@ -19,6 +19,8 @@ enum AXAppWindows {
     /// reopened or asked for another.
     static func state(of pid: pid_t) -> Windows {
         guard pid > 0, AXIsProcessTrusted() else { return .unknown }
+        // Menu-bar apps (Raycast, CleanShot, 1Password) have no normal window to wait for.
+        if let policy = NSRunningApplication(processIdentifier: pid)?.activationPolicy, policy != .regular { return .unknown }
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, 0.2)
         var value: CFTypeRef?

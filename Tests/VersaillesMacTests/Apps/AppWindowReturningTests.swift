@@ -210,6 +210,14 @@ struct AppWindowReturningTests {
         #expect(WorkspaceApplicationController.isAlreadyRunning([(isTerminated: false, isFinishedLaunching: true)]))
     }
 
+    @Test("Menu-bar apps skip waiting for a window, pressing New Window, or failing with no window")
+    func menuBarAppsSkipWindowEnsure() {
+        #expect(WorkspaceApplicationController.shouldEnsureWindow(wasRunning: true, activationPolicy: .regular))
+        #expect(!WorkspaceApplicationController.shouldEnsureWindow(wasRunning: false, activationPolicy: .regular))
+        #expect(!WorkspaceApplicationController.shouldEnsureWindow(wasRunning: true, activationPolicy: .accessory))
+        #expect(!WorkspaceApplicationController.shouldEnsureWindow(wasRunning: true, activationPolicy: .prohibited))
+    }
+
     @Test("A window already opened by openApplication is not reopened a second time")
     func openApplicationWindowSkipsExtraReopen() async throws {
         let record = Record(states: [.none], waits: [])
