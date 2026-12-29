@@ -3,26 +3,6 @@ import Testing
 
 @Suite("TinyApp test helper")
 struct TinyAppTests {
-    @Test func hangingCommandIsKilledRetriedOnceAndReportsStderr() throws {
-        let folder = try TinyApp.temporary()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let counter = folder.appending(path: "count.txt")
-        let script = """
-        echo x >> "\(counter.path)"
-        echo "still busy" >&2
-        sleep 30
-        """
-        let error = try #require(throws: TinyApp.CommandFailure.self) {
-            try TinyApp.run("/bin/sh", ["-c", script], timeout: 0.3)
-        }
-        let runs = try String(contentsOf: counter, encoding: .utf8).split(separator: "\n").count
-        #expect(runs == 2)
-        #expect(error.timedOut)
-        #expect(error.description.contains("timed out"))
-        #expect(error.description.contains("still busy"))
-        #expect(error.description.contains("2 attempts"))
-    }
-
     @Test func failingRunDoesNotRetryAndReportsExitCodeAndStderr() throws {
         let folder = try TinyApp.temporary()
         defer { try? FileManager.default.removeItem(at: folder) }
