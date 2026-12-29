@@ -500,14 +500,26 @@ struct WindowRequestTests {
         ("põe o Lumora na esquerda", [left]), ("abre o Cartas e o Lumora lado a lado", ["open \"Cartas\"", left, "open \"Lumora\"", right]),
         ("esconde o Cartas", ["open \"Cartas\"", hide]), ("put Letters on the right", ["open \"Cartas\"", right]), ("hide Lumora", [hide]),
         ("abre o Bloco Azul na direita", ["open \"Bloco Azul\"", right]),
+        ("Agora põe na esquerda.", [left]), ("agora coloca na direita", [right]), ("joga pra esquerda", [left]),
+        ("now put it on the left", [left]), ("Abre o Bloco Azul e coloco ele na direita.", ["open \"Bloco Azul\"", right]),
+        ("Coloca a calcu na direita", ["open \"Calculadora\"", right]), ("put the calcu on the right", ["open \"Calculadora\"", right]),
     ])
     func needsNoModel(_ request: String, _ expected: [String]) async throws {
+        let apps = InstalledAppsCatalog(initialApps: Self.installed.snapshot() + [Self.app("Calculadora", "com.example.calc")])
+        let generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
         for system in HostSystem.allCases {
-            let routed = try await route(request, menu: nil, on: system)
-            guard case let .steps(steps, _, route) = routed.decision else { Issue.record("not local"); return }
-            #expect(route == .local && steps.allSatisfy { $0.origin == .fastPath } && routed.modelCalls == 0)
-            #expect(steps.compactMap { try? $0.action.line(on: system) } == (system == .windows ? expected.map(Self.onWindows) : expected))
+            var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: apps, system: system), generator: generator,
+                                          plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux)))
+            engine.citedApplications = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora", "com.example.letters", "com.example.calc"] })
+            var transcript = RoutingFixtures.transcript(request)
+            transcript.origin = .typed
+            let decision = try await engine.route(transcript: transcript, snapshot: Self.screen(), screenImage: nil,
+                                                  context: RouterSessionContext(sessionOpen: true), speculated: nil)
+            guard case let .steps(steps, _, route) = decision else { Issue.record("not local on \(system): \(request)"); continue }
+            #expect(route == .local && steps.allSatisfy { $0.origin == .fastPath })
+            #expect(steps.compactMap { try? $0.action.line(on: system) } == (system == .windows ? expected.map(Self.onWindows) : expected), "\(request) on \(system)")
         }
+        #expect(generator.recordedRequests().isEmpty)
     }
 
     /// Each of these went to the model, which dragged the window: it moved and stayed small. A place for the window also sizes it.
