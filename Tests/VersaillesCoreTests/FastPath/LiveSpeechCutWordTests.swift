@@ -46,7 +46,9 @@ import Testing
         #expect(speech.hear("Volta para o topo.", cut: false, paused: true).count == 1)
     }
 
-    @Test(arguments: ["Abre o man", "Abre o calcu", "Vai para o topo", "Rola até o fim", "Pausa"])
+    @Test(arguments: ["Abre o man", "Abre o calcu", "Vai para o topo", "Rola até o fim", "Pausa",
+                      "Avança vinte e", "Toca a música e", "Abre o not e", "Aumenta o volume em vinte e", "Fecha o Notas e", "Escreve bom dia e", "Abre a loja e", "e",
+                      "Aumenta o volume e", "Aumenta o volume e abaixa", "Vai para o topo e", "Vai para o topo e para o fi", "Coloca em tela cheia e pa", "Pausa a música e além", "Avança vinte e minimiza a"])
     func aRequestThatEndsInAWordThatMayGoOnWaits(_ said: String) {
         var speech = Speech(Self.installed)
         #expect(speech.hear(said) == [])
@@ -179,13 +181,6 @@ import Testing
             let ready = (ends + [said.all.endIndex]).flatMap { segmenter.ingest(String(said.all[..<$0])).ready.map(\.text) }
             #expect(ready.first?.trimmingCharacters(in: .punctuationCharacters) == said.first && ready.count <= 1)
         }
-    }
-
-    @Test(arguments: ["Avança vinte e", "Toca a música e", "Abre o not e", "Aumenta o volume em vinte e", "Fecha o Notas e", "Escreve bom dia e", "Abre a loja e", "e",
-                      "Aumenta o volume e", "Aumenta o volume e abaixa", "Vai para o topo e", "Vai para o topo e para o fi", "Coloca em tela cheia e pa", "Pausa a música e além", "Avança vinte e minimiza a"])
-    func whatMayGoOnAfterTheJointWaits(_ said: String) {
-        var speech = Speech(Self.installed)
-        #expect(speech.hear(said) == [])
     }
 
     /// A name with the joint inside.

@@ -96,9 +96,9 @@ private func canonicalizeExpected(_ line: String) -> String {
     return result
 }
 
-@Test func fastPathCorpusMatchesAll265Cases() throws {
+@Test func fastPathCorpusMatchesAll268Cases() throws {
     let cases = try loadCorpus()
-    #expect(cases.count == 268, "corpus mudou: \(cases.count) casos (esperado 265)")
+    #expect(cases.count == 268, "corpus mudou: \(cases.count) casos (esperado 268)")
 
     let engine = FastPathEngine(config: .default, system: .mac)
     var failures: [String] = []
@@ -126,7 +126,7 @@ private func canonicalizeExpected(_ line: String) -> String {
            let legacyVolumeLine {
             _ = legacyVolumeLine // drift surfaced via reason; route checked above
         }
-        let actual = decision.actionLines.map(canonicalizeExpected)
+        let actual = decision.actionLines
         let isVolumeDrift = legacyVolumeLine != nil
         // F3: volume drift is asserted, never skipped silently: route must be
         // local, actions empty, reason a volume reason, and the reconstructed

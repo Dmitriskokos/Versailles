@@ -41,9 +41,10 @@ struct WakePhraseDetectorTests {
     // MARK: Corpus, growing partial text
 
     /// A true call must never be rejected early on a partial (the recognizer would be stopped
-    /// before the name arrives), and a mention must never be taken for a call on a partial.
+    /// before the name arrives). A negative may only match while the partial itself is the name
+    /// alone (a call if said alone), never because the sentence that follows is still unfinished.
     @Test(arguments: WakeCorpus.portuguese + WakeCorpus.portugueseNegatives + WakeCorpus.english + WakeCorpus.englishNegatives)
-    func partialsNeverDecideWrong(_ sample: WakeCorpusCase) {
+    func partialsNeverRejectACallNorCallAMentionEarly(_ sample: WakeCorpusCase) {
         let detector = WakeCorpus.portuguese.contains(where: { $0.text == sample.text })
             || WakeCorpus.portugueseNegatives.contains(where: { $0.text == sample.text })
             ? Self.portugueseDetector : Self.englishDetector
@@ -53,15 +54,17 @@ struct WakePhraseDetectorTests {
             if sample.wakes {
                 #expect(result != .noMatch, "rejected early at “\(partial)”")
             }
-            if case .match = result { everMatched = true }
-        }
-        if !sample.wakes {
-            // A negative may look like a call for a moment only if the final text says no.
-            if everMatched {
-                #expect(detector.evaluate(sample.text, isFinal: true) == .noMatch)
+            if case .match = result {
+                everMatched = true
+                if !sample.wakes {
+                    #expect(detector.evaluate(partial, isFinal: true) == result, "matched early on negative partial: \(partial)")
+                }
             }
-        } else {
+        }
+        if sample.wakes {
             #expect(everMatched)
+        } else {
+            #expect(detector.evaluate(sample.text, isFinal: true) == .noMatch)
         }
     }
 

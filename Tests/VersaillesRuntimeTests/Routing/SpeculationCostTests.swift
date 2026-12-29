@@ -171,7 +171,7 @@ struct SpeculationCostTests {
         }
     }
 
-    @Test func theLogNeverCarriesTheWords() {
+    @Test func theLogNeverCarriesTheWords() async throws {
         let lines = [
             PlannerSpeculationEvent.started(draft: 1, characters: 42), .reused(saved: .milliseconds(940)),
             .discarded(.changed), .discarded(.final), .discarded(.screen), .discarded(.route), .discarded(.cancelled),
@@ -188,6 +188,18 @@ struct SpeculationCostTests {
             "speculation skipped reason=noise", "speculation skipped reason=secure-field",
             "speculation skipped reason=no-pause", "speculation skipped reason=limit",
         ])
+
+        let sentinel = "SENTINELA_PEDIDO"
+        let events = SpeculationEvents()
+        let router = router(CountingGenerator(), events: events)
+        let spoken = "Versailles, organiza os próximos compromissos \(sentinel)"
+        _ = await router.speculate(transcript: partial(spoken), context: context())
+        #expect(await events.waitFor { $0.count == 1 })
+        _ = await router.speculate(transcript: partial(spoken + " por data"), context: context())
+        #expect(await events.waitFor { $0.count == 3 })
+        let emitted = events.all.map(\.logLine)
+        #expect(!emitted.isEmpty)
+        #expect(emitted.allSatisfy { !$0.contains(sentinel) }, "\(emitted)")
     }
 }
 

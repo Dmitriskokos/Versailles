@@ -143,9 +143,39 @@ private func heardChange(_ kind: Int32, _ pid: Int32, _ runtimeId: UnsafePointer
 struct WindowsAnnouncementTests {
     /// Every button of a dialog, and every menu, counted as a new window: the step then waited all it could.
     @Test func onlyAWindowSomeoneWorksInCountsAsOne() async throws {
-        let stage = Stage { [Stage.top("Folha de teste", shown: false), Stage.top(accessory: true, shown: false)] }
-        let (main, menu) = (stage.made[0], stage.made[1]), heard = Heard()
-        let started = versailles_uia_events_start(Int32(GetCurrentProcessId()), heardChange, Unmanaged.passUnretained(heard).toOpaque())
+        // The hook hears every window of the program, and other tests open windows in this one meanwhile. So the
+        // two windows live in a process of their own, where the test is the only one running.
+        if let token = ProcessInfo.processInfo.environment["VERSAILLES_ANNOUNCEMENT_HELPER"] {
+            let stage = Stage {
+                [Stage.top("VersaillesAnnouncementMain-\(token)", shown: false),
+                 Stage.top("VersaillesAnnouncementMenu-\(token)", accessory: true, shown: false)]
+            }
+            withExtendedLifetime(stage) { DispatchSemaphore(value: 0).wait() }
+            return
+        }
+        let token = UUID().uuidString
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        helper.arguments = ["--testing-library", "swift-testing", "--filter", "onlyAWindowSomeoneWorksInCountsAsOne"]
+        helper.environment = ProcessInfo.processInfo.environment.merging(["VERSAILLES_ANNOUNCEMENT_HELPER": token]) { $1 }
+        helper.standardInput = FileHandle.nullDevice
+        helper.standardOutput = FileHandle.nullDevice
+        helper.standardError = FileHandle.nullDevice
+        try helper.run()
+        defer { if helper.isRunning { helper.terminate() } }
+        func settle(_ title: String) async -> HWND? {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+            while ContinuousClock.now < deadline {
+                if let window = FindWindowW(nil, wideString(title)), IsWindow(window) { return window }
+                if !helper.isRunning { return nil }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return nil
+        }
+        let main = try #require(await settle("VersaillesAnnouncementMain-\(token)"), "the window someone works in did not come up")
+        let menu = try #require(await settle("VersaillesAnnouncementMenu-\(token)"), "the menu window did not come up")
+        let heard = Heard()
+        let started = versailles_uia_events_start(Int32(helper.processIdentifier), heardChange, Unmanaged.passUnretained(heard).toOpaque())
         let watcher = try #require(started)
         defer { versailles_uia_events_stop(watcher) }
         var told = heard.kinds.makeAsyncIterator()

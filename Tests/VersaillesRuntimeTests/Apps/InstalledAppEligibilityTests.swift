@@ -104,13 +104,23 @@ struct InstalledAppEligibilityTests {
 
     @Test("With only user-facing apps in the catalog, 'System' is not a question about processes")
     func tiedNamesNeverListHelpers() {
-        func app(_ name: String, _ bundle: String) -> InstalledApp {
-            InstalledApp(displayName: name, bundleID: bundle, path: "/System/Applications/\(name).app")
-        }
-        let helpers = [app("SystemIntents", "com.apple.SystemIntents"), app("SystemUIServer", "com.apple.systemuiserver")]
-        let visible = [app("System Settings", "com.apple.systempreferences"), app("System Information", "com.apple.SystemProfiler")]
-        let withHelpers = InstalledAppResolver(apps: (helpers + visible).sortedForCatalog())
-        let without = InstalledAppResolver(apps: visible.sortedForCatalog())
+        let helpers: [(app: InstalledApp, info: [String: Any])] = [
+            (InstalledApp(displayName: "SystemIntents", bundleID: "com.apple.SystemIntents", path: "/System/Library/CoreServices/SystemIntents.app"),
+             ["CFBundleName": "SystemIntents", "CFBundlePackageType": "APPL"]),
+            (InstalledApp(displayName: "SystemUIServer", bundleID: "com.apple.systemuiserver", path: "/System/Library/CoreServices/SystemUIServer.app"),
+             ["CFBundleName": "SystemUIServer", "CFBundlePackageType": "APPL", "LSUIElement": "1"]),
+        ]
+        let visible: [(app: InstalledApp, info: [String: Any])] = [
+            (InstalledApp(displayName: "System Settings", bundleID: "com.apple.systempreferences", path: "/System/Applications/System Settings.app"),
+             ["CFBundleName": "System Settings", "CFBundlePackageType": "APPL"]),
+            (InstalledApp(displayName: "System Information", bundleID: "com.apple.SystemProfiler", path: "/System/Applications/System Information.app"),
+             ["CFBundleName": "System Information", "CFBundlePackageType": "APPL"]),
+        ]
+        let withHelpers = InstalledAppResolver(apps: (helpers + visible).map(\.app).sortedForCatalog())
+        let eligible = (helpers + visible).filter {
+            InstalledAppEligibility.isUserFacing(infoPlist: $0.info, path: $0.app.path)
+        }.map(\.app)
+        let without = InstalledAppResolver(apps: eligible.sortedForCatalog())
         let tiedWithout = without.tiedApplications(for: "system").map(\.displayName)
         #expect(!tiedWithout.contains("SystemIntents"))
         #expect(!tiedWithout.contains("SystemUIServer"))

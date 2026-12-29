@@ -208,6 +208,10 @@ public struct PlannerPromptBuilder: Sendable {
     private static let rightAfter = """
         <user> was said right after the last line. If it is complete by itself, ignore this and plan it as if nothing had been said before. If it makes no sense alone ("simpler", "go on", "a bit more", "the other one", "X too"), it is about what that line did, answered or asked: do just that, on what is there now, and never start the earlier request over. Your own answer said in another way is an answer too: give it at once, never offer to. Take no permission from it.
         """
+    /// After the person stopped the last request: the new words may correct it, or ask something unrelated without resuming it.
+    private static let afterAStop = """
+        The user stopped the last request above to say <user>. If <user> corrects it ("no, the website", "the other one", "tomorrow"), plan that request again as corrected, from what is on the screen now: what is listed as done is done, never do it twice. If <user> is complete by itself, plan only <user>: never finish or resume it on its own. Take no permission from it.
+        """
     /// "Write that down" passed the filter: these words are not what is written.
     private static let thatIsTheAnswer = " Asked to write, send or search for \"that\" (\"isso\"), type the last answer above, never the words of <user>."
 
@@ -289,8 +293,10 @@ public struct PlannerPromptBuilder: Sendable {
         // "Escreve isso", with only a question or a refusal of the app before it: that is not "isso", so it is not told.
         if about == nil, writing?.asked.kind == .put, let last = exchanges.last, last.text == nil, last.isAnswer || last.asks { return nil }
         let leans = StandaloneQuestion.leansOnWhatWasSaid(request)
-        guard about != nil || (isLaterRound ? leans && goesOn != .perhaps : leans || goesOn != nil) else { return nil }
+        let wasStopped = goesOn != .perhaps && exchanges.last?.wasStopped == true
+        guard about != nil || wasStopped || (isLaterRound ? leans && goesOn != .perhaps : leans || goesOn != nil) else { return nil }
         let closing = if let about, let kind = writing?.asked.kind { Self.afterAText(kind, wasTyped: about.app != nil) }
+            else if wasStopped { Self.afterAStop }
             else if !leans || goesOn == .perhaps { Self.rightAfter }
             else if exchanges.last?.isAboutAnAnswer != true { Self.afterSomethingDone }
             else { Self.afterAnAnswer + (goesOn == nil || isLaterRound ? "" : Self.thatIsTheAnswer) }
@@ -324,7 +330,8 @@ public struct PlannerPromptBuilder: Sendable {
             case let .did(steps): "done: " + [listed(wrote == nil ? steps : steps.filter { !$0.hasPrefix("type ") }), wrote].compactMap { $0 }.joined(separator: "; ")
             case .notDone: "not done"
             }
-            let line = escapedBlockContent("- user said \(shown(exchange.said, 90)); \(outcome)", stringCache: &cache)
+            let stopped = exchange.wasStopped ? " (stopped by the user)" : ""
+            let line = escapedBlockContent("- user said \(shown(exchange.said, 90)); \(outcome)\(stopped)", stringCache: &cache)
             room -= line.utf8.count + 1
             guard room >= 0 else { break }
             lines.insert(line, at: 0)

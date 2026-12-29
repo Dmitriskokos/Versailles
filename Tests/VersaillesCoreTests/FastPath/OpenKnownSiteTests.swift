@@ -17,9 +17,9 @@ private struct Installed: FastPathApplicationResolving {
 /// could not be read in front, the request ended in "Não consegui ler a janela em frente").
 @Suite("Opening a site of the table by its name")
 struct OpenKnownSiteTests {
-    private func evaluate(_ text: String, apps: Installed = Installed(), typed: Bool = true) -> FastPathDecision {
+    private func evaluate(_ text: String, apps: Installed = Installed(), typed: Bool = true, system: HostSystem = .current) -> FastPathDecision {
         let now = Date()
-        return FastPathEngine(appResolver: apps).evaluate(
+        return FastPathEngine(appResolver: apps, system: system).evaluate(
             transcript: Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: now,
                                    updatedAt: now, providerID: typed ? FastPathEngine.typedProviderID : "apple"),
             sessionOpen: true, snapshot: nil, lastActionLine: nil
@@ -51,9 +51,17 @@ struct OpenKnownSiteTests {
         #expect(evaluate("abre o YouTube", apps: apps).actions == [.openApplication(name: "YouTube")])
     }
 
-    @Test(arguments: ["abre o site do banco", "abre o bloco de notas", "abre o primeiro e-mail", "abre a conversa com a Maria"])
-    func otherObjectsGoOnAsBefore(text: String) {
-        let decision = evaluate(text)
-        #expect(!decision.actions.contains { if case .openURL = $0 { true } else { false } }, "\(text)")
+    @Test(arguments: [
+        ("abre o site do banco", FastPathRoute.planner, nil as FastPathClarification?, HostSystem.mac),
+        ("abre o bloco de notas", .local, .applicationNotFound(name: "bloco de notas"), .mac),
+        ("abre o bloco de notas", .local, .applicationNotFound(name: "Notepad"), .windows),
+        ("abre o primeiro e-mail", .planner, nil, .mac),
+        ("abre a conversa com a Maria", .decision, nil, .mac),
+    ] as [(String, FastPathRoute, FastPathClarification?, HostSystem)])
+    func otherObjectsGoOnAsBefore(text: String, route: FastPathRoute, clarification: FastPathClarification?, system: HostSystem) {
+        let decision = evaluate(text, system: system)
+        #expect(decision.route == route, "\(text): \(decision.route)")
+        #expect(decision.actions.isEmpty, "\(text): \(decision.actions)")
+        #expect(decision.clarification == clarification, "\(text): \(String(describing: decision.clarification))")
     }
 }

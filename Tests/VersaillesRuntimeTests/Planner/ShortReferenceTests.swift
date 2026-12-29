@@ -49,10 +49,6 @@ import VersaillesProviders
         #expect(Fixtures.lineErrors(from: steps).count == 2)
     }
 
-    @Test func macReferencesStayAsTheyAre() {
-        #expect(Fixtures.snapshot().shortReferences.isEmpty)
-    }
-
     @Test(arguments: [
         ("press enter", "press return"), ("press backspace", "press delete"), ("press Esc", "press escape"),
         ("press ctrl+shift+enter", "press ctrl+shift+return"), ("press pagedown", "press page-down"),

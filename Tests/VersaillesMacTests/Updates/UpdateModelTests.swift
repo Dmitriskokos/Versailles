@@ -20,6 +20,18 @@ import VersaillesTestSupport
 @testable import VersaillesWindows
 #endif
 
+/// Keeps its values itself, away from the system's preferences service.
+private final class InMemoryDefaults: UserDefaults {
+    nonisolated(unsafe) var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func string(forKey key: String) -> String? { values[key] as? String }
+    override func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func set(_ value: Bool, forKey key: String) { values[key] = value }
+    override func removeObject(forKey key: String) { values[key] = nil }
+    override func synchronize() -> Bool { true }
+}
+
 @MainActor
 final class UpdateModelTests {
     /// GitHub, the disk and the clock, all pretend.
@@ -418,21 +430,17 @@ final class UpdateModelTests {
     @Test func saysOnceThatItWasUpdated() async throws {
         let old = old
         bench.state.withLock { $0.updated = old }
-        let model = model()
+        let settings = UpdateSettings(defaults: try #require(InMemoryDefaults(suiteName: "unused")))
+        let model = UpdateModel(current: old, canReplace: true, settings: settings, work: bench.work())
         model.setAutomatic(false)
         var changes = 0
         model.changed = { changes += 1 }
         model.start()
         await pollWhile { model.updatedTo == nil }
         #expect(model.updatedTo == old && settings.updatedTo == old && changes == 1)
-        // Off the Mac any test that saves its own preferences writes these too.
-        defaults.synchronize()
         model.updateWasSeen()
-        defaults.synchronize()
-        // cfprefsd can publish the removal after the writer returns. Wait for every reader, but never accept the old value.
-        await pollWhile { model.updatedTo != nil || settings.updatedTo != nil || self.model().updatedTo != nil }
         #expect(model.updatedTo == nil && settings.updatedTo == nil)
-        #expect(self.model().updatedTo == nil)
+        #expect(UpdateModel(current: old, canReplace: true, settings: settings, work: bench.work()).updatedTo == nil)
     }
 
     @Test func aTestFeedFromOutsideTurnsUpdatesOff() {

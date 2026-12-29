@@ -236,6 +236,44 @@ struct WindowsDialogsTests {
         #expect(!DeletingKeyGuard.deletes(combo, on: nil, of: .windows))
         #expect(!DeletingKeyGuard.deletes(try KeyCombo(key: "w", modifiers: [.command]), on: screen(Self.files, .row), of: .windows))
     }
+
+    /// A key that deletes where it lands is no shortcut of the application in front. Ctrl+D and Ctrl+- stay free in a browser.
+    @Test func deletingKeysAreNotFrontShortcuts() throws {
+        func screen(_ path: String, _ role: ElementRole, page: Bool = false) -> AccessibilitySnapshot {
+            var elements = [element("r", "Fatura", role, of: app(path), focused: true)]
+            if page { elements[0].rawRole = "AXWebArea" }
+            return AccessibilitySnapshot(app: app(path), windowTitle: "x", elements: elements, capturedAt: now, focusedElement: ElementID(rawValue: "r"))
+        }
+        let browser = #"c:\program files (x86)\microsoft\edge\application\msedge.exe"#
+        let sheet = #"c:\program files\microsoft office\root\office16\excel.exe"#
+        let delete = try KeyCombo(key: "delete", modifiers: [.command])
+        let ctrlD = try KeyCombo(key: "d", modifiers: [.command])
+        let ctrlMinus = try KeyCombo(key: "minus", modifiers: [.command])
+        let cmdW = try KeyCombo(key: "w", modifiers: [.command])
+        let files = screen(Self.files, .row)
+        let page = screen(browser, .group, page: true)
+        let grid = screen(sheet, .row)
+        let list = screen("com.example.loja", .row)
+        let linuxGrid = screen("libreoffice-calc", .row)
+        for (combo, place, refused) in [
+            (delete, files, true), (ctrlD, files, true), (ctrlMinus, grid, true),
+            (ctrlD, page, false), (ctrlMinus, page, false), (cmdW, files, false),
+        ] {
+            #expect(combo.targetsFrontApplication(on: place, of: .windows) == !refused, "windows \(combo)")
+            #expect((StepRefusal.check(.press(combo), target: nil, application: place.app, on: place, of: .windows) != nil) == refused, "windows \(combo)")
+        }
+        for (combo, place, refused) in [
+            (delete, files, true), (ctrlD, list, true), (ctrlMinus, linuxGrid, true),
+            (ctrlD, page, false), (ctrlMinus, page, false), (cmdW, files, false),
+        ] {
+            #expect(combo.targetsFrontApplication(on: place, of: .linux) == !refused, "linux \(combo)")
+            #expect((StepRefusal.check(.press(combo), target: nil, application: place.app, on: place, of: .linux) != nil) == refused, "linux \(combo)")
+        }
+        for combo in [ctrlD, ctrlMinus] {
+            #expect(combo.targetsFrontApplication(on: files, of: .mac))
+            #expect(StepRefusal.check(.press(combo), target: nil, application: files.app, on: files, of: .mac) == nil, "\(combo)")
+        }
+    }
 }
 
 private extension StepGateDecision {

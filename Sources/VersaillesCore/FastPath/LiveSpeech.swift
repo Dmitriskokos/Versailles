@@ -1049,7 +1049,7 @@ public struct LiveSpeechCoordinator: Sendable {
             hasDeferred = true
             return LiveSpeechRequest(kind: .deferred(segment.text), detail: localizedText("Aguardando o fim da fala", "Waiting for you to finish speaking"), clause: clause.kind)
         }
-        if clause.kind == .search, siteClauseWaits(for: next) {
+        if clause.kind == .search, siteClauseWaits(for: next, clause: clause, segment: segment) {
             // The page must open in the app this request opened, or what comes next ("e coloca X") is part of
             // the same request to the site: only the whole request, read after the release from the opening on,
             // does that. Run early, this clause would open the home page in the default browser.
@@ -1390,12 +1390,22 @@ public struct LiveSpeechCoordinator: Sendable {
         return immediate(tail, clause: clause)
     }
 
-    /// A site clause waits for the final turn when the request opened an app (the page opens in it) or when the
-    /// next clause goes on with the site ("coloca X", "pesquisa X").
-    private func siteClauseWaits(for next: LiveSpeechSegment?) -> Bool {
+    /// A site clause waits for the final turn when the request opened an app (the page opens in it), when the
+    /// next clause goes on with the site ("coloca X", "pesquisa X"), or when it is a spoken/written domain that
+    /// may still grow (".com" -> ".com.br", "barra docs").
+    private func siteClauseWaits(for next: LiveSpeechSegment?, clause: Reading, segment: LiveSpeechSegment) -> Bool {
         if openedApplication != nil { return true }
+        if next == nil, case .openURL? = clause.action,
+           WebAddress.containsSpokenDomain(segment.words) || Self.hasDotInsideWord(segment.text) { return true }
         guard let word = next?.words.first else { return false }
         return SearchSites.playVerbs.contains(word) || SearchSites.searchVerbs.contains(word)
+    }
+
+    /// A dot inside a word (`example.com`), not the sentence-ending one the recognizer adds ("abre o YouTube.").
+    private static func hasDotInsideWord(_ text: String) -> Bool {
+        text.split(whereSeparator: \.isWhitespace).contains { token in
+            String(token).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?…\"'()[]")).contains(".")
+        }
     }
 
     /// The installed app called exactly `object` (the name the grammar settled on, not the words as heard),
@@ -1666,7 +1676,7 @@ public struct LiveSpeechCoordinator: Sendable {
                 skipped = first
             }
         } else if acted.last?.clause == .open, acted.last?.window == nil, !saidApart && !LiveSpeechSegmenter.actionVerbs.contains(words[cursor])
-            || SearchSites.request(words: Array(words[cursor...]), original: nil) != nil {
+            || SearchSites.request(words: Array(words[cursor...]), original: tokens.text(from: cursor)) != nil {
             // "abre as notas do trabalho": the opening ran on a stable name the person then went on qualifying.
             // Or "…, entra no <site> e coloca X": the page opens in the app just opened, which only the request
             // said whole, from the opening on, can do. Hand the whole clause over; opening an app that is already
@@ -1711,7 +1721,7 @@ public struct LiveSpeechCoordinator: Sendable {
         for (end, next) in joints where next < tokens.words.count {
             let rest = Array(tokens.words[next...])
             // A site said after the browser is opened by the request said whole.
-            guard CalledByName.imperatives.contains(rest[0]), SearchSites.request(words: rest, original: nil) == nil,
+            guard CalledByName.imperatives.contains(rest[0]), SearchSites.request(words: rest, original: tokens.text(from: next)) == nil,
                   classify(tokens.text(of: ran.lowerBound..<end), lastActionLine: done.lineBefore).action == action,
                   !classify(tokens.text(from: next), lastActionLine: done.lineBefore).isUnread else { continue }
             // A loose word that ran with the order ("abre o Notas aí e …") is not said again.

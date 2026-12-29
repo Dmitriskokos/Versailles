@@ -252,6 +252,8 @@ struct DecisionRedactionTests {
             if case let .text(text) = evidence.value { return text }
             return nil
         }.joined(separator: "\n")
+        #expect(request.evidence.contains { $0.key == DecisionBatchBuilder.EvidenceKey.snapshot })
+        #expect(evidenceText.contains("@e1 textField focused"))
         #expect(!evidenceText.contains("TOP_SECRET_PLACEHOLDER"))
         #expect(!evidenceText.contains("TOP_SECRET_VALUE"))
     }

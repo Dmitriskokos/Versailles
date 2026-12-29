@@ -110,7 +110,7 @@ enum CompoundRequest {
             guard restStart < words.count else { return (localActions, itemKinds, nil, nil) }
             // "entra no <site> e coloca X", "pesquisa X no <site>": the site and its search page open locally, in
             // the app just opened; choosing what to play is left to the model.
-            if let site = SearchSites.request(words: words, from: restStart, alignment: alignment) {
+            if let site = SearchSites.request(words: words, from: restStart, alignment: alignment, allowSpokenAddress: false) {
                 return (localActions + [site.action], itemKinds + [nil], site.remainder, nil)
             }
             let remainder = alignment.originalText(wordRange: restStart..<words.count)
