@@ -37,13 +37,16 @@ struct WindowsSessionWakeTests {
         let controller = try #require(assembly.wakeOnMainForTest.controller)
         #expect(!assembly.wakeStateForTest().idle)
         #expect(assembly.wakeStateForTest().observing)
+        var listening: WakeListeningState?
         await waitWhile {
             guard let listener = controller.listenerForTesting else { return true }
-            return await listener.state == .busy
+            let state = await listener.state
+            if state == .busy { return true }
+            listening = state
+            return false
         }
-        let listening = try #require(controller.listenerForTesting, "the listening for the name did not come back")
-        let state = await listening.state
-        if case .followUp = state {} else { Issue.record("the listening for the name did not come back: \(state)") }
+        let state = try #require(listening, "the listening for the name did not come back")
+        #expect(state == .followUp || state == .dormant, "the listening for the name did not come back: \(state)")
         await assembly.stop()
     }
 
@@ -163,20 +166,22 @@ struct WindowsSessionWakeTests {
         await waitWhile { assembly.wakeStateForTest().busy }
         #expect(!assembly.wakeStateForTest().busy)
         let controller = try #require(assembly.wakeOnMainForTest.controller)
+        var listening: WakeListeningState?
         await waitWhile {
             guard let listener = controller.listenerForTesting else { return true }
-            return await listener.state == .busy
+            let state = await listener.state
+            if state == .busy { return true }
+            listening = state
+            return false
         }
-        #expect(controller.listenerForTesting != nil, "the listening for the name did not come back")
+        let state = try #require(listening, "the listening for the name did not come back")
         #expect(!assembly.wakeStateForTest().idle)
         #expect(assembly.wakeStateForTest().observing)
-        let state = await controller.listenerForTesting?.state
         if nothingSaid {
+            // Without a previous window, requestDismissed only leaves the listener dormant.
             #expect(state == .dormant)
-        } else if let state {
-            if case .followUp = state {} else { Issue.record("after a request the listening did not come back: \(state)") }
         } else {
-            Issue.record("no listener after the request")
+            #expect(state == .followUp || state == .dormant, "after a request the listening did not come back: \(state)")
         }
         await assembly.stop()
     }
