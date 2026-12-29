@@ -373,12 +373,34 @@ struct JevDecisionProviderTests {
         }
     }
 
-    @Test func rejectsRequestsAboveMaxQuestions() async throws {
+    enum QuestionLimitProvider: CaseIterable {
+        case gemini, jev, openRouter
+
+        func make(transport: MockHTTPTransport, limits: DecisionLimits) -> any DecisionProvider {
+            switch self {
+            case .gemini:
+                GeminiDecisionProvider(
+                    configuration: .init(model: "gemini-decision-2", apiKey: Secret("test-key"), limits: limits),
+                    transport: transport
+                )
+            case .jev:
+                JevDecisionProvider(
+                    configuration: .init(model: "jev-1.16.0", apiKey: Secret("test-key"), limits: limits),
+                    transport: transport
+                )
+            case .openRouter:
+                OpenRouterDecisionProvider(
+                    configuration: .init(model: "nvidia/nemotron-3.5-decision-8b:free", apiKey: Secret("test-key"), limits: limits),
+                    transport: transport
+                )
+            }
+        }
+    }
+
+    @Test(arguments: QuestionLimitProvider.allCases)
+    func rejectsRequestsAboveMaxQuestions(_ kind: QuestionLimitProvider) async throws {
         let transport = MockHTTPTransport()
-        let provider = makeProvider(
-            transport: transport,
-            limits: DecisionLimits(maxQuestions: 1, contextTokens: 1000)
-        )
+        let provider = kind.make(transport: transport, limits: DecisionLimits(maxQuestions: 1, contextTokens: 1000))
         let request = DecisionRequest(
             evidence: [],
             questions: [

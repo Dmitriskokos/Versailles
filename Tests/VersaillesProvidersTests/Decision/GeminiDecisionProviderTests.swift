@@ -194,26 +194,6 @@ struct GeminiDecisionProviderTests {
         }
     }
 
-    @Test func rejectsRequestsAboveMaxQuestions() async throws {
-        let transport = MockHTTPTransport()
-        let provider = makeProvider(
-            transport: transport,
-            limits: DecisionLimits(maxQuestions: 1, contextTokens: 1000)
-        )
-        let request = DecisionRequest(
-            evidence: [],
-            questions: [
-                "a": DecisionQuestion(instructions: "A?", kind: .noul),
-                "b": DecisionQuestion(instructions: "B?", kind: .noul),
-            ]
-        )
-        await #expect(throws: VersaillesError.self) {
-            _ = try await provider.decide(request)
-            Issue.record("expected invalidInput for too many questions")
-        }
-        #expect(transport.recordedRequests().isEmpty)
-    }
-
     private func jsonObject(_ data: Data?) throws -> [String: Any] {
         let data = try #require(data)
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
