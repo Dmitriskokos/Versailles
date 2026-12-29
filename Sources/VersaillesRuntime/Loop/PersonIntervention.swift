@@ -31,7 +31,6 @@ final class PersonIntervention: @unchecked Sendable {
         var firstEventAt: ContinuousClock.Instant?
         var lastEventAt: ContinuousClock.Instant?
         var turnStartedAt: ContinuousClock.Instant?
-        var turnStartedWallAt: Date?
         var typedSubmissionGracePending = false
         var activeCancels: [UUID: @Sendable () -> Void] = [:]
     }
@@ -83,23 +82,19 @@ final class PersonIntervention: @unchecked Sendable {
         }
     }
 
-    /// Marks when a turn began so events from before it, or the single submit key/click of a typed request, are ignored.
-    func beginTurn(isTyped: Bool, at now: ContinuousClock.Instant, wallAt: Date = Date()) {
+    /// Marks when a turn began so the single submit key or click of a typed request is ignored.
+    func beginTurn(isTyped: Bool, at now: ContinuousClock.Instant) {
         lock.withLock {
             state.firstEventAt = nil
             state.lastEventAt = nil
             state.turnStartedAt = now
-            state.turnStartedWallAt = wallAt
             state.typedSubmissionGracePending = isTyped
         }
     }
 
-    /// Returns `true` when an event occurred before the turn began or is the single submit key/click of a typed request.
-    func shouldIgnore(_ event: UserInputEvent, at now: ContinuousClock.Instant, occurredAt: Date?) -> Bool {
+    /// Returns `true` when an event is the single submit key or click of a typed request within `typedSubmissionGrace`.
+    func shouldIgnore(_ event: UserInputEvent, at now: ContinuousClock.Instant) -> Bool {
         lock.withLock {
-            if let occurredAt, let wallStart = state.turnStartedWallAt, occurredAt < wallStart {
-                return true
-            }
             guard state.typedSubmissionGracePending else { return false }
             guard let started = state.turnStartedAt,
                   now < started.advanced(by: Self.typedSubmissionGrace) else {

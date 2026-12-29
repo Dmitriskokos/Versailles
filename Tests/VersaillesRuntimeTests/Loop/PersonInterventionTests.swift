@@ -1042,41 +1042,6 @@ struct PersonInterventionTests {
         await harness.coordinator.stop()
     }
 
-    @Test func typedRequestIgnoresEventOccurredBeforeTurnBegan() async {
-        let screen = snapshot(windowTitle: "App", elements: [element("e1", title: "Abrir")])
-        let observer = FakeObserver(snapshot: screen)
-        let (holdStream, holdWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
-        let router = FakeTurnRouter(routeHandler: { _, _ in .planner(stream: holdStream) })
-        let harness = LoopTestHarness(observer: observer, router: router, stopsOnUserInput: { false })
-        let beforeTurn = Date().addingTimeInterval(-10)
-        let step = stepOn("e1", generation: 1)
-
-        await harness.coordinator.start()
-        let turn = Task { await harness.coordinator.runTurn(transcript: typedTranscript("abre isso")) }
-        #expect(await waitUntil { await router.routedContexts.count == 1 })
-
-        harness.time.advance(by: .milliseconds(260))
-        let startElapsed = harness.time.elapsed
-        await harness.coordinator.handleUserInputEvent(.keyPressed, occurredAt: beforeTurn)
-        holdWrite.yield(.action(step))
-        holdWrite.yield(.control(.done))
-        holdWrite.finish()
-        let settled = await waitUntil(timeout: .seconds(2)) {
-            if await harness.coordinator.state == .idle { return true }
-            guard let next = harness.time.nextWake else { return false }
-            return next - harness.time.elapsed <= .milliseconds(700)
-        }
-        if settled, let next = harness.time.nextWake, next - harness.time.elapsed <= .milliseconds(700) {
-            harness.time.advance(by: .milliseconds(700))
-        }
-        await turn.value
-
-        #expect(await router.routedContexts.count == 1)
-        #expect(await harness.executor.executedSteps.count == 1)
-        #expect(harness.time.elapsed == startElapsed)
-        await harness.coordinator.stop()
-    }
-
     @Test func shortcutRequestIntervenesOnKeyRightAfterStart() async {
         let firstScreen = snapshot(windowTitle: "Antes", elements: [element("e1", title: "Abrir")])
         let secondScreen = snapshot(windowTitle: "Depois", elements: [element("e2", title: "Novo")])

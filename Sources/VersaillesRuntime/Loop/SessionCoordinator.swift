@@ -1502,7 +1502,7 @@ public actor SessionCoordinator {
     }
 
     /// Exposed for `InputDriver.userActivity` consumers and unit tests.
-    public func handleUserInputEvent(_ event: UserInputEvent, occurredAt: Date? = nil) async {
+    public func handleUserInputEvent(_ event: UserInputEvent) async {
         if event == .mouseClicked || event == .keyPressed { lastTouch = Date() }
         // Always track Escape presses so Esc×2 stays accurate across rapid transitions.
         if case .escapePressed = event {
@@ -1529,7 +1529,7 @@ public actor SessionCoordinator {
                   !isAwaitingPermission,
                   state == .acting || state == .thinking || state == .awaitingConfirmation,
                   PersonIntervention.isIntervention(event),
-                  !personIntervention.shouldIgnore(event, at: timeSource.now(), occurredAt: occurredAt) else { return }
+                  !personIntervention.shouldIgnore(event, at: timeSource.now()) else { return }
             await recordPersonIntervention()
             return
         }
