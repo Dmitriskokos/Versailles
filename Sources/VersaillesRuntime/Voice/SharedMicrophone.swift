@@ -355,7 +355,10 @@ public actor SharedMicrophone {
     }
 
     private func timedOut(on capture: Capture, after limit: Duration, again: Int, isLast: Bool = false) async {
-        if self.capture === capture, !capture.hasListener, tail.isAwaited { return wait(limit, for: capture, again: again, isLast: isLast) }
+        // A press whose hold was let go keeps its speech here: the microphone closes once its last sound is in (``gaveUp``).
+        if self.capture === capture, !capture.hasListener, tail.isAwaited, !held.wasLetGo {
+            return wait(limit, for: capture, again: again, isLast: isLast)
+        }
         await gaveUp(on: capture, again: again, isLast: isLast)
     }
 

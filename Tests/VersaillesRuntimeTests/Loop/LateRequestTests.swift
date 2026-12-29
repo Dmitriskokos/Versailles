@@ -48,8 +48,10 @@ struct LateRequestTests {
         await hears(isLate: true)
         #expect(await isAsked())
         #expect(await routed.isEmpty, "nothing is done, nor sent to a model, before the answer")
+        // As the shortcut held: said a moment after the question can be read.
+        session.time.advance(by: .seconds(1))
         var word = LoopTestFixtures.transcript(answer)
-        word.origin = .shortcut
+        (word.origin, word.heardSince) = (.shortcut, session.time.host)
         await session.coordinator.handleTranscript(word)
         #expect(await isAtRest())
         #expect(await routed == (answer == "sim" ? [said] : []))
