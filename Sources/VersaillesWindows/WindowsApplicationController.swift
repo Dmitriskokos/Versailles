@@ -845,34 +845,57 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
                 openMatch: { openWindow(of: app) })
             return window.map { ($0, .now) }
         }
-        func settle(_ window: WindowInfo) async -> Int32 {
+        func settle(_ window: FoundWindow) async -> Int32 {
             if foregroundWindow()?.pid != window.pid {
                 // It usually comes forward by itself, by the same event stream that told of the window.
                 _ = await WindowsFrontApplicationWaiter().waitUntilFront(window.appRef, timeout: .milliseconds(200))
-                if foregroundWindow()?.pid != window.pid { _ = await bringForward(window.handle) }
+                if foregroundWindow()?.pid != window.pid, let handle = HWND(bitPattern: window.handleBits) {
+                    _ = await bringForward(handle)
+                }
             }
             return window.pid
         }
-        if let early = found() { return await settle(early.window) }
-        let first = await withTaskGroup(of: WindowInfo?.self) { group in
+        let first = await Self.awaitWindowEvent(
+            events: changes,
+            timeout: .seconds(2),
+            matches: { $0.kind == .windowCreated || $0.kind == .applicationActivated || $0.kind == .focusChanged },
+            check: {
+                found().map { FoundWindow(handleBits: handleValue($0.window.handle), pid: $0.window.pid, appRef: $0.window.appRef) }
+            })
+        guard let first else { return nil }
+        return await settle(first)
+    }
+
+    private struct FoundWindow: Sendable {
+        var handleBits: Int
+        var pid: Int32
+        var appRef: AppRef
+    }
+
+    static func awaitWindowEvent<Event: Sendable, Found: Sendable>(
+        events: AsyncStream<Event>, timeout: Duration,
+        matches: @escaping @Sendable (Event) -> Bool,
+        check: @escaping @Sendable () -> Found?
+    ) async -> Found? {
+        if let early = check() { return early }
+        let first = await withTaskGroup(of: Found?.self) { group in
             group.addTask {
-                for await change in changes {
+                for await event in events {
                     guard !Task.isCancelled else { break }
-                    guard change.kind == .windowCreated || change.kind == .applicationActivated || change.kind == .focusChanged else { continue }
-                    if let window = found()?.window { return window }
+                    guard matches(event) else { continue }
+                    if let window = check() { return window }
                 }
                 return nil
             }
             group.addTask {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: timeout)
                 return nil
             }
             let result = await group.next() ?? nil
             group.cancelAll()
             return result
         }
-        guard let first else { return nil }
-        return await settle(first)
+        return first ?? (Task.isCancelled ? nil : check())
     }
 
     /// Shortcuts launch with pid 0, whose executable path is nil, matching how `main` treated a launcher that already exited.

@@ -298,6 +298,21 @@ struct WindowsOpenWindowTests {
         #expect(found?.pid == 1234)
     }
 
+    @Test func awaitWindowChecksOnceMoreAtTheCeiling() async {
+        final class Calls: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int { lock.withLock { value += 1; return value } }
+        }
+        let calls = Calls()
+        let (stream, continuation) = AsyncStream.makeStream(of: Int.self)
+        defer { continuation.finish() }
+        let found = await WindowsApplicationController.awaitWindowEvent(
+            events: stream, timeout: .milliseconds(30), matches: { _ in true },
+            check: { calls.next() >= 2 ? 5555 : nil })
+        #expect(found == 5555)
+    }
+
     /// The desktop and the taskbar belong to the Explorer, which was open for as long as the computer was on.
     @Test func theDesktopIsNoWindowOfAnApplication() {
         #expect(!applicationWindows().contains { ["Progman", "WorkerW", "Shell_TrayWnd"].contains(windowClass($0.handle)) })
