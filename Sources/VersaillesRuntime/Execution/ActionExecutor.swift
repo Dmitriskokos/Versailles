@@ -1518,6 +1518,7 @@ public struct ActionExecutor: Sendable {
 
     private func bringToFront(_ app: AppRef) async throws {
         if await isFrontmost(app) { return }
+        try Task.checkCancellation()
         try await applications.activate(app)
         let polls = max(1, Int(Self.frontTimeout / Self.frontPoll))
         for _ in 0..<polls {
