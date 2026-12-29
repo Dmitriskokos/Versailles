@@ -1094,7 +1094,7 @@ struct PersonInterventionTests {
             return ActionExecutionResult(step: executed, outcome: .success, duration: .zero, effectApplied: true)
         }
         let router = FakeTurnRouter(routeHandler: { _, _ in
-            .planner(stream: makePlannedStream([.control(.done)]))
+            .planner(stream: makePlannedStream([.action(stepOn("t", generation: 2)), .control(.done)]))
         })
         let harness = LoopTestHarness(
             observer: observer,
@@ -1118,6 +1118,7 @@ struct PersonInterventionTests {
 
         #expect(finished)
         #expect(await harness.coordinator.state == .idle)
+        #expect(await harness.executor.executedSteps.last?.provenance?.snapshotGeneration == 2)
         #expect(await router.routedContexts.count == 1)
         #expect(details.value == ["done"])
         await harness.coordinator.stop()
@@ -1231,9 +1232,7 @@ struct PersonInterventionTests {
     }
 
     @Test func continuousScrollReportsMessageAndReturnsToIdleOnIntervention() async {
-        let scrollArea = element("s1", role: .scrollArea, title: "Página", frame: Rect(x: 0, y: 0, width: 800, height: 600))
-        let screen = snapshot(windowTitle: "App", elements: [scrollArea])
-        let observer = FakeObserver(snapshot: screen)
+        let observer = ContinuousScrollRequestTests.movingPage()
         let overlay = LoopFakeOverlay()
         let box = EventBox()
         let coordinatorBox = Box<SessionCoordinator?>(nil)
