@@ -464,7 +464,14 @@ struct SeenDoneTests {
                 return screen
             }
         ).run(isSite ? "abre o example.com e clica em Continuar" : "abre o app Editor de Texto e escreve bom dia")
-        #expect(run.errors == [PlannerRoundPolicy.waitedForNothingMessage()], "\(what): \(run.errors) \(run.log)")
+        let expected = isSite
+            ? PlannerRoundPolicy.waitedForNothingMessage(
+                after: .init(action: .click(target: .element(ElementID(rawValue: "e3")), button: .left, count: 1),
+                             scene: StepScene(targetRole: .button, targetName: "Continuar"), changedScreen: true, round: 0))
+            : PlannerRoundPolicy.waitedForNothingMessage(
+                after: .init(action: .typeText(text: "bom dia", into: .element(ElementID(rawValue: "e2"))),
+                             scene: StepScene(), changedScreen: true, round: 0))
+        #expect(run.errors == [expected], "\(what): \(run.errors) \(run.log)")
     }
 }
 
