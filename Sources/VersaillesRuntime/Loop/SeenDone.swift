@@ -18,6 +18,10 @@ public struct SeenDone: Sendable {
         case application(String)
         /// A web address opened after another opening.
         case url(URL)
+        /// Entering (`true`) or leaving (`false`) full screen after opening a page or app.
+        case fullScreen(Bool)
+        /// A slider or toggle read back from the screen after opening an app.
+        case setting(name: [String], target: SettingTarget)
         /// Or a scroll.
         case press
     }
@@ -32,12 +36,8 @@ public struct SeenDone: Sendable {
         var rest = request, openings: [Action] = [], read = reading(rest)
         while let left = read.remainder {
             // A title to write as well, or an item to make first, has its own way (`DirectWriting`).
-            guard read.directWriteTitle == nil, !read.actions.isEmpty, left.count < rest.text.count, read.actions.allSatisfy({
-                switch $0 {
-                case .openApplication, .openURL: true
-                default: false
-                }
-            }) else { return nil }
+            guard read.directWriteTitle == nil, !read.actions.isEmpty, left.count < rest.text.count,
+                  Self.isAllowedOpeningBatch(read.actions, after: openings) else { return nil }
             openings += read.actions
             rest.text = SessionCoordinator.droppingLeadingConnector(left)
             read = reading(rest)
@@ -54,6 +54,10 @@ public struct SeenDone: Sendable {
                 last = .application(name)
             } else if read.actions.count == 1, case let .openURL(url) = read.actions[0] {
                 last = .url(url)
+            } else if let enter = Self.fullScreenGoal(of: read) {
+                last = .fullScreen(enter)
+            } else if let setting = Self.settingGoal(of: rest) {
+                last = .setting(name: setting.name, target: setting.target)
             } else {
                 last = .press
             }
@@ -70,6 +74,8 @@ public struct SeenDone: Sendable {
         var written: ScreenElement?
         /// The application the request opened by itself.
         var opened: AppRef?
+        /// The application where a local new-item shortcut ran and was confirmed.
+        var newItem: AppRef? = nil
         var before: AccessibilitySnapshot?
         var now: AccessibilitySnapshot?
     }
@@ -89,7 +95,13 @@ public struct SeenDone: Sendable {
             return KnownApplications.isBrowser(now.app.bundleID) && Self.isPage(url, on: now) && !now.isPageUnread
                 && hasExpectedBrowser(seen, before: before, now: now)
         case .text:
+            let needsNewItem = openings.contains { Self.newItemShortcut($0) == .note }
+            guard !needsNewItem || seen.newItem?.pid == now.app.pid else { return false }
             return before.app.pid == now.app.pid && seen.written.map(ExistingTextProtection.isMultiline) == true && Self.hasOnePlace(now)
+        case let .fullScreen(enter):
+            return before.app.pid == now.app.pid && Self.isFullScreenDone(enter: enter, act: act, on: before, leaving: now)
+        case let .setting(name, target):
+            return before.app.pid == now.app.pid && Self.isSettingDone(name: name, target: target, act: act, on: before, leaving: now)
         case let .sum(results):
             return before.app.pid == now.app.pid && Self.displays(of: results, on: now) > Self.displays(of: results, on: before)
         case .press:
@@ -114,6 +126,8 @@ public struct SeenDone: Sendable {
         case (.sum, _): return Self.closesASum(act.action, on: screen)
         case let (.application(name), .openApplication(opened)): return Self.words(opened) == Self.words(name)
         case let (.url(url), .openURL(opened)): return Self.isSameAddress(opened, url)
+        case let (.fullScreen(enter), _): return Self.isFullScreenAction(act, on: screen, enter: enter)
+        case let (.setting(name, target), _): return Self.isSettingAction(act, on: screen, name: name, target: target)
         case (.text, _), (.application, _), (.url, _): return false
         case (.press, .scroll): return OnePressRequest.end(of: rest.text) != nil
         case (.press, _): return pressed(on: screen)?.isIt(act, on: screen) == true
@@ -127,12 +141,28 @@ public struct SeenDone: Sendable {
             guard let at = done.firstIndex(of: opening) else { return false }
             done = done[(at + 1)...]
         }
-        switch openings.last {
-        case let .openApplication(name)? where seen.local.last != openings.last: return Self.words(name) == Self.words(screen.app.name)
-        case .openApplication?: return seen.opened?.pid == screen.app.pid
-        case let .openURL(url)?: return KnownApplications.isBrowser(screen.app.bundleID) && Self.isPage(url, on: screen)
-        default: return true
+        let lastPlace = openings.reversed().first { action in
+            switch action {
+            case .openApplication, .openURL: true
+            default: false
+            }
         }
+        switch lastPlace {
+        case let .openApplication(name)? where !seen.local.contains(.openApplication(name: name)):
+            guard Self.sameBrowserName(name, screen.app.name) else { return false }
+        case .openApplication?:
+            guard seen.opened?.pid == screen.app.pid else { return false }
+        case let .openURL(url)?:
+            guard KnownApplications.isBrowser(screen.app.bundleID), Self.isPage(url, on: screen) else { return false }
+        default: break
+        }
+        if openings.contains(where: { Self.newItemShortcut($0) == .tab }), !KnownApplications.isBrowser(screen.app.bundleID) {
+            return false
+        }
+        if openings.contains(where: { Self.newItemShortcut($0) == .note }), seen.newItem?.pid != screen.app.pid {
+            return false
+        }
+        return true
     }
 
     /// When the request explicitly named a browser before opening a URL, the URL must land in that browser.
