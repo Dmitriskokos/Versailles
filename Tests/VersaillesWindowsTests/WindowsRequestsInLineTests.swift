@@ -163,6 +163,36 @@ private actor Silent: Overlay {
     func hide() async {}
 }
 
+/// Stops the session actor at a call the test chooses, so an await of `WindowsLiveSpeech` stays waiting.
+private final class Hold: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed = false
+    private let entered: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation)
+    private let release = DispatchSemaphore(value: 0)
+
+    init() { entered = AsyncStream.makeStream(of: Void.self) }
+
+    func arm() { lock.withLock { armed = true } }
+
+    func pass() {
+        let wait = lock.withLock { () -> Bool in
+            guard armed else { return false }
+            armed = false
+            return true
+        }
+        guard wait else { return }
+        entered.continuation.yield(())
+        release.wait()
+    }
+
+    func waitUntilEntered() async {
+        var iterator = entered.stream.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+
+    func letGo() { release.signal() }
+}
+
 /// Requests of an open conversation, each one said whole while the ones before it still run. The microphone only gives the words.
 @Suite("Requests of a conversation, in line", .timeLimit(.minutes(5)))
 struct WindowsRequestsInLineTests {
@@ -189,13 +219,13 @@ struct WindowsRequestsInLineTests {
         private let hearing: Task<Void, Never>
 
         /// `keepsTheMicrophone`: at a stop in words, as with the conversation open. Without it the stop closes it.
-        init(keepsTheMicrophone: Bool = true) async {
+        init(keepsTheMicrophone: Bool = true, onHostTime: (@Sendable () -> Void)? = nil) async {
             let voice = CalledVoiceIO(microphone)
             let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
             let session = SessionCoordinator(
                 dependencies: .init(router: requests, gate: AsksToOpen(), executor: steps, observer: Desktop(), voice: voice, overlay: overlay,
                                     journal: ActionJournal(), eventBus: EventBus(), userActivity: activity,
-                                    hostTime: { [time] in time.host },
+                                    hostTime: { [time] in onHostTime?(); return time.host },
                                     keepsMicrophoneOnVoiceStop: { keepsTheMicrophone }),
                 configuration: .init(confirmationTimeout: .seconds(3600), silentMode: true), system: .windows,
                 timeSource: time.source)
@@ -303,6 +333,46 @@ struct WindowsRequestsInLineTests {
         bench.microphone.say(stop)
         bench.microphone.say(Self.last)
         #expect(await bench.ends(with: Self.last) == [Self.last])
+        await bench.end()
+    }
+
+    /// A final waiting for the session while the microphone is given up goes whole to the session, as any other.
+    @Test func aFinalAbandonedWhileWaitingForTheSessionIsNotTaken() async throws {
+        let hold = Hold()
+        let bench = await Bench(keepsTheMicrophone: false, onHostTime: { hold.pass() })
+        await bench.requests.hold(Self.first)
+        let now = Date()
+        await bench.session.handleTranscript(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                        providerID: "teste", origin: .typed))
+        await bench.requests.waitUntilAsked(count: 1)
+
+        hold.arm()
+        let holding = Task {
+            await bench.session.handleVoiceEvent(.transcript(Transcript(id: UUID(), text: "abre", isFinal: false, locale: "pt-BR",
+                                                                     startedAt: now, updatedAt: now, providerID: "teste")))
+        }
+        await hold.waitUntilEntered()
+
+        let final = Transcript(id: UUID(), text: Self.last, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "teste")
+        let started = AsyncStream.makeStream(of: Void.self)
+        let taking = Task { @MainActor in
+            started.continuation.yield(())
+            return await bench.live.takes(final, soundPlaying: false, saidTo: nil)
+        }
+        var startedIterator = started.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
+        // It runs to its `await` and stops there, waiting for the session.
+        await MainActor.run {}
+        await MainActor.run { bench.live.giveUp() }
+        hold.letGo()
+        await holding.value
+        #expect(await taking.value == false)
+
+        await bench.requests.letGo(Self.first)
+        await bench.requests.waitUntilDone(Self.first)
+        await bench.session.handleVoiceEvent(.transcript(final))
+        await bench.requests.waitUntilDone(Self.last)
+        #expect(await bench.requests.done.contains(Self.last))
         await bench.end()
     }
 
