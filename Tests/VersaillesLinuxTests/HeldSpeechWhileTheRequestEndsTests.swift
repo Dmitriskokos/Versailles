@@ -28,6 +28,10 @@ extension HoldToTalkTests {
         return stride(from: 0, to: bytes.count - 1, by: 320).map { Int16(bitPattern: UInt16(bytes[$0]) | UInt16(bytes[$0 + 1]) << 8) }
     }
     private static let said: Int16 = 12_000
+    /// Ten milliseconds each. The press is the real clock's now (``App/pressesNow()``), and the pipeline keeps what it heard only up to a
+    /// quarter second past the moment it finishes (`VoiceAtTheRelease.limit`): a longer one would be cut by the clock, not by the app.
+    private static let heldPieces = 25
+    private static var heldNanos: UInt64 { UInt64(heldPieces) * 10_000_000 }
 
     /// The request before takes its time in the hands: what the person says meanwhile is kept, and heard whole after it.
     @Test func whatWaitsForItsTurnIsHeardWhole() async throws {
@@ -36,14 +40,16 @@ extension HoldToTalkTests {
         defer { app.hands.gate.open() }
         let before = Task { await app.assembly.submitText("abra a calculadora") }
         try await comes("it is being done") { app.hands.gate.isReached }
+        // The press is after the request began, as a real one is: the request's start leaves what came before it out of the hold.
+        app.pressesNow()
         app.assembly.tail.beginAtThePress(at: app.press)
         app.assembly.listening.holdBegins()
         await app.assembly.listening.openAhead(WindowsHoldToTalk.inputOfARequest)
-        app.say([Int16](repeating: Self.said, count: 80))
-        try await comes("all 80 pieces are kept") {
-            app.assembly.listening.heldUntil.map { $0 >= app.press + 800_000_000 } == true
+        app.say([Int16](repeating: Self.said, count: Self.heldPieces))
+        try await comes("all the pieces are kept") {
+            app.assembly.listening.heldUntil.map { $0 >= app.press + Self.heldNanos } == true
         }
-        app.assembly.tail.endAtTheRelease(at: app.press + 800_000_000)
+        app.assembly.tail.endAtTheRelease(at: app.press + Self.heldNanos)
         app.assembly.listening.holdEnds()
         let waits = Gate()
         waits.shut()
@@ -60,7 +66,7 @@ extension HoldToTalkTests {
         _ = await listens
         await app.assembly.finishHeldUtterance()
         try await comes("both were done") { await app.hands.actions.count == 2 }
-        #expect(try Self.pieces(sentBy: app).count { $0 == Self.said } == 80, "from its first word to its last")
+        #expect(try Self.pieces(sentBy: app).count { $0 == Self.said } == Self.heldPieces, "from its first word to its last")
         try await app.rests()
         await app.end()
     }
@@ -110,20 +116,22 @@ extension HoldToTalkTests {
         let before = Task { await app.assembly.submitText("abra a calculadora") }
         try await comes("it is being done") { app.hands.gate.isReached }
         app.assembly.followTheHands()
+        // The press is after the request began, as a real one is: the request's start leaves what came before it out of the hold.
+        app.pressesNow()
         app.assembly.tail.beginAtThePress(at: app.press)
         app.assembly.listening.holdBegins()
         await app.assembly.listening.openAhead(WindowsHoldToTalk.inputOfARequest)
         try await comes("the microphone opens") { app.microphone.isOpen }
-        app.say([Int16](repeating: Self.said, count: 80))
-        try await comes("all 80 pieces are kept") {
-            app.assembly.listening.heldUntil.map { $0 >= app.press + 800_000_000 } == true
+        app.say([Int16](repeating: Self.said, count: Self.heldPieces))
+        try await comes("all the pieces are kept") {
+            app.assembly.listening.heldUntil.map { $0 >= app.press + Self.heldNanos } == true
         }
         let pressed = Task { await app.assembly.listenForTheBar(held: true, inTurn: { end in
             await end()
             return true
         }) }
         try await comes("it is in line") { app.assembly.voiceSession.isOpening }
-        app.assembly.tail.endAtTheRelease(at: app.press + 800_000_000)
+        app.assembly.tail.endAtTheRelease(at: app.press + Self.heldNanos)
         app.assembly.listening.holdEnds()
         #expect(await app.assembly.currentSession()?.state == .acting, "the request goes on")
         app.hands.gate.open()
@@ -132,7 +140,7 @@ extension HoldToTalkTests {
         #expect(listens)
         await app.assembly.finishHeldUtterance()
         try await comes("both were done") { await app.hands.actions.count == 2 }
-        #expect(try Self.pieces(sentBy: app).count { $0 == Self.said } == 80, "from its first word to its last")
+        #expect(try Self.pieces(sentBy: app).count { $0 == Self.said } == Self.heldPieces, "from its first word to its last")
         try await app.rests()
         await app.end()
     }
