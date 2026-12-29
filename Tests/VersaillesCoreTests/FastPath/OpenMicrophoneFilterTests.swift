@@ -85,6 +85,7 @@ struct OpenMicrophoneFilterTests {
     /// Questions about a thing on screen or playing stay recognized; errands and people's questions stay out.
     @Test("questions about a thing", arguments: [
         ("vai custar quanto", true), ("como é que chama essa música", true), ("does it want a password", true),
+        ("vai demorar quanto?", false), ("vai ficar quanto?", false), ("vai sair quanto?", false), ("vai dar quanto?", false),
         ("vai buscar o pão", false), ("vai custar caro", false), ("vai comprar o pão?", false),
         ("como é que tá seu pai?", false), ("como é que você faz isso?", false),
         ("is it going to cost a lot", false), ("what did she call it", false),
@@ -96,6 +97,8 @@ struct OpenMicrophoneFilterTests {
         if isForAssistant {
             #expect(!OpenMicrophoneFilter.isForTheRoom(text, after: .init()), "room: \(text)")
             #expect(CalledByName.reading(of: text, paused: false) == .request, "called: \(text)")
+        } else if text.hasPrefix("vai ") {
+            #expect(OpenMicrophoneFilter.isForTheRoom(text, after: .init()), "expected room: \(text)")
         }
     }
 

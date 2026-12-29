@@ -32,6 +32,7 @@ public enum OpenMicrophoneFilter {
         if asksToBeReminded(words) || SearchSites.isASearchOrder(words.joined(separator: " ")) { return true }
         let searchesSomewhere = SearchSites.searchesSomewhere(text)
         if !searchesSomewhere, SearchSites.isAStudy(text) { return false }
+        if isNonPriceVaiQuanto(words) { return false }
         let reading = StandaloneQuestion.reading(words.joined(separator: " ") + (text.hasSuffix("?") ? "?" : ""))
         if reading == .forTheAssistant { return true }
         let isDictation = dictating.contains(first)
@@ -245,7 +246,7 @@ public enum OpenMicrophoneFilter {
         var words = CalledByName.words(text)
         while let first = words.first, words.count > 1, leadIns.contains(first) || ["nao", "no", "sim", "yes", "isso"].contains(first) { words.removeFirst() }
         guard let first = words.first else { return false }
-        if isVideoCallScreenQuestion(words) { return true }
+        if isVideoCallScreenQuestion(words) || isNonPriceVaiQuanto(words) { return true }
         if words.count == 1, vocatives.contains(first) || family.contains(first) { return true }
         if telling.contains(first) {
             let told = words.dropFirst().first { !["pra", "para", "pro", "com", "ao", "a", "o", "to"].contains($0) } ?? ""
@@ -596,12 +597,18 @@ public enum OpenMicrophoneFilter {
         return first == "uncheck"
     }
 
-    /// "Vai custar quanto", "vai demorar quanto": asking about an amount, not sending somebody.
+    /// "Vai custar quanto": asking about price, not sending somebody.
     static func asksHowMuch(_ words: [String]) -> Bool {
-        guard words.count >= 3, words[0] == "vai",
-              ["custar", "demorar", "durar", "pesar", "medir", "sair", "ficar", "dar"].contains(words[1]),
+        guard words.count >= 3, words[0] == "vai", words[1] == "custar",
               ["quanto", "quanta", "quantos", "quantas"].contains(words.last ?? "") else { return false }
         return house.isDisjoint(with: words) && family.isDisjoint(with: words)
+    }
+
+    /// "Vai demorar/ficar/sair/dar quanto?": only "custar" stays open without the name.
+    private static func isNonPriceVaiQuanto(_ words: [String]) -> Bool {
+        guard words.count >= 3, words[0] == "vai", ["demorar", "ficar", "sair", "dar"].contains(words[1]),
+              ["quanto", "quanta", "quantos", "quantas"].contains(words.last ?? "") else { return false }
+        return true
     }
 
     /// Common video-call check-ins ("can you see my screen?", "do you see my screen?", "você vê a tela?", "você consegue ver minha tela?"):
