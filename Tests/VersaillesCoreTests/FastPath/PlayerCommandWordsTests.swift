@@ -109,6 +109,26 @@ struct PlayerCommandWordsTests {
         #expect(decide(text).intent == nil, "\(text): \(String(describing: decide(text).intent))")
     }
 
+    @Test("phone-ringing pauses stop a running request and only pause media at rest", arguments: [
+        "para aí que o telefone está tocando",
+        "para, o telefone está tocando",
+        "para, o telefone tá tocando",
+        "stop, the phone is ringing",
+    ])
+    func phonePauseStopsOnlyWhenAtWork(_ text: String) {
+        let normalized = TextNormalizer.normalize(text)
+        #expect(StopPhrases.isStop(normalized: normalized, config: .default, isAtWork: true), "at work: \(text)")
+        #expect(!StopPhrases.isStop(normalized: normalized, config: .default, isAtWork: false), "at rest: \(text)")
+    }
+
+    @Test("overheard phone sentence does not become a bare stop or media pause without the name")
+    func overheardPhoneSentenceDoesNotStopBare() {
+        let text = "para que o meu telefone está tocando"
+        #expect(!StopPhrases.stopsTheAssistant(text))
+        #expect(!MediaCommands.isMediaPause(words: TextNormalizer.words(TextNormalizer.normalize(text))))
+        #expect(decide(text).intent == nil)
+    }
+
     @Test(arguments: [
         ("volta para o Notas e pausa a música", ScreenIntent.media(.pause)),
         ("pausa o vídeo e volta para o Notas", .media(.pause)),

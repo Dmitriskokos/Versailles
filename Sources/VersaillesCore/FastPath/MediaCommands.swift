@@ -55,7 +55,6 @@ enum MediaCommands {
     /// a pause/stop verb whose object is the media. Such speech pauses the media and is not the stop of the
     /// assistant (`StopPhrases`).
     static func isMediaPause(words: [String]) -> Bool {
-        if pausesForThePhone(words) { return true }
         guard let verb = words.first, pauseVerbs.contains(verb) else { return false }
         var index = 1
         while index < words.count, determiners.contains(words[index]) { index += 1 }
@@ -308,7 +307,7 @@ enum MediaCommands {
     }
 
     /// "para aí que o telefone está tocando", "stop, the phone is ringing": pauses what is playing for an incoming call.
-    private static func pausesForThePhone(_ words: [String]) -> Bool {
+    static func pausesForThePhone(_ words: [String]) -> Bool {
         guard let first = words.first else { return false }
         if ["para", "pare", "pausa", "pause"].contains(first) {
             var rest = words.dropFirst().drop { ["ai", "logo", "agora", "um", "pouco", "pouquinho"].contains($0) }

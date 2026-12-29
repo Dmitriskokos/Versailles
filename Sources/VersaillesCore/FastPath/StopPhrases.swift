@@ -540,6 +540,10 @@ public enum StopPhrases: Sendable {
         if lengthOfEnough(words) != nil { return isAtWork || !isRequestAtRest(normalized: joined, config: config, isQuestion: isQuestion) }
         let tail = words.joined(separator: " ")
 
+        // "para aí que o telefone está tocando", "para, o telefone tá tocando", "stop, the phone is ringing":
+        // with a request running, stopping the app comes first; at rest, it pauses what is playing.
+        if MediaCommands.pausesForThePhone(words) { return isAtWork }
+
         // "para" as preposition: followed by pronoun/article+name it is not
         // the verb, except when it is the whole utterance or precedes a verb.
         if words.first == "para", words.count >= 2 {
