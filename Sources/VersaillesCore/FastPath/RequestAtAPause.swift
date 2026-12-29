@@ -159,6 +159,13 @@ public struct RequestAtAPause: Sendable {
         if said.starts(with: known), said.dropFirst(known.count).allSatisfy(LiveSpeechCoordinator.softWords.contains) { return .nothing }
         // A cough, and less of it was written this time.
         if known.starts(with: said) { return .nothing }
+        // A placing order corrected in its side ("… não, na direita"): alone the correction says no window, so the sentence is read whole.
+        let canonical = SpokenImperatives.canonical(done)
+        if said.starts(with: known), let window = SpokenWindow.prefix(of: canonical, using: fastPath, isOver: true, allowPlacing: true).last,
+           window.isPlacingOnly, window.end == LiveSpeechTokens(canonical).words.count,
+           Self.held(LiveSpeechTokens(sentence).text(from: known.count), locale: locale) {
+            return .request(sentence, continues: false)
+        }
         // An application opened and then placed: what ran is not what was said, word by word.
         if opened, var live = coordinator(after: done.components(separatedBy: ", "), in: sentence, base: restCoordinator()),
            live.hasOpenedBeforeThePlace {

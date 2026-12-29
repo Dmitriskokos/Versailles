@@ -17,9 +17,11 @@ private struct RestCatalog: FastPathApplicationResolving {
 struct OpenWindowRestTests {
     private let pause = RequestAtAPause(fastPath: FastPathEngine(appResolver: RestCatalog()),
                                         applicationNames: { RestCatalog.names }, locale: "pt-BR")
+    private let english = RequestAtAPause(fastPath: FastPathEngine(appResolver: RestCatalog()),
+                                          applicationNames: { RestCatalog.names }, locale: "en-US")
 
-    private func rest(_ done: String, _ sentence: String) -> RequestAtAPause.Rest {
-        pause.rest(of: done, in: sentence)
+    private func rest(_ done: String, _ sentence: String, locale: String = "pt-BR") -> RequestAtAPause.Rest {
+        (locale == "en-US" ? english : pause).rest(of: done, in: sentence)
     }
 
     @Test("a placing order leaves the next order of the sentence")
@@ -44,15 +46,29 @@ struct OpenWindowRestTests {
         #expect(got == .nothing, "got \(got)")
     }
 
-    @Test("a placing order changed in the middle ends on the new side once")
-    func changedSideEndsOnTheNewSide() {
-        let got = rest("Coloca o Terminal na esquerda", "Coloca o Terminal na esquerda… não, na direita")
-        #expect(got == .request("não, na direita", continues: false), "got \(got)")
+    @Test("a placing order corrected in the middle is read again whole, on the new side", arguments: [
+        ("pt-BR", "Coloca o Terminal na esquerda", "Coloca o Terminal na esquerda… não, na direita"),
+        ("pt-BR", "Coloca o Terminal na esquerda", "Coloca o Terminal na esquerda, aliás, na direita"),
+        ("pt-BR", "Coloca o Terminal na esquerda", "Coloca o Terminal na esquerda… não, põe na direita"),
+        ("en-US", "Put Terminal on the left", "Put Terminal on the left… no, on the right"),
+    ])
+    func changedSideEndsOnTheNewSide(locale: String, done: String, sentence: String) {
+        let got = rest(done, sentence, locale: locale)
+        #expect(got == .request(sentence, continues: false), "got \(got)")
     }
 
     @Test("a volume step followed by a final level is taken back")
     func volumeEndsAtTheLevel() {
         let got = rest("aumenta o volume", "aumenta o volume pra 50")
         #expect(got == .instead("aumenta o volume pra 50"), "got \(got)")
+    }
+
+    @Test("a volume step about another thing is taken back", arguments: [
+        ("aumenta o volume", "aumenta o volume da TV"),
+        ("abaixa o volume", "abaixa o volume da televisão da sala"),
+    ])
+    func volumeAboutAnotherThingIsTakenBack(done: String, sentence: String) {
+        let got = rest(done, sentence)
+        #expect(got == .instead(sentence), "got \(got)")
     }
 }
