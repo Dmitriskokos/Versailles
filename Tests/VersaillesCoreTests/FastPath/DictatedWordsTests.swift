@@ -336,17 +336,59 @@ struct TerminalDictationTests {
         ("digita clod.", "claude"),
         ("digita clode", "claude"),
         ("digita klaud", "claude"),
+        ("digita clod code", "claude code"),
+        ("digita clod -c", "claude -c"),
+        ("digita clod --resume", "claude --resume"),
+        ("digita clod explica esse erro", "clod explica esse erro"),
         ("digita sul do ls", "sudo ls"),
         ("digita a sul do ls", "sudo ls"),
-        ("digita a sul do LS", "sudo LS"),
+        ("digita a sul do LS", "sudo ls"),
         ("digita su do ls", "sudo ls"),
         ("digita pseudo ls", "sudo ls"),
+        ("digita pseudo rm -rf ponto", "sudo rm -rf ."),
         ("digita sudô ls", "sudo ls"),
         ("digita echo clod", "echo clod"),
         ("digita echo pseudo", "echo pseudo"),
+        ("digita LS", "ls"),
+        ("digita GIT STATUS", "git STATUS"),
+        ("digita NPM run Build", "npm run Build"),
+        ("digita MKDIR MyFolder", "mkdir MyFolder"),
+        ("digita PWD", "pwd"),
+        ("digita Find the dot in the image", "Find the dot in the image"),
     ] as [(String, String)])
     func misheardFirstCommandOnly(on system: HostSystem, pair: (said: String, typed: String)) {
         #expect(actions(pair.said, in: terminalID(on: system), on: system) == [Self.typing(pair.typed)])
+    }
+
+    @Test("Natural-language prompts typed into Claude Code inside Terminal stay unchanged",
+          arguments: [HostSystem.mac, .windows, .linux], [
+        "digita arruma o ponto de entrada do programa",
+        "digita explica em que ponto estamos",
+        "digita chegamos no ponto",
+        "digita pseudo código para ordenar a lista",
+        "digita sul do Brasil",
+        "digita a sul do país",
+        "digita qual é o ponto fraco dessa função",
+        "digita a função find retorna o ponto exato",
+        "digita revisa o código do arquivo de configuração",
+        "digita compara o estado atual com o ponto anterior",
+        "digita clod explica como funciona esse módulo",
+        "type find the dot in the image",
+        "type make a dot at the end of the line",
+        "type open the file at that dot",
+        "type explain what dot means in bash",
+        "type code review for the dot operator",
+        "type check the dot between those two words",
+        "type touch on the dot to select it",
+        "type more about the dot syntax",
+        "type head over to the meeting dot",
+        "type node connects each dot to the next",
+    ])
+    func prosePromptsStayUnchanged(on system: HostSystem, said: String) {
+        let prefix = said.hasPrefix("type ") ? "type " : "digita "
+        let expected = String(said.dropFirst(prefix.count))
+        let locale = said.hasPrefix("type ") ? "en-US" : "pt-BR"
+        #expect(actions(said, in: terminalID(on: system), on: system, locale: locale) == [Self.typing(expected)])
     }
 
     @Test(arguments: [HostSystem.mac, .windows, .linux], [
