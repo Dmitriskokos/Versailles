@@ -166,6 +166,8 @@ private enum TargetResolutionError: Error {
     case noWindowCommand(WindowPlace)
     /// The person took the window while it was on its way there.
     case windowTaken
+    /// The application has no window to act on, after being asked for one: the one sentence of no window.
+    case noWindow(String)
     /// The old text was typed over, and the rest of the new one could not follow, for this reason.
     case stoppedHalfway(String)
     /// The person's own text would get a line break where nothing tells that a key only breaks the line. No key was sent.
@@ -1271,6 +1273,11 @@ public struct ActionExecutor: Sendable {
             guard let menuCommand, let place = WindowPlace(combo), let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
             }
+            // An application running with no window gets one first: the same as "abre X", and then the window goes where it was asked.
+            if await menuCommand.hasWindow(of: app) == false {
+                guard try await ensureAWindow(of: app) else { throw TargetResolutionError.noWindowCommand(place) }
+                guard await menuCommand.hasWindow(of: app) != false else { throw TargetResolutionError.noWindow(app.name) }
+            }
             try await bringToFront(app)
             try Task.checkCancellation()
             await tracker.use(.accessibility)
@@ -1295,8 +1302,18 @@ public struct ActionExecutor: Sendable {
             do {
                 try await applications.perform(command, in: app)
             } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
-                guard let place = WindowPlace(combo) else { throw error }
-                throw TargetResolutionError.noWindowCommand(place)
+                // A program of the tray, or one running with no window: asked for one first, as "abre X" does, then once more.
+                guard combo.isFillOrPlace(on: system) else { throw error }
+                guard try await ensureAWindow(of: app) else {
+                    guard let place = WindowPlace(combo) else { throw error }
+                    throw TargetResolutionError.noWindowCommand(place)
+                }
+                do {
+                    try await applications.perform(command, in: app)
+                } catch let retry where !(retry is CancellationError || retry is ScreenOutOfReach) {
+                    guard let place = WindowPlace(combo) else { throw retry }
+                    throw TargetResolutionError.noWindowCommand(place)
+                }
             }
             await tracker.markEffectApplied()
 
@@ -1304,6 +1321,14 @@ public struct ActionExecutor: Sendable {
         case let .press(combo) where combo.targetsFrontApplication && deletedItem == nil:
             guard let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
+            }
+            // A running application with no window gets one before a key that fills or places its window: the same as "abre X".
+            if combo.isFillOrPlace(on: system), let menuCommand, await menuCommand.hasWindow(of: app) == false {
+                if try await ensureAWindow(of: app) {
+                    guard await menuCommand.hasWindow(of: app) != false else { throw TargetResolutionError.noWindow(app.name) }
+                } else if let place = WindowPlace(combo) {
+                    throw TargetResolutionError.noWindowCommand(place)
+                }
             }
             try await bringToFront(app)
             try Task.checkCancellation()
@@ -1393,6 +1418,10 @@ public struct ActionExecutor: Sendable {
             let element = try await pinElement(elementID, approvedTarget: approvedTarget)
             try Task.checkCancellation()
             if resuming != nil, !VideoPlayback.stillPaused(element) { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+            if name.caseInsensitiveCompare("AXSelectAll") == .orderedSame {
+                _ = try await selectAll(in: element, context: context)
+                return
+            }
             if let titles = ItemDeletion.menuTitles(for: name) {
                 // The menu takes what is chosen now, which has to be the very item that was judged.
                 guard element.isSelected else { throw ApprovedElementError.changed(elementID, attribute: "selection") }
@@ -1470,7 +1499,8 @@ public struct ActionExecutor: Sendable {
             try await accessibility.setValue(written, on: element.id)
             await tracker.markEffectApplied()
             if readsBackText {
-                _ = try await confirmWritten(written, into: element, before: element.value, typed: false)
+                await tracker.setWrittenField(
+                    try await confirmWritten(written, into: element, before: element.value, typed: false))
             }
 
         case let .wait(milliseconds):
@@ -1522,8 +1552,27 @@ public struct ActionExecutor: Sendable {
         guard await isFrontmost(app) else { throw TargetResolutionError.appLeftFront(app.name) }
     }
 
+    /// Asks `app` for a window, opening by identifier when known. Only `ApplicationOpenFailure.noWindowPrefix` becomes
+    /// `TargetResolutionError.noWindow(app.name)` (never the identifier); other non-cancel, non-out-of-reach failures return `false`
+    /// so the caller falls back to the placement failure that `main` returned.
+    private func ensureAWindow(of app: AppRef) async throws -> Bool {
+        try Task.checkCancellation()
+        do {
+            _ = try await applications.open(application: app.bundleID ?? app.name)
+            return true
+        } catch let error where error is CancellationError || error is ScreenOutOfReach || (error as? VersaillesError) == .cancelled {
+            throw error
+        } catch {
+            if Self.describe(error).hasPrefix(ApplicationOpenFailure.noWindowPrefix) {
+                throw TargetResolutionError.noWindow(app.name)
+            }
+            return false
+        }
+    }
+
     private func bringToFront(_ app: AppRef) async throws {
         if await isFrontmost(app) { return }
+        try Task.checkCancellation()
         try await applications.activate(app)
         let polls = max(1, Int(Self.frontTimeout / Self.frontPoll))
         for _ in 0..<polls {
@@ -3453,6 +3502,8 @@ public struct ActionExecutor: Sendable {
                 return noWindowCommandReason(place)
             case .windowTaken:
                 return windowTakenReason
+            case let .noWindow(name):
+                return ApplicationOpenFailure.noWindowReason(name)
             case let .stoppedHalfway(reason):
                 return "Stopped halfway through a change of text: \(reason)"
             case .lineBreakMaySend:

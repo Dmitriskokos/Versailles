@@ -217,6 +217,13 @@ struct ClaudeCodeDiscoveryTests {
         #expect(await discovery.isHere == false)
     }
 
+    private func wait(until condition: () async -> Bool) async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        while await !condition(), ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     @Test("the shell is asked off the request's way, once, and its answer is kept for a while")
     func isHereIsRemembered() async {
         let custom = "/Users/tester/tools/claude"
@@ -228,14 +235,14 @@ struct ClaudeCodeDiscoveryTests {
             now: { clock.now })
         // A request is never held for the shell: the first answer is "not known" while the search runs.
         #expect(await kept.isHere == false)
-        for _ in 0..<2000 where runner.calls.all.isEmpty { await Task.yield() }
+        await wait { !runner.calls.all.isEmpty }
         #expect(runner.calls.all.count == 1, "asked once")
-        for _ in 0..<2000 where await kept.isHere == false { await Task.yield() }
+        await wait { await kept.isHere }
         #expect(await kept.isHere, "known after the search")
         #expect(runner.calls.all.count == 1, "asked once inside its time")
         clock.now += ClaudeCodeOnThisComputer.lifetime + .seconds(1)
         _ = await kept.isHere
-        for _ in 0..<2000 where runner.calls.all.count < 2 { await Task.yield() }
+        await wait { runner.calls.all.count >= 2 }
         #expect(runner.calls.all.count == 2, "asked again after its time")
     }
 

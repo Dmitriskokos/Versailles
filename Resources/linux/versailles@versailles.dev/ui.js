@@ -214,6 +214,11 @@ export class Interface {
         return [this._pill, this._microphone, this._bar, this._bar.mentions].map(({actor}) => actor).some(actor => actor.reactive && isOn(actor, x, y));
     }
 
+    get holdsQuestionFocus() {
+        const focus = global.stage.get_key_focus();
+        return Boolean(this._question && focus && this._pill.actor.contains(focus));
+    }
+
     // MARK: Look
 
     setTheme(theme) {
