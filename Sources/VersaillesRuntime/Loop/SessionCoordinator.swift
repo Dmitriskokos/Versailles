@@ -595,6 +595,7 @@ public actor SessionCoordinator {
     private var runningStep = RunningStep()
     private static let previousStepWaitLimit: Duration = .seconds(1)
     private enum StepSlotWait { case ready, cancelled, timedOut }
+    private enum StepRun<Result: Sendable>: Sendable { case ran(Result), cancelled, timedOut }
     private static var previousStepStillFinishing: StepFlowResult {
         .failure(
             reason: "previous step still finishing",
@@ -792,8 +793,15 @@ public actor SessionCoordinator {
         }
     }
     public var lastTurnDid: TurnDone {
-        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, program: turnProgram, asked: turnAsked, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
-            let isBack = await ways.takeBack(with: dependencies)
+        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, program: turnProgram, asked: turnAsked, goBack: { [weak self, ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
+            let coordinator = self
+            let isBack = await ways.takeBack(with: dependencies) { step, app in
+                guard let coordinator else {
+                    return await dependencies.executor.executeStep(
+                        step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: app, openURLWith: nil, scrollPoint: nil)
+                }
+                return await coordinator.executeUndoingStep(step, approvedApplication: app)
+            }
             diagnostics?("taken back at a pause=\(isBack)")
             return isBack
         }, ways: waysBack)
@@ -8937,18 +8945,30 @@ public actor SessionCoordinator {
         }
 
         // The overlay highlight can yield the actor; recheck cancellation immediately before
-        // crossing into the executor, then once more after timing emission.
+        // waiting for any prior input step, then verify generation and presence with the screen settled.
+        guard !Task.isCancelled, activeTurnGeneration == generation else {
+            return .stopTurnInterrupted
+        }
+        if runningStep.isRunning {
+            switch await waitForRunningStep(generation: generation) {
+            case .ready: break
+            case .cancelled:
+                return .stopTurnInterrupted
+            case .timedOut:
+                return Self.previousStepStillFinishing
+            }
+        }
         guard !Task.isCancelled, activeTurnGeneration == generation else {
             return .stopTurnInterrupted
         }
         isExecutingStep = true
         await emitTiming(stage: .actionStarted, detail: detail)
         guard !Task.isCancelled, activeTurnGeneration == generation else {
-            isExecutingStep = false
+            isExecutingStep = runningStep.isRunning
             return .stopTurnInterrupted
         }
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
-            isExecutingStep = false
+            isExecutingStep = runningStep.isRunning
             diagnose("step stopped: session is not present")
             return .stopTurnInterrupted
         }
@@ -8971,35 +8991,35 @@ public actor SessionCoordinator {
         let wayBack = await wayBack(from: step, context: gateContext)
         // What was heard before the key tells a pause from a resume.
         let heardBeforeTheKey = marked.action == ScreenIntentResolver.mediaKey ? await dependencies.mediaPlayback?.isAudioPlaying() : nil
-        if runningStep.isRunning {
-            switch await waitForRunningStep(generation: generation) {
-            case .ready: break
-            case .cancelled:
-                isExecutingStep = runningStep.isRunning
-                return .stopTurnInterrupted
-            case .timedOut:
-                isExecutingStep = runningStep.isRunning
-                return Self.previousStepStillFinishing
+        let permission = waitForPermission(on: step.action)
+        let stepRun = await runInStepSlot(for: marked.action, generation: generation) {
+            if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
+                await dependencies.executor.executeLastStep(
+                    marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
+                    approvedApplication: step.expectedApplication ?? gateContext.focusedApp, openURLWith: urlApplication(for: step),
+                    scrollPoint: scroll?.point
+                )
+            } else {
+                await dependencies.executor.executeStep(
+                    marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
+                    approvedApplication: step.expectedApplication ?? gateContext.focusedApp, openURLWith: urlApplication(for: step),
+                    scrollPoint: scroll?.point
+                )
             }
         }
-        let permission = waitForPermission(on: step.action)
-        let stepToken = runningStep.begin()
-        isExecutingStep = true
-        var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
-            await dependencies.executor.executeLastStep(
-                marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
-                approvedApplication: step.expectedApplication ?? gateContext.focusedApp, openURLWith: urlApplication(for: step),
-                scrollPoint: scroll?.point
-            )
-        } else {
-            await dependencies.executor.executeStep(
-                marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
-                approvedApplication: step.expectedApplication ?? gateContext.focusedApp, openURLWith: urlApplication(for: step),
-                scrollPoint: scroll?.point
-            )
+        var executionResult: ActionExecutionResult
+        switch stepRun {
+        case let .ran(result):
+            executionResult = result
+        case .cancelled:
+            permission?.cancel()
+            isAwaitingPermission = false
+            return .stopTurnInterrupted
+        case .timedOut:
+            permission?.cancel()
+            isAwaitingPermission = false
+            return Self.previousStepStillFinishing
         }
-        runningStep.end(stepToken)
-        isExecutingStep = runningStep.isRunning
         permission?.cancel()
         isAwaitingPermission = false
         if !executionResult.hiddenBehind.isEmpty, case .click(.element, _, _) = step.action, let hidden = approvedTarget {
@@ -9320,17 +9340,12 @@ public actor SessionCoordinator {
         // Where it has to be now: the executor reads the element again and refuses it anywhere else.
         var moved = target
         moved.frame = Rect(x: frame.minX, y: frame.minY + way.rounded(), width: frame.size.width, height: frame.size.height)
-        if runningStep.isRunning {
-            guard await waitForRunningStep(generation: generation) == .ready else { return nil }
-        }
-        let stepToken = runningStep.begin()
-        isExecutingStep = true
-        let result = await dependencies.executor.executeStep(
-            ExistingTextProtection.marked(
-                step, request: currentRequestText, mayBeNobody: currentSpeaker == .loudspeaker, mayBeForAnother: currentSpeaker == .overheard), approvedTarget: moved,
-            approvedDropTarget: nil, approvedApplication: application, openURLWith: nil, scrollPoint: nil)
-        runningStep.end(stepToken)
-        isExecutingStep = runningStep.isRunning
+        guard case let .ran(result) = await runInStepSlot(for: step.action, generation: generation, {
+            await dependencies.executor.executeStep(
+                ExistingTextProtection.marked(
+                    step, request: currentRequestText, mayBeNobody: currentSpeaker == .loudspeaker, mayBeForAnother: currentSpeaker == .overheard), approvedTarget: moved,
+                approvedDropTarget: nil, approvedApplication: application, openURLWith: nil, scrollPoint: nil)
+        }) else { return nil }
         return result
     }
 
@@ -9746,14 +9761,9 @@ public actor SessionCoordinator {
         guard distance > 0 else { return .gliding(screenChanged: changed) }
         let dy = up ? distance : -distance
         if let wheel = glide.wheel {
-            if runningStep.isRunning {
-                guard await waitForRunningStep(generation: generation) == .ready else { return .stopped }
-            }
-            let stepToken = runningStep.begin()
-            isExecutingStep = true
-            let glided = await dependencies.executor.glide(dx: 0, dy: dy, at: wheel.point, in: wheel.app, checksWindow: checksWindow)
-            runningStep.end(stepToken)
-            isExecutingStep = runningStep.isRunning
+            guard case let .ran(glided) = await runInStepSlot(for: .scroll(target: target, dx: 0, dy: dy), generation: generation, {
+                await dependencies.executor.glide(dx: 0, dy: dy, at: wheel.point, in: wheel.app, checksWindow: checksWindow)
+            }) else { return .stopped }
             if glided {
                 guard canContinueGeneration(generation) else { return .stopped }
                 continuousRun?.stepsRun += 1
@@ -9844,15 +9854,15 @@ public actor SessionCoordinator {
             diagnose("question scroll stopped: session is not present")
             return
         }
-        if runningStep.isRunning {
-            guard await waitForRunningStep(generation: generation) == .ready, activeTurnID == turnID, pendingConfirmation != nil else { return }
-        }
-        let stepToken = runningStep.begin()
-        isExecutingStep = true
-        let result = await dependencies.executor.executeStep(
-            step, approvedTarget: scroll.area, approvedDropTarget: nil, approvedApplication: context.focusedApp, openURLWith: nil, scrollPoint: scroll.point)
-        runningStep.end(stepToken)
-        isExecutingStep = runningStep.isRunning
+        guard case let .ran(result) = await runInStepSlot(
+            for: step.action,
+            generation: generation,
+            stillValid: { self.activeTurnID == turnID && self.pendingConfirmation != nil },
+            {
+                await dependencies.executor.executeStep(
+                    step, approvedTarget: scroll.area, approvedDropTarget: nil, approvedApplication: context.focusedApp, openURLWith: nil, scrollPoint: scroll.point)
+            }
+        ) else { return }
         diagnose("scrolled under the question")
         await dependencies.journal.record(step: step, outcome: result.outcome, duration: result.duration, effectApplied: result.effectApplied)
     }
@@ -12766,10 +12776,45 @@ public actor SessionCoordinator {
         await transition(to: .idle, detail: nil)
     }
 
-    private func waitForRunningStep(generation: UInt64) async -> StepSlotWait {
+    private func executeUndoingStep(_ step: ActionStep, approvedApplication: AppRef) async -> ActionExecutionResult? {
+        guard case let .ran(result) = await runInStepSlot(for: step.action, {
+            await dependencies.executor.executeStep(
+                step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: approvedApplication, openURLWith: nil, scrollPoint: nil)
+        }) else { return nil }
+        return result
+    }
+
+    private func runInStepSlot<Result: Sendable>(
+        for action: Action,
+        generation: UInt64? = nil,
+        stillValid: (() -> Bool)? = nil,
+        _ work: () async -> Result
+    ) async -> StepRun<Result> {
+        if runningStep.isRunning {
+            switch await waitForRunningStep(generation: generation) {
+            case .ready: break
+            case .cancelled:
+                isExecutingStep = runningStep.isRunning
+                return .cancelled
+            case .timedOut:
+                isExecutingStep = runningStep.isRunning
+                return .timedOut
+            }
+        }
+        if let stillValid, !stillValid() { return .cancelled }
+        let stepToken = RunningStep.holdsInput(action) ? runningStep.begin() : nil
+        isExecutingStep = true
+        let result = await work()
+        if let stepToken { runningStep.end(stepToken) }
+        isExecutingStep = runningStep.isRunning
+        return .ran(result)
+    }
+
+    private func waitForRunningStep(generation: UInt64?) async -> StepSlotWait {
+        func isCurrent() -> Bool { !Task.isCancelled && (generation == nil || activeTurnGeneration == generation) }
         var deadline: ContinuousClock.Instant?
         while runningStep.isRunning {
-            guard !Task.isCancelled, activeTurnGeneration == generation else { return .cancelled }
+            guard isCurrent() else { return .cancelled }
             let clock = timeSource
             let limit = deadline ?? clock.now().advanced(by: Self.previousStepWaitLimit)
             deadline = limit
@@ -12799,11 +12844,11 @@ public actor SessionCoordinator {
             }
             deadlineTask.cancel()
             if !cleared {
-                guard !Task.isCancelled, activeTurnGeneration == generation else { return .cancelled }
+                guard isCurrent() else { return .cancelled }
                 return .timedOut
             }
         }
-        return !Task.isCancelled && activeTurnGeneration == generation ? .ready : .cancelled
+        return isCurrent() ? .ready : .cancelled
     }
 
     private func finishStepWait(id: UInt64, cleared: Bool) {

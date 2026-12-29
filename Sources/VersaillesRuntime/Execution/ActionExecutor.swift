@@ -950,6 +950,7 @@ public struct ActionExecutor: Sendable {
         if system == .linux, !withFocus { return }
         let started = ContinuousClock.now
         for _ in 0..<Self.windowChecks where ContinuousClock.now - started < Self.windowWait {
+            try Task.checkCancellation()
             if let front = try? await accessibility.frontmostApplication(), front.pid == app.pid,
                let tree = try? await accessibility.snapshot(AccessibilityQuery(
                    app: front, maxElements: 2, maxDepth: 0, interactiveOnly: false, includeOffscreen: false)),
@@ -970,6 +971,7 @@ public struct ActionExecutor: Sendable {
             $0.bundleID == identifier || $0.name.caseInsensitiveCompare(app.name) == .orderedSame || app.bundleID != nil && $0.bundleID == app.bundleID
         }
         guard !isRunning, !RiskClassifier.isAskedAboutBeforeOpening(name: app.name, bundleIdentifier: identifier) else { throw failure }
+        try Task.checkCancellation()
         return try await applications.open(application: identifier)
     }
 
@@ -1348,15 +1350,18 @@ public struct ActionExecutor: Sendable {
         case let .openApplication(name):
             let identifier = try await applicationIdentifier(for: name)
             let running = try? await applications.runningApplications()
+            try Task.checkCancellation()
             let opened = try await applications.open(application: identifier)
             let wasRunning = running?.contains {
                 $0.pid == opened.pid || ($0.bundleID != nil && $0.bundleID == opened.bundleID)
             }
             await tracker.setOpenedApplication(opened, wasRunning: wasRunning)
             await tracker.markEffectApplied()
+            try Task.checkCancellation()
             if wasRunning == false { try await awaitWindow(of: opened, withFocus: !isForItsWindow) }
 
         case let .openURL(url):
+            try Task.checkCancellation()
             if let openURLWith {
                 try await applications.open(url: url, with: openURLWith)
             } else {
