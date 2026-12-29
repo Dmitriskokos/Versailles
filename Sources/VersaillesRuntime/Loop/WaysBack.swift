@@ -48,14 +48,17 @@ struct WaysBack: Sendable {
 
     /// Everything back as it was before the turn, the last step first. False when something has no way back or did not go: nothing is
     /// tried when it is known from the start.
-    func takeBack(with dependencies: SessionCoordinator.Dependencies) async -> Bool {
+    func takeBack(
+        with dependencies: SessionCoordinator.Dependencies,
+        execute: (@Sendable (ActionStep, AppRef) async -> ActionExecutionResult?)? = nil
+    ) async -> Bool {
         // None is moved from here on (`MenuCommandPressing.keepWindow`).
         await dependencies.executor.forgetWindows()
         guard !leavesAWindowPlaced, steps.allSatisfy(hasAWayBack) else { return false }
         var isBack = true
         for step in steps.reversed() where Self.otherTab(step.action) != nil {
             guard isBack else { return false }
-            isBack = await undo(step, with: dependencies)
+            isBack = await undo(step, with: dependencies, execute: execute)
         }
         if let sound = soundBefore {
             // Moved since, or not known to be where the last step left it: that is the person's.
@@ -99,7 +102,11 @@ struct WaysBack: Sendable {
     }
 
     /// The tab it was in.
-    private func undo(_ step: Step, with dependencies: SessionCoordinator.Dependencies) async -> Bool {
+    private func undo(
+        _ step: Step,
+        with dependencies: SessionCoordinator.Dependencies,
+        execute: (@Sendable (ActionStep, AppRef) async -> ActionExecutionResult?)?
+    ) async -> Bool {
         // Somewhere else, the same keys would do something else, and from another tab they lead to one the person was not in.
         guard let back = Self.otherTab(step.action), let left = await step.tabLeft?.value, let now = try? await dependencies.observer.readNow().snapshot,
               let app = step.context.focusedApp, app.pid == now.app.pid, Self.isTheTab(left, in: now) else { return false }
@@ -108,8 +115,14 @@ struct WaysBack: Sendable {
         (context.snapshot, context.now, context.resolvedElement, context.stepProvenance) = (now, Date(), nil, nil)
         guard case .allow = await dependencies.gate.evaluate(step: undoing, context: context) else { return false }
         if let confirm = dependencies.confirmPresent, !(await confirm()) { return false }
-        let result = await dependencies.executor.executeStep(
-            undoing, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: app, openURLWith: nil, scrollPoint: nil)
+        let result: ActionExecutionResult
+        if let execute {
+            guard let executed = await execute(undoing, app) else { return false }
+            result = executed
+        } else {
+            result = await dependencies.executor.executeStep(
+                undoing, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: app, openURLWith: nil, scrollPoint: nil)
+        }
         await dependencies.journal.record(result)
         return result.outcome == .success
     }

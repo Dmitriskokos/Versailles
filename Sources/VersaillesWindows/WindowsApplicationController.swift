@@ -193,6 +193,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         } catch let VersaillesError.system(operation, code) {
             throw failure("\(operation) \(code)")
         }
+        try Task.checkCancellation()
         guard let pid = await Self.awaitWindow(of: settings, launched: 0, besides: [], timeout: Self.windowWaitTimeout(wasRunning: false)) else { throw failure("no window") }
         return Self.reference(to: settings, pid: pid)
     }
@@ -206,6 +207,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
 
     /// Whether another heading comes, and stays, after `page` is asked for.
     private func changesHeading(of settings: ResolvedApplication, to page: String) async throws -> Bool {
+        try Task.checkCancellation()
         let before = Self.heading(of: settings)
         Self.letWhatOpensComeForward()
         try shellExecute(page)
@@ -228,6 +230,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         let started = ContinuousClock.now
         while !Task.isCancelled, ContinuousClock.now - started < .seconds(2) {
             try? await Task.sleep(for: .milliseconds(30))
+            if Task.isCancelled { break }
             let open = foldersOpen()
             if let window = open.first(where: { !before.contains(handleValue($0.handle)) }) {
                 _ = await bringForward(window.handle)
@@ -245,6 +248,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
     }
 
     public func open(url: URL) async throws {
+        try Task.checkCancellation()
         guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else {
             throw VersaillesError.invalidInput("URL scheme is not allowed on Windows: \(url.scheme ?? "none")")
         }
@@ -256,6 +260,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
     /// executable and the URL is safe to embed in a command line; otherwise
     /// falls back to the default handler.
     public func open(url: URL, with application: AppRef) async throws {
+        try Task.checkCancellation()
         guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else {
             throw VersaillesError.invalidInput("URL scheme is not allowed on Windows: \(url.scheme ?? "none")")
         }
@@ -402,14 +407,15 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         pause: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(20)) }
     ) async -> Bool {
         // Also what comes a moment after a launch: the screen may have gone meanwhile.
-        guard isInReach() else { return false }
+        guard !Task.isCancelled, isInReach() else { return false }
         if IsIconic(window) { _ = ShowWindowAsync(window, SW_RESTORE) }
         for isSecondTry in [false, true] {
             // The first try may have been waited for, and the screen may have gone meanwhile.
-            guard !isSecondTry || isInReach() else { return false }
+            guard !Task.isCancelled, !isSecondTry || isInReach() else { return false }
             guard ask(window, isSecondTry) || isSecondTry else { continue }
             // A minimized one has the keys at once, and shows itself only when its program gets to it.
             for _ in 0..<25 {
+                guard !Task.isCancelled else { return false }
                 if hasTheKeys(window) { return true }
                 await pause()
             }
@@ -841,6 +847,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         // Watch desktop-wide so a launcher, Store broker, or single-instance handoff wakes the wait even from another pid.
         let changes = reader.changes(for: nil)
         func settle(_ window: FoundWindow) async -> Int32 {
+            guard !Task.isCancelled else { return window.pid }
             if foregroundWindow()?.pid != window.pid {
                 // It usually comes forward by itself, by the same event stream that told of the window.
                 _ = await WindowsFrontApplicationWaiter().waitUntilFront(window.appRef, timeout: .milliseconds(200))

@@ -1267,4 +1267,75 @@ struct PersonInterventionTests {
         #expect(errors.contains { $0.1 == PersonIntervention.stoppedAfterInputMessage() })
         await harness.coordinator.stop()
     }
+
+    // MARK: - Merge with step serialization (#1177)
+
+    @Test func clickInTheMiddleOfAMouseStepCutsItAndTheRequestContinuesWithoutWaiting() async {
+        let freqA = element("e1", title: "Frequência")
+        let freqB = element("e2", title: "Frequência")
+        let before = snapshot(windowTitle: "Configurações antigas", elements: [freqA])
+        let after = snapshot(windowTitle: "Configurações novas", elements: [freqB])
+        let observer = FakeObserver(snapshot: before)
+        let overlay = LoopFakeOverlay()
+        let oldStep = stepOn("e1", generation: 1)
+        let newStep = stepOn("e2", generation: 2)
+        let entered = Box(false)
+        let release = LoopLatch()
+        let releaseEntered = Box(false)
+        let executor = FakeStepExecutor(customHandler: { executed in
+            if executed.id == oldStep.id {
+                entered.value = true
+                await release.enterAndWait()
+                releaseEntered.value = true
+                return ActionExecutionResult(step: executed, outcome: .cancelled, duration: .zero, effectApplied: false)
+            }
+            return ActionExecutionResult(step: executed, outcome: .success, duration: .zero, effectApplied: true)
+        })
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in
+                .planner(stream: makePlannedStream([.action(oldStep)]))
+            },
+            continueHandler: { _, _ in
+                makePlannedStream([.action(newStep), .control(.done)])
+            }
+        )
+        let harness = LoopTestHarness(
+            observer: observer,
+            router: router,
+            executor: executor,
+            overlay: overlay,
+            stopsOnUserInput: { false }
+        )
+        let (details, timingTask) = await collectTurnFinishDetails(from: harness.coordinator)
+
+        await harness.coordinator.start()
+        let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("ajusta a frequência")) }
+        #expect(await waitUntil { entered.value })
+        #expect(await waitUntil { await harness.coordinator.state == .acting })
+
+        // The person clicks on the new screen while the old mouse step is still in the executor.
+        await observer.setObservation(ObservationUpdate(snapshot: after, generation: 2))
+        await harness.coordinator.handleUserInputEvent(.mouseClicked)
+        // Nothing of the new request may run before the cut step finishes. The settle after the click only
+        // starts once the cut step releases the mouse, so it cannot be what wakes the turn before that.
+        #expect(!releaseEntered.value)
+        #expect(await executor.executedSteps.map(\.id) == [oldStep.id])
+
+        await release.open()
+        // The settle after the click (700 ms) moves the fake clock. The old step's wait limit (1 s) must not be what
+        // wakes the turn, nor end the request with "previous step still finishing".
+        #expect(await harness.time.advanceUntil(within: Duration.milliseconds(700)) { await harness.coordinator.state == AgentState.idle })
+        await turn.value
+        timingTask.cancel()
+
+        #expect(releaseEntered.value)
+        #expect(await executor.maxConcurrentExecutions == 1)
+        #expect(await executor.executedSteps.map(\.id) == [oldStep.id, newStep.id])
+        #expect(await executor.executedSteps.last?.provenance?.snapshotGeneration == 2)
+        #expect(harness.time.elapsed == .milliseconds(700))
+        let errors = await overlay.states.filter { $0.0 == .error }
+        #expect(errors.isEmpty)
+        #expect(details.value == ["done"])
+        await harness.coordinator.stop()
+    }
 }
