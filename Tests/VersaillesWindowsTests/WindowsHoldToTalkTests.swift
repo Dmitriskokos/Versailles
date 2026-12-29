@@ -280,7 +280,8 @@ import WinSDK
         #expect(!bench.hold.isSpeaking)
     }
 
-    /// When the screen locks, the assembly drops the held speech directly; unlocking quickly must not open a live microphone.
+    /// When the screen locks, the assembly drops the held speech directly. What was said before the drop is gone, and the next press starts
+    /// fresh: it opens the bar, and nothing of the dropped hold goes with it.
     @Test func aHoldDroppedWhileWaitingDoesNotListen() async throws {
         let bench = Bench(), said = (1...40).map(Int16.init)
         let itsTurnCame = try await waiting(bench, during: {
@@ -290,8 +291,11 @@ import WinSDK
         })
         #expect(!itsTurnCame)
         #expect(!bench.hold.isSpeaking)
-        bench.shortcut(.pressed, at: 1_000)
+        #expect(bench.microphone.heldUntil == nil, "what was said before the drop is not kept")
+        // The first press, the one that waited, opened the bar: it is read here, so that the next press is read from zero.
         #expect(bench.acted() == [.open])
+        bench.shortcut(.pressed, at: 1_000)
+        #expect(bench.acted() == [.open], "the next press opens again, and only that")
     }
 
     /// Nothing is heard any more by then: the microphone may be closed.
