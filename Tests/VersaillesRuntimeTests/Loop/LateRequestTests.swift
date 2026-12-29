@@ -93,4 +93,22 @@ struct LateRequestTests {
         #expect(!question.summary.contains(said))
         #expect(try !String(decoding: JSONEncoder().encode(question), as: UTF8.self).contains(said))
     }
+
+    @Test("ending listening clears lateness so the next request runs without asking", arguments: ["endListening", "interrupt", "micFailure"])
+    func latenessDoesNotSurviveCancelledListening(how: String) async {
+        if how == "micFailure" { await session.voice.setStartListeningError(VersaillesError.providerUnavailable("no mic")) }
+        #expect(await session.coordinator.beginListening(cutsARequest: false, isLate: true))
+        switch how {
+        case "endListening": await session.coordinator.endListening()
+        case "interrupt": await session.coordinator.interrupt(source: .ui)
+        default: await session.voice.setStartListeningError(nil)
+        }
+        var heard = LoopTestFixtures.transcript(said)
+        heard.origin = .shortcut
+        await session.coordinator.handleTranscript(heard)
+        #expect(await isAtRest())
+        #expect(await session.overlay.confirmationRequests.isEmpty)
+        #expect(await routed == [said])
+        await session.coordinator.stop()
+    }
 }

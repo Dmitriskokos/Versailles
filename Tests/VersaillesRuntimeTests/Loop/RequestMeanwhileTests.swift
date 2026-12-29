@@ -249,4 +249,27 @@ struct RequestMeanwhileTests {
         #expect(await router.routedTranscripts.isEmpty)
         #expect(await !overlay.states.map(\.0).contains(.thinking))
     }
+
+    /// Speech held before the first request ended with a model question must not become its answer; a new press after the question still does.
+    @Test("held speech said before a model question runs as its own request", arguments: [false, true])
+    func heldSpeechBeforeAnOpenQuestionDoesNotAnswerIt(answersOpenQuestion: Bool) async {
+        let router = FakeTurnRouter { transcript, _ in
+            if transcript.text == "primeiro pedido" {
+                return .planner(stream: makePlannedStream([.control(.ask("Qual navegador?"))]))
+            }
+            return .local(steps: [LoopTestFixtures.step(.wait(milliseconds: 10))])
+        }
+        let harness = LoopTestHarness(router: router, configuration: SessionCoordinatorConfiguration(reopenListeningOnAsk: false))
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked("primeiro pedido"))
+        #expect(await waitUntil { await harness.coordinator.state == .idle })
+        #expect(await harness.coordinator.beginListening(cutsARequest: false, answersOpenQuestion: answersOpenQuestion))
+        await harness.coordinator.handleTranscript(LoopTestFixtures.asked("pode mandar"))
+        #expect(await waitUntil {
+            let isBusy = await harness.coordinator.hasRequest, state = await harness.coordinator.state
+            return !isBusy && state == .idle
+        })
+        let routed = await router.routedTranscripts.map(\.text)
+        #expect(routed == (answersOpenQuestion ? ["primeiro pedido"] : ["primeiro pedido", "pode mandar"]))
+        await harness.coordinator.stop()
+    }
 }

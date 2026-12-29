@@ -559,6 +559,7 @@ actor FakeVoiceIO: VoiceIO {
     private let errorsContinuation: AsyncStream<VersaillesError>.Continuation
 
     private(set) var startListeningCount = 0
+    private var startListeningError: (any Error)?
     private(set) var stopListeningCount = 0
     private(set) var spokenTexts: [String] = []
     private(set) var stopSpeakingCount = 0
@@ -594,10 +595,15 @@ actor FakeVoiceIO: VoiceIO {
         errorsContinuation.yield(error)
     }
 
+    func setStartListeningError(_ error: (any Error)?) {
+        startListeningError = error
+    }
+
     func startListening(locale: String, format: AudioFormat) async throws {
         _ = locale
         _ = format
         startListeningCount += 1
+        if let startListeningError { throw startListeningError }
     }
 
     func stopListening() async {

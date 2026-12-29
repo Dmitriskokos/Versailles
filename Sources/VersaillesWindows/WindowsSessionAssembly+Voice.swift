@@ -573,7 +573,7 @@ extension WindowsSessionAssembly {
 
     /// Starts a voice listening turn, of a request that began. False: another request goes on, and nothing opened.
     @discardableResult
-    private func listen(held: Bool = false, conversation: Bool = false, cutsARequest: Bool = false) async -> Bool {
+    private func listen(held: Bool = false, conversation: Bool = false, cutsARequest: Bool = false, answersOpenQuestion: Bool = true) async -> Bool {
         await ensureSession()
         if let trouble = await whyItCannotHear() {
             // The shortcut and the bar may have opened it ahead.
@@ -586,7 +586,8 @@ extension WindowsSessionAssembly {
         let isLate = held && listening.theHoldIsLate(at: WindowsAudioInput.hostTimeNanos())
         let isOver = await stateLock.withLock { voiceState.called }?.press(held: held, conversation: conversation, isLate: isLate) {
             if held { listening.theHoldIsNext() }
-            let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: cutsARequest, isLate: isLate) ?? true
+            let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: cutsARequest, isLate: isLate,
+                                                                answersOpenQuestion: answersOpenQuestion) ?? true
             if held, !isOver { listening.theHoldIsNext(false) }
             return isOver
         }
@@ -617,6 +618,7 @@ extension WindowsSessionAssembly {
         // A held shortcut already opened it on key down. A plain invocation may still be waiting for the first session.
         let opening = !held && hearsSpeech ? Task { await listening.openAhead(WindowsHoldToTalk.inputOfARequest) } : nil
         // Not held, nobody spoke yet, and there is nothing to say again.
+        var waited = false
         if await ListeningStart.inTurn(of: { currentSession() }, open: {
             await ensureSession()
             // Only what listens: a request under way keeps its conversation.
@@ -624,9 +626,15 @@ extension WindowsSessionAssembly {
             guard hearsSpeech else { return .failed }
             let state = await currentSession()?.state, isReadingAloud = await currentSession()?.isReadingAloud ?? false
             // Just now it may have been the reply that ended on its own, or another request that came first.
-            guard state?.isResting == true || isReadingAloud, await listen(held: held) else { return .inTheWay }
+            guard state?.isResting == true || isReadingAloud, await listen(held: held, answersOpenQuestion: !waited) else {
+                waited = true
+                return .inTheWay
+            }
             return await currentSession()?.state == .listening ? .listens : .failed
-        }, inTurn: { await inTurn?($0) ?? false }, missed: { if held { missedWords() } }) { return true }
+        }, inTurn: {
+            waited = true
+            return await inTurn?($0) ?? false
+        }, missed: { if held { missedWords() } }) { return true }
         await opening?.value
         await listening.closeIfUnused()
         await requests.cameBack(goesOn: false)
