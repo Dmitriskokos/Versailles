@@ -475,6 +475,8 @@ struct OneStretchOfSpeechTests {
             await bench.asked(1)
             await bench.coordinator.interrupt(source: .voice)
             await first.value
+            // The return to rest is a task of its own on this clock: wait for it to finish, not for a time that may pass before it sleeps.
+            #expect(await bench.time.advanceUntil { await bench.coordinator.state == .idle })
             bench.time.advance(by: .seconds(60))
         }
         let request = try await Self.sayUnderTheQuestion("pode apagar", said.way, said.start, in: bench)
