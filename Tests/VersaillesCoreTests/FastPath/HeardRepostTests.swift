@@ -31,6 +31,9 @@ struct HeardRepostTests {
         "Dá uma irritada", "Dá um entender nesse post", "Dá um push", "Dayane tem esse post.", "Dayer tem esse post.", "Dá erro nesse post", "Dá raiva nesse post",
         "Derrete esse post", "Me irritei nesse post", "Da irrete", "Dá irrete nesse vídeo novo", "Tá irritei nesse post?", "Tá. Irritei nesse post",
         "Não dá irrete nesse post", "Dá rede nesse post", "Dá um print nesse post", "WRT", "Da irrete nesse post e fecha a aba",
+        "Tá errado esse post", "Tá horrendo esse post", "Tá irreal esse post", "Tá ardendo esse post", "Tá arretado esse post", "Tá correto esse post",
+        "Tá rendendo esse post", "Tá hilário esse post", "Tá aí nesse post", "Dá arrepio nesse post", "Dá risada desse post", "Dá ré nesse post",
+        "Da Rute nesse post", "Dá receita nesse post", "Tá certo esse post", "Tá inédito esse post", "Tá aberto esse post", "Dá direito nesse post",
     ])
     func theseAreNot(_ said: String) {
         #expect(ItemRequest.read(said) == nil)
