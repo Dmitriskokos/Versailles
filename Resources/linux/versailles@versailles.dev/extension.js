@@ -301,7 +301,7 @@ export default class Versailles extends Extension {
         if (this._isOwnInput(event)) return;
         // The hand that clicks may shake: what moves counts from the click.
         if (kind === 'click') this._movement?.put(...event.get_coords());
-        this._ui?.joinShortcut(event);
+        if (kind !== 'scroll') this._ui?.joinShortcut(event);
         // Ctrl alone says nothing yet.
         if (kind === 'key' && MODIFIERS.has(event.get_key_symbol())) return;
         // What the person says with it held may be running already.

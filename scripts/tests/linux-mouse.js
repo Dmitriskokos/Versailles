@@ -125,18 +125,23 @@ const wait = ms => GLib.usleep(ms * 1000);
     check(`${told}` === 'move', `Out of it: ${told}`);
 }
 
-// 7. A real scroll is told as scroll without touching _touched; the program's own scroll and one over the pill are ignored.
+// 7. A real scroll is told as scroll without touching _touched or joining a held shortcut; the program's own scroll and one over the pill are ignored, and a click still joins the shortcut.
 {
-    const {shell, told, scroll} = watched();
-    shell._ui = {holds: x => x < 200, isShortcutDown: false, wantsEscape: false};
+    const {shell, told, scroll, click} = watched();
+    const joined = [];
+    shell._ui = {holds: x => x < 200, isShortcutDown: true, wantsEscape: false, joinShortcut: ev => joined.push(ev.type())};
     scroll(300, 300);
     check(`${told}` === 'scroll', `Real scroll: ${told}`);
     check(shell._touched === 0, 'A scroll is no touch of PlaceAgain');
+    check(joined.length === 0, `Scroll joined shortcut: ${joined}`);
     scroll(150, 100);
     check(`${told}` === 'scroll', `Scroll over pill: ${told}`);
     shell._now();
     scroll(300, 300, true);
     check(`${told}` === 'scroll', `Own scroll: ${told}`);
+    click(300, 300);
+    check(`${joined}` === '2', `Click did not join shortcut: ${joined}`);
+    check(`${told}` === 'scroll,click', `Click after scroll: ${told}`);
 }
 
 // 8. Pressing the configured shortcut key does not tell a key intervention; ordinary keys still do.
