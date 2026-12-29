@@ -102,11 +102,14 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
     private struct Number: Encodable, Sendable { var id: UInt64 }
 
     public func open(application: String) async throws -> AppRef {
+        try Task.checkCancellation()
         if let folder = Self.folders.first(where: { $0.name == application }) {
             let home = NSHomeDirectory()
             let dirs = try? String(contentsOfFile: (ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"] ?? home + "/.config") + "/user-dirs.dirs", encoding: .utf8)
             let before = try await shell.state()
+            try Task.checkCancellation()
             try await shell.call("OpenFolder", Folder(folder: Self.folder(folder.directory, dirs: dirs, home: home)))
+            try Task.checkCancellation()
             return try await window(besides: before) { KnownApplications.isFileManager($0.appRef.bundleID) }?.appRef
                 ?? AppRef(bundleID: nil, name: appText("Arquivos", "Files"), pid: 0)
         }
@@ -115,8 +118,10 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
         }
         let before = try await shell.state()
         let isWanted: (ShellWindow) -> Bool = { DesktopEntry.identifier(of: $0.app ?? "").lowercased() == entry.identifier.lowercased() }
+        try Task.checkCancellation()
         let wasRunning = before.windows.contains(where: { $0.isMain && isWanted($0) }) || isRunning(entry)
         try await shell.call("Open", Program(app: entry.id))
+        try Task.checkCancellation()
         let name = entry.name(in: Locale.preferredLanguages)
         if let window = try await window(besides: before, isWanted) { return window.appRef }
         if wasRunning {
@@ -181,6 +186,7 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
             cameAt = since
             return since.duration(to: .now) >= .seconds(1) ? window : nil
         }
+        try Task.checkCancellation()
         let picked = found ?? lastSeen
         if let picked, !known.contains(picked.id) { PlacedWindows.shared.opened(picked.id) }
         return picked
@@ -193,11 +199,13 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
     }
 
     public func open(url: URL) async throws {
+        try Task.checkCancellation()
         try Self.check(url)
         try await shell.call("OpenAddress", Address(address: url.absoluteString))
     }
 
     public func open(url: URL, with application: AppRef) async throws {
+        try Task.checkCancellation()
         try Self.check(url)
         let browser = entries.entry(application.bundleID) ?? resolve(application.name)
         guard let browser, KnownApplications.isBrowser(browser.identifier) else { return try await open(url: url) }
@@ -205,9 +213,11 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
     }
 
     public func activate(_ app: AppRef) async throws {
+        try Task.checkCancellation()
         guard let window = try await shell.state().window(of: app.pid) else {
             throw VersaillesError.system(operation: "activateApplication", code: 0)
         }
+        try Task.checkCancellation()
         try await shell.call("Activate", Number(id: window.id))
         if try await shell.firstState(within: .seconds(1), { $0.front?.pid == app.pid ? true : nil }) == true { return }
         throw VersaillesError.system(operation: "activateApplication.denied", code: 0)
