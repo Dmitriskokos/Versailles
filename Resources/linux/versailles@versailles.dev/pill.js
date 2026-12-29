@@ -158,7 +158,7 @@ export class Pill {
             this._voice.stop();
             answer.begin(time, {width: frame?.width ?? CAPSULE, height: CAPSULE, mark: this._mark, fadesIn: !frame || isAppearing, reduced, available: this._available});
         }
-        answer.write(time, text, isComplete);
+        if (!answer.write(time, text, isComplete)) return;
         const {width, height} = answer.size;
         this._face = {state: this._face?.state ?? 'ready', title: '', detail: null, isMessage: false, kind: null};
         this._motion = new Motion({start: time - 10, fromWidth: width, toWidth: width, fromHeight: height, toHeight: height, reduced});

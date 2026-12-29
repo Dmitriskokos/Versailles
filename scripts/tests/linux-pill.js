@@ -166,7 +166,14 @@ check(paints === still, 'A hidden meter ignores a queued frame');
 check(!ticking, 'A late sample cannot restart a hidden meter');
 
 // A long stream still fades its last words, even after the earlier ones have settled.
-const {Answer} = load('answer.js', {CAPSULE, Spring: {LASTS: 0.4}});
+const {Answer} = load('answer.js', {
+    CAPSULE, Spring: {LASTS: 0.4}, GLib: {get_monotonic_time: () => 0},
+    Cogl: {Color: class {}}, ease: x => Math.min(1, x),
+    Pango: {
+        SCALE: 1024, AttrList: class extends Array { insert(item) { this.push(item); } },
+        attr_line_height_new_absolute: () => ({}), attr_foreground_new: () => ({}), attr_foreground_alpha_new: () => ({}),
+    },
+});
 const stream = Object.assign(Object.create(Answer.prototype), {
     _written: '', _arrivals: [], _begin: 0, movingUntil: 0, _scroll: {vadjustment: {}},
     _lay() {}, _widest: 120, _rows: [], _width: {move() {}}, _height: {move() {}},
@@ -177,6 +184,23 @@ check(stream._arrivals.length <= 8 && stream._arrivals[0].at <= 4.8, 'The visibl
 check(stream._arrivals.at(-1).end === 600 && stream._arrivals.at(-1).at === 5, 'The last word still fades');
 stream.write(6, 'Outra', true);
 check(stream._arrivals.length === 1 && stream._arrivals[0].end === 5, 'Replacement starts a fresh answer');
+
+check(!stream.write(7, 'Outra', true) && stream.movingUntil < 7, 'Repeating the same answer starts no new animation');
+
+// Pango indexes UTF-8 bytes, including the newline added between the trimmed lines.
+const ink = Object.assign(Object.create(Answer.prototype), {
+    _typeset: () => ({layout: {get_line_count: () => 2, get_line_readonly: i => [
+        {start_index: 0, length: 2}, {start_index: 3, length: 4},
+    ][i]}, size: [30]}),
+    _room: 400, _font() {}, _scroll: {set() {}}, _colours: {text: [1, 1, 1]},
+    _arrivals: [{end: 2, at: -1}, {end: 4, at: 0}],
+    _text: {get_resource_scale: () => 1, set_attributes(items) { this.items = items; }},
+});
+ink._lay('á\n🙂', false);
+Object.defineProperty(ink._text, 'text', {get() { throw new Error('A fade must not read the full label'); }});
+ink._ink(0.1);
+check(ink._text.items[0].end_index === 7, 'The line height covers every byte');
+check(ink._text.items[2].start_index === 3 && ink._text.items[2].end_index === 7, 'Only the emoji fades');
 
 const {Interface} = load('ui.js', {Clutter});
 const button = () => ({reactive: true, isDown: true, fake_release() { this.isDown = false; }});
