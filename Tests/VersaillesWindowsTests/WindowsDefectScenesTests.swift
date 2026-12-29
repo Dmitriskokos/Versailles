@@ -282,7 +282,12 @@ extension WindowsPillTests {
         }
         let bench = try await SessionBench([.jev(), .anthropic()])
         _ = try await defectApps.open(application: "Microsoft Edge")
-        #expect(await defectSettles { foregroundWindow().map { KnownApplications.isBrowser($0.appRef.bundleID) } == true })
+        // The window is in front before it leaves the cloaked state that applicationWindows() hides.
+        let edgeInFront = await defectSettles {
+            guard let front = foregroundWindow(), KnownApplications.isBrowser(front.appRef.bundleID) else { return false }
+            return defectEdgeWindows().contains { handleValue($0.handle) == handleValue(front.handle) }
+        }
+        #expect(edgeInFront, "in front: \(foregroundWindow()?.title ?? "-")")
         let browsers = Set(defectEdgeWindows().map { handleValue($0.handle) })
 
         let session = await defectSession(bench)
