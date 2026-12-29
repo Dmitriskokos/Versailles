@@ -327,11 +327,15 @@ final class InvocationLiveSpeech {
     /// A whole request, said in a sentence before this one, has not started yet.
     var hasOneWaiting: Bool { queue.contains(where: Self.isWhole) || starting.map(Self.isWhole) == true }
 
-    /// Nothing that was said until then and did not start yet ever does.
-    func dropWhatWaits(saidUntil stop: Date = .distantFuture) {
+    /// Nothing that was said until then and did not start yet ever does. Says whether one said until then was running
+    /// or starting: a stop may have reached the session just before it began.
+    @discardableResult
+    func dropWhatWaits(saidUntil stop: Date = .distantFuture) -> Bool {
         func isDropped(_ request: LiveSpeechRequest) -> Bool { Self.said(request).map { $0 <= stop } == true }
-        if starting.map(isDropped) == true { starting = nil }
+        let wasStarting = starting.map(isDropped) == true
+        if wasStarting { starting = nil }
         queue.removeAll(where: isDropped)
+        return wasStarting || running.map { $0.updatedAt <= stop } == true
     }
 
     /// Stopped by the hand, or by a word that did not come through here: who stops it wants everything quiet. What was said after the

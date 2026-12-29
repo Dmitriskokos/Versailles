@@ -114,12 +114,17 @@ private actor Silent: Overlay {
     private var shownWaiters: [CheckedContinuation<Void, Never>] = []
     private var holdNextShow: CheckedContinuation<Void, Never>?
     private var shouldHoldShow = false
+    private var heldDetail: String?
     private(set) var isAsking = false
 
-    func holdShow() { shouldHoldShow = true }
+    func holdShow(of detail: String? = nil) {
+        shouldHoldShow = true
+        heldDetail = detail
+    }
 
     func letShowGo() {
         shouldHoldShow = false
+        heldDetail = nil
         holdNextShow?.resume()
         holdNextShow = nil
     }
@@ -135,8 +140,9 @@ private actor Silent: Overlay {
     }
 
     func show(state: AgentState, detail: String?) async {
-        guard shouldHoldShow else { return }
+        guard shouldHoldShow, heldDetail == nil || detail == heldDetail else { return }
         shouldHoldShow = false
+        heldDetail = nil
         await withCheckedContinuation { continuation in
             holdNextShow = continuation
             let waiting = shownWaiters
@@ -342,6 +348,81 @@ struct WindowsRequestsInLineTests {
         await overlay.letShowGo()
         await live.live.queueTask?.value
         #expect(await requests.asked.isEmpty)
+        await assembly.stop()
+    }
+
+    /// Between requests the session is at rest: stopping there never lets the next one act.
+    @Test func aStopBetweenTwoRequestsNeverStartsTheSecond() async throws {
+        let overlay = Silent(), requests = Requests()
+        let assembly = WindowsSessionAssembly(
+            overlay: overlay,
+            secrets: InMemorySecretStore(),
+            configurationStore: ConfigurationStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+            microphone: WindowsAudioInput(device: FakeWindowsMicrophone().opened), voicesFolder: folderWithNoVoices())
+        var hooks = WindowsSessionAssembly.TestHooks()
+        hooks.router = requests
+        assembly.use(hooks)
+        await assembly.start()
+        await assembly.ensureSession()
+        let live = try #require(assembly.voiceState.called?.live)
+        let session = try #require(assembly.currentSession())
+        let now = Date()
+        await overlay.holdShow(of: Self.second)
+        await live.opened(runsEarly: true, held: false)
+        _ = await live.takes(Transcript(id: UUID(), text: "abre", isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                        providerID: "teste"), soundPlaying: false, saidTo: nil)
+        await MainActor.run {
+            live.live.enqueue([Self.first, Self.second].map {
+                LiveSpeechRequest(kind: .finalTurn(Transcript(id: UUID(), text: $0, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                               providerID: "teste")), detail: $0, clause: .other)
+            })
+        }
+        await requests.waitUntilDone(Self.first)
+        await overlay.waitUntilShown()
+        #expect(await session.state == .idle)
+        let queued = await MainActor.run { live.live.queueTask }
+        await assembly.interrupt()
+        await overlay.letShowGo()
+        await queued?.value
+        #expect(await requests.asked == [Self.first])
+        #expect(await requests.done == [Self.first])
+        await assembly.stop()
+    }
+
+    /// Said after the stop, a request runs when its turn comes: the stop takes only what was said until it.
+    @Test func whatIsSaidAfterTheStopStillRuns() async throws {
+        let overlay = Silent(), requests = Requests()
+        let assembly = WindowsSessionAssembly(
+            overlay: overlay,
+            secrets: InMemorySecretStore(),
+            configurationStore: ConfigurationStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+            microphone: WindowsAudioInput(device: FakeWindowsMicrophone().opened), voicesFolder: folderWithNoVoices())
+        var hooks = WindowsSessionAssembly.TestHooks()
+        hooks.router = requests
+        assembly.use(hooks)
+        await assembly.start()
+        await assembly.ensureSession()
+        let live = try #require(assembly.voiceState.called?.live)
+        let now = Date()
+        await requests.hold(Self.first)
+        await live.opened(runsEarly: true, held: false)
+        await MainActor.run {
+            live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR",
+                                                                             startedAt: now, updatedAt: now, providerID: "teste")),
+                                                 detail: Self.first, clause: .other)])
+        }
+        await requests.waitUntilAsked(count: 1)
+        let after = now.addingTimeInterval(60)
+        await MainActor.run {
+            live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(Transcript(id: UUID(), text: Self.second, isFinal: true, locale: "pt-BR",
+                                                                             startedAt: after, updatedAt: after, providerID: "teste")),
+                                                 detail: Self.second, clause: .other)])
+        }
+        let queued = await MainActor.run { live.live.queueTask }
+        await assembly.interrupt()
+        await queued?.value
+        #expect(await requests.asked == [Self.first, Self.second])
+        #expect(await requests.done == [Self.second])
         await assembly.stop()
     }
 
