@@ -280,6 +280,20 @@ import WinSDK
         #expect(!bench.hold.isSpeaking)
     }
 
+    /// When the screen locks, the assembly drops the held speech directly; unlocking quickly must not open a live microphone.
+    @Test func aHoldDroppedWhileWaitingDoesNotListen() async throws {
+        let bench = Bench(), said = (1...40).map(Int16.init)
+        let itsTurnCame = try await waiting(bench, during: {
+            bench.say(said)
+            bench.shortcut(.released, at: 400)
+            bench.microphone.dropTheHold()
+        })
+        #expect(!itsTurnCame)
+        #expect(!bench.hold.isSpeaking)
+        bench.shortcut(.pressed, at: 1_000)
+        #expect(bench.acted() == [.open])
+    }
+
     /// Nothing is heard any more by then: the microphone may be closed.
     @Test func whatIsHandedOverLaterIsNotShownAsListening() async throws {
         let pill = FakeOverlay()

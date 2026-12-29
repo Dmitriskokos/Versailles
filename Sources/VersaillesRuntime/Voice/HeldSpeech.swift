@@ -17,8 +17,10 @@ final class HeldSpeech: @unchecked Sendable {
         var pieces: [MicrophoneTail.Heard] = []
         /// Just before the press. What still arrives from before that was said to somebody else.
         var from: UInt64 = 0
-        /// Up to where it was heard.
+        /// Up to where retained speech was heard (never past `ends` while released).
         var until: UInt64 = 0
+        /// Up to where the microphone was heard, even after release, so it can close once `ends` has passed.
+        var heardUntil: UInt64 = 0
         /// Nothing heard after this was said with the shortcut held.
         var ends: UInt64?
         /// The next who listens to the requests does it for this.
@@ -30,10 +32,14 @@ final class HeldSpeech: @unchecked Sendable {
         var up: UInt64 = 0
 
         mutating func hear(_ heard: [MicrophoneTail.Heard]) {
-            for piece in heard.compactMap({ $0.since(from) }) where piece.end > until {
-                until = piece.end
-                if let last = pieces.last, last.chunk.format != piece.chunk.format { pieces.removeAll { $0.chunk.format != piece.chunk.format } }
-                pieces += held(piece)
+            for piece in heard.compactMap({ $0.since(from) }) {
+                if piece.end > heardUntil { heardUntil = piece.end }
+                guard piece.end > until else { continue }
+                let kept = ends.map(piece.until) ?? piece
+                guard let kept, kept.end > until else { continue }
+                until = kept.end
+                if let last = pieces.last, last.chunk.format != kept.chunk.format { pieces.removeAll { $0.chunk.format != kept.chunk.format } }
+                pieces += held(kept)
             }
         }
         /// `piece` without the time the shortcut was up in between: that sound is nobody's.
@@ -53,13 +59,15 @@ final class HeldSpeech: @unchecked Sendable {
     /// Nil: nobody holds the shortcut, or somebody listens already.
     private var state: State?
     private var isLost = false
+    /// How many times the hold was dropped, so a wait that outlived the drop knows it is over.
+    private var drops: UInt64 = 0
 
     /// `before`: what was heard since the press, or just before it. Read with nothing else being heard.
     /// `follows`: what the press before left waiting stays, and this goes after it.
     func begin(follows: Bool = false, _ before: () -> (from: UInt64, heard: [MicrophoneTail.Heard])) {
         lock.withLock {
-            // Its beginning is gone: the rest alone would be another request.
-            if follows, isLost { return }
+            // Its beginning is gone or dropped: the rest alone would be another request.
+            if follows, isLost || state == nil { return }
             let (from, pieces) = before()
             var now = State(from: from)
             if follows, let first = state, let ends = first.ends {
@@ -89,8 +97,11 @@ final class HeldSpeech: @unchecked Sendable {
     }
 
     func end(at moment: UInt64) { lock.withLock { state?.ends = moment } }
-    func drop() { lock.withLock { (state, isLost) = (nil, false) } }
+    func drop() { lock.withLock { (state, isLost) = (nil, false); drops &+= 1 } }
     func isNext(_ isNext: Bool) { lock.withLock { state?.isNext = isNext } }
+
+    /// How many times the hold was dropped.
+    var dropCount: UInt64 { lock.withLock { drops } }
 
     /// The next who listens to the requests hears only what was said before.
     var isOver: Bool { lock.withLock { state.map { $0.isNext && $0.ends != nil } ?? false } }
@@ -101,7 +112,7 @@ final class HeldSpeech: @unchecked Sendable {
     var isKeptUntil: UInt64? { lock.withLock { state.flatMap { $0.isNext ? nil : $0.until } } }
     var wasLetGo: Bool { lock.withLock { state?.ends != nil } }
     /// The person is still talking, and nobody listens yet.
-    var needsTheMicrophone: Bool { lock.withLock { state.map { state in state.ends.map { state.until < $0 } ?? true } ?? false } }
+    var needsTheMicrophone: Bool { lock.withLock { state.map { state in state.ends.map { state.heardUntil < $0 } ?? true } ?? false } }
 
     func hear(_ heard: [MicrophoneTail.Heard]) {
         lock.withLock {

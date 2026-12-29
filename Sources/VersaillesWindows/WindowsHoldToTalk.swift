@@ -62,6 +62,8 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
     private var waiting: Task<Void, Never>?
     /// Pressed again meanwhile: that request is stopped, and what is said listens only after that.
     private var stopping: Task<Void, Never>?
+    /// `microphone.holdDrops` when the current hold began, so a lock-screen drop ends any wait that outlived it.
+    private var holdDrops: UInt64 = 0
     private var lastKey: UInt64 = 0
     /// The rule counts in this clock, and the keys come in the one of the microphone.
     private let origin = (instant: ContinuousClock.now, moment: WindowsAudioInput.hostTimeNanos())
@@ -93,6 +95,13 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
                 if there.isTaken, !hold.isHolding {
                     hold.pressedForNothing()
                     return .none
+                }
+                // A hold dropped while waiting (for example when the screen locked) is over: the next press starts fresh.
+                if waiting != nil, microphone.holdDrops != holdDrops {
+                    waiting?.cancel()
+                    waiting = nil
+                    stopping = nil
+                    hold.closed()
                 }
                 // It stops the request, as a press always does. What was said before keeps its place, and this goes on with it.
                 if waiting != nil, hold.pressInLine(at: now) {
@@ -174,8 +183,10 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
             // Together: a press finds it waiting, and its stop is waited for, or finds it over.
             let (stopping, isStillSaid) = lock.withLock {
                 defer { self.stopping = nil }
-                if self.stopping == nil { waiting = nil }
-                return (self.stopping, hold.isSpeech && !task.isCancelled && !microphone.lostTheHold)
+                let wasDropped = microphone.holdDrops != holdDrops
+                if self.stopping == nil || wasDropped { waiting = nil }
+                if wasDropped { hold.closed() }
+                return (wasDropped ? nil : self.stopping, hold.isSpeech && !task.isCancelled && !microphone.lostTheHold && !wasDropped)
             }
             guard let stopping else { return isStillSaid }
             await stopping.value
@@ -196,6 +207,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
 
     /// With the lock held: the shortcut went down at `moment`, and what is heard from then on is kept.
     private func listens(from moment: UInt64, follows: Bool = false) {
+        if !follows { holdDrops = microphone.holdDrops }
         tail.beginAtThePress(at: moment)
         microphone.holdBegins(follows: follows)
         let prepare = self.prepare
@@ -210,7 +222,12 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
     private func goesOnWaiting() -> Bool {
         lock.withLock {
             guard let waiting else { return false }
-            if !hold.isSpeech { waiting.cancel() }
+            let wasDropped = microphone.holdDrops != holdDrops
+            if !hold.isSpeech || wasDropped {
+                waiting.cancel()
+                if wasDropped { hold.closed() }
+                return false
+            }
             return hold.isSpeech
         }
     }

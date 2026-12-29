@@ -1009,7 +1009,7 @@ struct HeldSpeechTests {
         if !isDown { release(at: 200) }
         let answer = Ear(try await shared.requests.start(configuration))
         speak(300, 800)
-        #expect(await isKept(until: 800))
+        #expect(await isKept(until: isDown ? 800 : 450))
         await shared.requests.stop()
         if isDown { release(at: 800) }
         #expect(await eventually { answer.isOver })
@@ -1117,6 +1117,96 @@ struct HeldSpeechTests {
         #expect(!shared.lostTheHold)
         for second in 0...HeldSpeech.seconds { device.hear(second * 1_000, second * 1_000 + 1_000) }
         #expect(await eventually { shared.lostTheHold })
+        #expect(shared.heldUntil == nil)
+    }
+
+    /// Post-release audio from a long request neither counts toward the limit nor is kept in memory, while late pre-release audio still is.
+    @Test func postReleaseAudioNeitherCountsNorStays() async throws {
+        await press(at: 0)
+        release(at: 1_000)
+        // A late chunk from after the release arrives first, then the speech itself from before the release.
+        device.hear(1_500, 2_000)
+        for second in 2..<140 { device.hear(second * 1_000, second * 1_000 + 1_000) }
+        try await Task.sleep(for: .milliseconds(20))
+        device.hear(0, 1_000)
+        #expect(await isKept(until: 1_000))
+        #expect(!shared.lostTheHold)
+        #expect(shared.heldUntil == moment(1_000), "nothing after the release is retained")
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, 1_000))
+    }
+
+    /// A capture opened ahead that ends before joining the wake microphone's timeline still hands what it heard to HeldSpeech.
+    @Test func aMicrophoneThatClosesBeforeJoiningStillGivesHeldSpeech() async throws {
+        tail.keep(true)
+        _ = tail.take(room(0, 80), level: 0.1, from: .wake, keeps: true)
+        tail.beginAtThePress(at: moment(100))
+        shared.holdBegins()
+        await shared.openAhead(configuration)
+        // Ahead of the wake microphone's timeline, so it waits in `aside` until the capture closes.
+        device.hear(200, 280)
+        release(at: 300)
+        limits.continuation.yield()
+        limits.continuation.yield()
+        #expect(await eventually { device.opens == ["open", "close"] })
+        #expect(await isKept(until: 280))
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, 80) + all(200, 280))
+    }
+
+    /// Three quick presses whose audio arrives only after the third: both gaps where the shortcut was up are excluded, and going back
+    /// from the third press removes only the second gap.
+    @Test("three quick presses keep every gap where the shortcut was up", arguments: [false, true])
+    func threeQuickPressesKeepAllGaps(goesBack: Bool) async throws {
+        await press(at: 0)
+        speak(0, 100)
+        #expect(await isKept(until: 100))
+        release(at: 400)
+        await press(at: 2_000, follows: true)
+        release(at: 2_400)
+        await press(at: 4_000, follows: true)
+        speak(100, 4_200)
+        #expect(await isKept(until: 4_200))
+        if goesBack { shared.holdGoesBack() }
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        let expected = goesBack
+            ? all(0, 650) + all(1_850, 2_650)
+            : all(0, 650) + all(1_850, 2_650) + all(3_850, 4_200)
+        #expect(request.heard == expected.map { $0 % 30_000 })
+    }
+
+    /// A shortcut pressed and released with zero sound captured never opens a live microphone when its turn comes.
+    @Test func aPressLetGoWithoutSoundOpensNoMicrophone() async throws {
+        tail.beginAtThePress(at: moment(0))
+        shared.holdBegins()
+        tail.endAtTheRelease(at: moment(200))
+        shared.holdEnds()
+        shared.theHoldIsNext()
+        #expect(shared.theHoldIsOver)
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard.isEmpty)
+        #expect(device.opens.isEmpty)
+    }
+
+    /// Once dropped (e.g. lock screen), a following press must not revive the hold as a fresh speech.
+    @Test func aFollowingPressAfterDropDoesNotReviveTheHold() async throws {
+        await press(at: 0)
+        speak(0, 300)
+        #expect(await isKept(until: 300))
+        let dropsBefore = shared.holdDrops
+        shared.dropTheHold()
+        #expect(shared.holdDrops == dropsBefore + 1)
+        await press(at: 1_000, follows: true)
+        speak(1_000, 1_200)
+        try await Task.sleep(for: .milliseconds(20))
         #expect(shared.heldUntil == nil)
     }
 }
