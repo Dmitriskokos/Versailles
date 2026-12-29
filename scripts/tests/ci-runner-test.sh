@@ -42,7 +42,7 @@ CASES = [
 failed = 0
 total = 0
 for name, event, head, variable, expected in CASES:
-    for attempt in ("1", "2"):
+    for attempt in ("1", "2", "3", "4", "5"):
         first = attempt == "1"
         internal = event == "push" or head == "owner/app"
         values = {
@@ -53,7 +53,7 @@ for name, event, head, variable, expected in CASES:
             "vars.MACOS_RUNNER": variable,
             "vars.LINUX_RUNNER": "instabox-large" if variable else None,
         }
-        want_mac = expected if first else "xcode-27"
+        want_mac = expected if attempt in ("1", "3") else "xcode-27"
         want_linux = "instabox-large" if first and internal and variable else "ubuntu-latest"
         for path, key, want in [
             (mac, "runs-on", want_mac),
