@@ -124,6 +124,9 @@ struct DictatedWordsTests {
         ("escreve aí no grupo: cheguei", "cheguei", nil), ("escreve aí: que dia lindo", "que dia lindo", nil), ("escreve aqui: não manda isso pra ninguém", "não manda isso pra ninguém", nil),
         ("Escreve embaixo: ligar pro João", "ligar pro João", .atEnd), ("escreve no fim: obrigado", "obrigado", .atEnd), ("escreve lá no final do texto: até logo", "até logo", .atEnd),
         ("escreve aqui embaixo: pão", "pão", .atEnd), ("escreve na última linha: fim", "fim", .atEnd), ("escreve em cima: Receitas", "Receitas", .atTop), ("escreve no começo: Aviso", "Aviso", .atTop),
+        ("Embaixo: comprar pão", "comprar pão", .atEnd), ("abaixo: ligar pro João", "ligar pro João", .atEnd),
+        ("Below: buy bread", "buy bread", .atEnd), ("Em cima: Compras", "Compras", .atTop),
+        ("Acima: Título", "Título", .atTop), ("Above: Shopping", "Shopping", .atTop),
         ("digita numa linha nova: leite", "leite", .ownLine),
         ("Write in the channel: meeting at ten", "meeting at ten", nil), ("write here: milk", "milk", nil), ("type in the text box: hello", "hello", nil), ("write the following: see you soon", "see you soon", nil),
         ("write below: call John", "call John", .atEnd), ("write at the end: thanks", "thanks", .atEnd), ("write at the top: Recipes", "Recipes", .atTop), ("type on a new line: bread", "bread", .ownLine),
@@ -147,6 +150,19 @@ struct DictatedWordsTests {
     func aColonOfTheTextStays(_ said: String, _ text: String) {
         #expect(typed(said) == text)
         #expect(decision(said).textPlacement == nil)
+    }
+
+    @Test("similar phrases without a writing verb are not treated as placement", arguments: [
+        "Embaixo da mesa tem um gato", "Embaixo tem um gato", "lista: arroz e feijão", "no sábado: praia",
+        "em casa: limpar a cozinha", "obs: chegar cedo",
+        "No fim: tudo deu certo", "No final: deu certo",
+        "In the end: it worked", "At the end: thanks",
+        "Below the bridge is a boat", "Below is the list", "shopping: rice and beans",
+        "on monday: gym", "at home: clean the kitchen",
+    ])
+    func bareNonPlacementPhrasesStayUnmatched(_ said: String) {
+        #expect(typed(said) == nil, "\(said): \(decision(said).actionLines)")
+        #expect(decision(said).textPlacement == nil, "\(said)")
     }
 
     // MARK: - Not to be sent
@@ -210,7 +226,8 @@ struct TerminalStopTests {
 
     private static func typing(_ text: String) -> Action { .typeText(text: text, into: nil) }
 
-    @Test(arguments: [("Digita Claude.", "Claude"), ("digita ls.", "ls"), ("Digita ls -la.", "ls -la"), ("digita versão 2.", "versão 2")])
+    @Test(arguments: [("Digita Claude.", "Claude"), ("digita ls.", "ls"), ("Digita ls -la.", "ls -la"), ("digita versão 2.", "versão 2"),
+                      ("Embaixo: ls.", "ls"), ("Below: ls.", "ls"), ("Em cima: ls ponto final.", "ls.")])
     func inATerminalItGoes(said: String, typed: String) {
         #expect(actions(said, in: "com.apple.Terminal") == [Self.typing(typed)])
     }
@@ -218,12 +235,13 @@ struct TerminalStopTests {
     @Test(arguments: [
         ("digita ls ponto final", "ls."), ("Digita ls ponto final.", "ls."), ("digita git add .", "git add ."), ("digita cd ..", "cd .."),
         ("digita ls ./", "ls ./"), ("digita espera...", "espera..."), ("digita \"oi.\"", "oi."),
+        ("Embaixo: git add .", "git add ."),
     ])
     func whatIsAskedForStays(said: String, typed: String) {
         #expect(actions(said, in: "com.apple.Terminal") == [Self.typing(typed)])
     }
 
-    @Test(arguments: [("Digita Claude.", "Claude."), ("digita bom dia.", "bom dia.")])
+    @Test(arguments: [("Digita Claude.", "Claude."), ("digita bom dia.", "bom dia."), ("Embaixo: ls.", "ls."), ("Below: buy bread.", "buy bread.")])
     func outsideATerminalItStays(said: String, typed: String) {
         #expect(actions(said, in: "com.apple.TextEdit") == [Self.typing(typed)])
     }

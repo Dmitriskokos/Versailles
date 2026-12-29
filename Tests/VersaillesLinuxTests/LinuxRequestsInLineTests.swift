@@ -38,8 +38,6 @@ private actor Requests: TurnRouter {
     private(set) var stopped: [String] = []
     private var held: Set<String> = []
     private var gates: [String: [CheckedContinuation<Void, Never>]] = [:]
-    private var askedWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
-    private var doneWaiters: [(request: String, continuation: CheckedContinuation<Void, Never>)] = []
     private var stoppedWaiters: [CheckedContinuation<Void, Never>] = []
 
     func hold(_ request: String) { held.insert(request) }
@@ -51,13 +49,11 @@ private actor Requests: TurnRouter {
     }
 
     func waitUntilAsked(count: Int) async {
-        guard asked.count < count else { return }
-        await withCheckedContinuation { askedWaiters.append((count, $0)) }
+        await waitWhile { asked.count < count }
     }
 
     func waitUntilDone(_ request: String) async {
-        guard !done.contains(request) else { return }
-        await withCheckedContinuation { doneWaiters.append((request, $0)) }
+        await waitWhile { !done.contains(request) }
     }
 
     func waitUntilStopped() async {
@@ -68,9 +64,6 @@ private actor Requests: TurnRouter {
     func route(transcript: Transcript, context: RoutingContext) async throws -> TurnRoute {
         let text = transcript.text
         asked.append(text)
-        let readyAsked = askedWaiters.filter { asked.count >= $0.count }
-        askedWaiters.removeAll { asked.count >= $0.count }
-        for waiter in readyAsked { waiter.continuation.resume() }
 
         if held.contains(text) {
             do {
@@ -96,9 +89,6 @@ private actor Requests: TurnRouter {
         }
         try Task.checkCancellation()
         done.append(text)
-        let readyDone = doneWaiters.filter { $0.request == text }
-        doneWaiters.removeAll { $0.request == text }
-        for waiter in readyDone { waiter.continuation.resume() }
         let action: Action = text == LinuxRequestsInLineTests.asking ? .openApplication(name: "Notas") : .wait(milliseconds: 1)
         return .local(steps: [ActionStep(id: UUID(), action: action, origin: .fastPath)])
     }
