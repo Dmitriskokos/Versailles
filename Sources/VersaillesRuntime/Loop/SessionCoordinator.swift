@@ -601,6 +601,7 @@ public actor SessionCoordinator {
     /// segment that bumps the generation, so a concurrent duplicate interrupt observes the
     /// marker before the first interrupt reaches any `await` and publishes exactly once.
     private var lastInterruptedGeneration: UInt64?
+    private var lastInterruption = Date.distantPast
     /// Stops of a request so far: one that came while words were measured drops them.
     private var interruptions = 0 { didSet { measuringShortcuts = 0 } }
     /// Final shortcut requests waiting for their verdict, before they have a turn to interrupt.
@@ -1397,17 +1398,20 @@ public actor SessionCoordinator {
     ///
     /// `keepsMicrophone`: the person is still holding the shortcut and talking (a stop said in the middle of a held
     /// request). The microphone and the recognizer belong to that hold, so they stay open; only the turn stops.
-    public func interrupt(source: InterruptSource, keepsMicrophone: Bool = false) async {
-        await interrupt(source: source, keepsMicrophone: keepsMicrophone, saying: Self.interruptDetail(for: source))
+    /// `saidAt`: when the words of the stop were said. What was said after them is a new request, however late the stop got here.
+    public func interrupt(source: InterruptSource, keepsMicrophone: Bool = false, saidAt: Date? = nil) async {
+        await interrupt(source: source, keepsMicrophone: keepsMicrophone, saying: Self.interruptDetail(for: source), stop: saidAt ?? Date())
     }
 
     /// The person left: what stops says so, in the words of every other refusal for the screen. `nil`: the screen is not
-    /// known to be locked, as with its display off or the session gone to another computer.
+    /// known to be locked, as asleep or with the session gone to another computer.
     public func interrupt(for reason: ScreenOutOfReach?) async {
-        await interrupt(source: .safety, keepsMicrophone: false, saying: reason?.message() ?? ScreenOutOfReach.awayMessage())
+        await interrupt(source: .safety, keepsMicrophone: false, saying: reason?.message() ?? ScreenOutOfReach.awayMessage(), stop: Date())
     }
 
-    private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String) async {
+    private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String, stop: Date) async {
+        // One more, with nothing begun since the last: it is for what was said until now.
+        if wasStopped { lastInterruption = max(lastInterruption, stop) }
         endVerification()
         interruptions &+= 1
         (isHearingLate, skippedOpenQuestion) = (false, nil)
@@ -1441,6 +1445,7 @@ public actor SessionCoordinator {
         activeTurnGeneration &+= 1
         endVerification()
         lastInterruptedGeneration = activeTurnGeneration
+        lastInterruption = stop
         // A plan drafted for a request that stops here is never used; without waiting for its end.
         pendingPreparedRoute = nil
         turnItemText = nil
@@ -1574,6 +1579,8 @@ public actor SessionCoordinator {
 
     /// What ran last was stopped, and nothing began since: true from the first moment of the stop.
     public var wasStopped: Bool { lastInterruptedGeneration == activeTurnGeneration }
+    /// When that stop was said, or done by the hand. What is said after it is a new request.
+    public var stoppedAt: Date? { wasStopped ? lastInterruption : nil }
 
     /// A request runs (read by tests).
     var hasTurn: Bool { activeTurnTask != nil }
@@ -1594,11 +1601,15 @@ public actor SessionCoordinator {
 
     /// Whether `text` is said to that question. Once it is over, only another answer is: a second yes is no request.
     public func isSaid(_ text: String, to question: UUID) -> Bool {
-        if isUnanswered(question) { return true }
+        isUnanswered(question) || answers(text, to: question)
+    }
+
+    /// Whether `text` says something to that question, and is no other request.
+    public func answers(_ text: String, to question: UUID) -> Bool {
         guard let pending = pendingConfirmation, pending.id == question else {
             return ConfirmationMatcher.isAnswer(text, to: endedQuestion?.id == question ? endedQuestion?.act : nil)
         }
-        return pending.act?.isRefused(by: text) == true || classify(text, to: pending) != .bargeIn
+        return pending.act?.isCorrected(by: text) == true || pending.act?.isRefused(by: text) == true || classify(text, to: pending) != .bargeIn
     }
 
     /// Whether `text` can only be an answer to that question.
@@ -1973,7 +1984,8 @@ public actor SessionCoordinator {
             openQuestion = nil
             await dependencies.eventBus.publish(.transcript(transcript))
             if isInterruptibleState || activeTurnTask != nil {
-                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true)
+                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true,
+                                saidAt: transcript.updatedAt)
             } else if state == .idle {
                 await endRequestWithNothingToDo()
             }
@@ -2123,7 +2135,8 @@ public actor SessionCoordinator {
             (openQuestion, skippedOpenQuestion) = (nil, nil)
             await dependencies.eventBus.publish(.transcript(transcript))
             if isInterruptibleState || activeTurnTask != nil {
-                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true)
+                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true,
+                                saidAt: transcript.updatedAt)
             } else if state == .idle {
                 await endRequestWithNothingToDo()
             }

@@ -1,0 +1,394 @@
+import Foundation
+import Testing
+import VersaillesCore
+import VersaillesPlatform
+import VersaillesRuntime
+import VersaillesTestSupport
+@testable import VersaillesWindows
+
+/// Hears what the test says, already in words.
+private actor Spoken: WindowsRequestVoice {
+    nonisolated let events: AsyncStream<VoiceEvent>
+    private let heard: AsyncStream<VoiceEvent>.Continuation
+    nonisolated let errors = AsyncStream<VersaillesError> { _ in }
+
+    init() { (events, heard) = AsyncStream.makeStream(of: VoiceEvent.self) }
+    func startListening(locale: String, format: AudioFormat) async throws {}
+    func stopListening() async {}
+    func speak(_ text: String, voice: String?, locale: String) async throws {}
+    func stopSpeaking() async {}
+    func setManualEndpointing(_ manual: Bool) async {}
+    func finishUtterance() async {}
+    /// `partial`: with a pause after it, and the end still to come.
+    nonisolated func say(_ text: String, partial: Bool = false) {
+        let now = Date()
+        heard.yield(.transcript(Transcript(id: UUID(), text: text, isFinal: !partial, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                           providerID: "teste", endsSegment: partial)))
+        if !partial { heard.yield(.endpointReached) }
+    }
+}
+
+/// Each request is one step. Held requests wait on a signal until let go or cancelled.
+private actor Requests: TurnRouter {
+    private(set) var asked: [String] = []
+    /// The ones that were not stopped here.
+    private(set) var done: [String] = []
+    private var held: Set<String> = []
+    private var gates: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var askedWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var doneWaiters: [(request: String, continuation: CheckedContinuation<Void, Never>)] = []
+
+    func hold(_ request: String) { held.insert(request) }
+
+    func letGo(_ request: String) {
+        held.remove(request)
+        let waiting = gates.removeValue(forKey: request) ?? []
+        for continuation in waiting { continuation.resume() }
+    }
+
+    func waitUntilAsked(count: Int) async {
+        guard asked.count < count else { return }
+        await withCheckedContinuation { askedWaiters.append((count, $0)) }
+    }
+
+    func waitUntilDone(_ request: String) async {
+        guard !done.contains(request) else { return }
+        await withCheckedContinuation { doneWaiters.append((request, $0)) }
+    }
+
+    func route(transcript: Transcript, context: RoutingContext) async throws -> TurnRoute {
+        let text = transcript.text
+        asked.append(text)
+        let readyAsked = askedWaiters.filter { asked.count >= $0.count }
+        askedWaiters.removeAll { asked.count >= $0.count }
+        for waiter in readyAsked { waiter.continuation.resume() }
+
+        if held.contains(text) {
+            try await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    guard held.contains(text) else {
+                        continuation.resume()
+                        return
+                    }
+                    gates[text, default: []].append(continuation)
+                }
+                try Task.checkCancellation()
+            } onCancel: {
+                Task { await self.letGo(text) }
+            }
+        }
+        try Task.checkCancellation()
+        done.append(text)
+        let readyDone = doneWaiters.filter { $0.request == text }
+        doneWaiters.removeAll { $0.request == text }
+        for waiter in readyDone { waiter.continuation.resume() }
+        let action: Action = text == WindowsRequestsInLineTests.asking ? .openApplication(name: "Notas") : .wait(milliseconds: 1)
+        return .local(steps: [ActionStep(id: UUID(), action: action, origin: .fastPath)])
+    }
+}
+
+/// Opening a program asks. Nothing else does.
+private struct AsksToOpen: StepGate {
+    func evaluate(step: ActionStep, context: StepGateContext) async -> StepGateDecision {
+        guard case .openApplication = step.action else { return .allow }
+        return .confirm(
+            request: ConfirmationRequest(id: UUID(), summary: "Abrir?", risk: .medium, step: step, expiresAt: Date().addingTimeInterval(3600)),
+            evaluation: SafetyEvaluation(verdict: .confirm, risk: .medium, reasons: [], summary: "Abrir?", requiresPhysicalConfirmation: false,
+                                         voiceConfirmationAllowed: true, sessionRememberAllowed: false, voiceApproval: .alone))
+    }
+}
+
+private actor Steps: StepExecutor {
+    private(set) var opened = 0
+    func executeStep(_ step: ActionStep, approvedTarget: ScreenElement?) async -> ActionExecutionResult {
+        if case .openApplication = step.action { opened += 1 }
+        return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+    }
+    func resetInterruptState() async {}
+    nonisolated func stopMonitoring() {}
+}
+
+private struct Desktop: Observer {
+    func currentObservation() async throws -> ObservationUpdate {
+        ObservationUpdate(snapshot: AccessibilitySnapshot(app: AppRef(name: "Explorer", pid: 10), elements: [], capturedAt: Date()))
+    }
+    func reobserve(after action: Action) async throws -> ObservationUpdate { try await currentObservation() }
+}
+
+/// Signals when a confirmation or a pill state is shown. Buttons are pressed by nobody.
+private actor Silent: Overlay {
+    private var askedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var shownWaiters: [CheckedContinuation<Void, Never>] = []
+    private var holdNextShow: CheckedContinuation<Void, Never>?
+    private var shouldHoldShow = false
+    private(set) var isAsking = false
+
+    func holdShow() { shouldHoldShow = true }
+
+    func letShowGo() {
+        shouldHoldShow = false
+        holdNextShow?.resume()
+        holdNextShow = nil
+    }
+
+    func waitUntilShown() async {
+        guard holdNextShow == nil else { return }
+        await withCheckedContinuation { shownWaiters.append($0) }
+    }
+
+    func waitUntilAsking() async {
+        guard !isAsking else { return }
+        await withCheckedContinuation { askedWaiters.append($0) }
+    }
+
+    func show(state: AgentState, detail: String?) async {
+        guard shouldHoldShow else { return }
+        shouldHoldShow = false
+        await withCheckedContinuation { continuation in
+            holdNextShow = continuation
+            let waiting = shownWaiters
+            shownWaiters = []
+            for waiter in waiting { waiter.resume() }
+        }
+    }
+    func highlight(_ rect: Rect, style: HighlightStyle) async {}
+    func showPointerIntent(at point: Point) async {}
+    func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
+        isAsking = true
+        let waiting = askedWaiters
+        askedWaiters = []
+        for waiter in waiting { waiter.resume() }
+        for await _ in AsyncStream<Void>(Void.self, { _ in }) {}
+        return false
+    }
+    func hide() async {}
+}
+
+/// Requests of an open conversation, each one said whole while the ones before it still run. The microphone only gives the words.
+@Suite("Requests of a conversation, in line", .timeLimit(.minutes(5)))
+struct WindowsRequestsInLineTests {
+    static let asking = "abre o bloco de notas"
+    private static let first = "abre a pintura", second = "abre a calculadora", third = "abre as fotos", last = "abre o relógio"
+
+    private struct Bench {
+        let requests = Requests(), steps = Steps(), microphone = Spoken(), overlay = Silent()
+        let voice: CalledVoiceIO, session: SessionCoordinator, live: WindowsLiveSpeech
+        private let hearing: Task<Void, Never>
+
+        /// `keepsTheMicrophone`: at a stop in words, as with the conversation open. Without it the stop closes it.
+        init(keepsTheMicrophone: Bool = true) async {
+            let voice = CalledVoiceIO(microphone)
+            let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
+            let session = SessionCoordinator(
+                dependencies: .init(router: requests, gate: AsksToOpen(), executor: steps, observer: Desktop(), voice: voice, overlay: overlay,
+                                    journal: ActionJournal(), eventBus: EventBus(), userActivity: activity,
+                                    keepsMicrophoneOnVoiceStop: { keepsTheMicrophone }),
+                configuration: .init(confirmationTimeout: .seconds(3600), silentMode: true), system: .windows)
+            live = await WindowsLiveSpeech(over: voice, session: session, pill: overlay, grammar: { (FastPathEngine(), nil, nil) },
+                                           isRequest: { _, _ in true }, frontmostApplication: { nil }, tell: { _ in })
+            voice.live = live
+            voice.answers(.init(pending: { await session.pendingQuestion }, isAnswer: { await session.isAnswer($0) }))
+            // What the app does with each of them (`WindowsSessionAssembly.hear`).
+            hearing = Task { [events = voice.events] in
+                for await event in events {
+                    guard case let .transcript(words) = event, words.isFinal else {
+                        await session.handleVoiceEvent(event)
+                        continue
+                    }
+                    if voice.wasTaken(words) {
+                        // It runs in the queue.
+                    } else if let question = voice.question(of: words) {
+                        await session.handleAnswer(words, to: question)
+                    } else {
+                        await session.handleVoiceEvent(event)
+                    }
+                    await voice.live?.handedOver()
+                }
+            }
+            (self.voice, self.session) = (voice, session)
+            await session.start(monitorVoice: false)
+            await listens()
+        }
+
+        func listens() async {
+            voice.press(conversation: true)
+            await session.beginListening()
+        }
+
+        /// So many wait for the one that runs.
+        func inLine(_ count: Int) async {
+            await pollWhile { await waiting < count }
+        }
+        /// The next one is out of the line already while it waits for the session.
+        @MainActor private var waiting: Int { live.live.queue.count + (live.live.queueTask == nil || live.live.isTurnRunning ? 0 : 1) }
+
+        func isQuiet() async { await pollWhile { await live.live.queueTask != nil } }
+
+        /// `request` was done, and nothing is left.
+        func ends(with request: String) async -> [String] {
+            await requests.waitUntilDone(request)
+            await isQuiet()
+            return await requests.done
+        }
+
+        func end() async {
+            hearing.cancel()
+            await session.stop()
+        }
+    }
+
+    /// The first one runs, and `others` wait for it.
+    private func busy(with first: String = first, _ others: [String] = [second, third]) async -> Bench {
+        let bench = await Bench()
+        await bench.requests.hold(first)
+        bench.microphone.say(first)
+        await bench.requests.waitUntilAsked(count: 1)
+        for (count, words) in others.enumerated() {
+            bench.microphone.say(words)
+            await bench.inLine(count + 1)
+        }
+        return bench
+    }
+
+    /// Whoever says it wants everything quiet. What is said after it is a new request.
+    @Test(arguments: ["para", "pare", "cancela isso", "stop"], [false, true])
+    func aStopIsForAllThatWaits(stop: String, afterAPause: Bool) async {
+        let bench = await busy()
+        if afterAPause { bench.microphone.say(stop, partial: true) }
+        bench.microphone.say(stop)
+        await pollWhile { await !bench.session.wasStopped }
+        await bench.isQuiet()
+        bench.microphone.say(Self.last)
+        #expect(await bench.ends(with: Self.last) == [Self.last])
+        await bench.end()
+    }
+
+    /// With no time in between: what was stopped still ends, and the session may not even know of the stop yet.
+    @Test(arguments: ["para", "cancela isso", "the hand"]) func whatIsSaidRightAfterAStopIsANewRequest(stop: String) async {
+        let bench = await busy()
+        if stop == "the hand" {
+            await bench.session.interrupt(source: .ui, keepsMicrophone: true)
+        } else {
+            bench.microphone.say(stop)
+        }
+        bench.microphone.say(Self.last)
+        #expect(await bench.ends(with: Self.last) == [Self.last])
+        await bench.end()
+    }
+
+    /// The stop goes to the session as any other words: what runs was typed, and the line knows nothing of it.
+    @Test("nor is what is said after a stop of what was typed", arguments: ["pare já entendi", "cancela isso"], [true, false])
+    func theStopOfWhatWasTyped(stop: String, keepsTheMicrophone: Bool) async {
+        let bench = await Bench(keepsTheMicrophone: keepsTheMicrophone)
+        await bench.requests.hold(Self.first)
+        let now = Date()
+        await bench.session.handleTranscript(Transcript(id: UUID(), text: Self.first, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                        providerID: "teste", origin: .typed))
+        await bench.requests.waitUntilAsked(count: 1)
+        bench.microphone.say(stop)
+        bench.microphone.say(Self.last)
+        #expect(await bench.ends(with: Self.last) == [Self.last])
+        await bench.end()
+    }
+
+    @Test func aStopByTheHandIsForAllToo() async {
+        let bench = await busy()
+        await bench.session.interrupt(source: .ui)
+        await bench.isQuiet()
+        await bench.listens()
+        bench.microphone.say(Self.last)
+        #expect(await bench.ends(with: Self.last) == [Self.last])
+        await bench.end()
+    }
+
+    /// Between two queued requests the session is idle: stopping by hand still clears what waits in line.
+    @Test func aStopByTheHandBetweenRequestsEmptiesTheLine() async throws {
+        let overlay = Silent()
+        let assembly = WindowsSessionAssembly(
+            overlay: overlay,
+            secrets: InMemorySecretStore(),
+            configurationStore: ConfigurationStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+            microphone: WindowsAudioInput(device: FakeWindowsMicrophone().opened), voicesFolder: folderWithNoVoices())
+        let requests = Requests()
+        var hooks = WindowsSessionAssembly.TestHooks()
+        hooks.router = requests
+        assembly.use(hooks)
+        await assembly.start()
+        await assembly.ensureSession()
+        let live = try #require(assembly.voiceState.called?.live)
+        let session = try #require(assembly.currentSession())
+        let now = Date()
+        await overlay.holdShow()
+        await live.opened(runsEarly: true, held: false)
+        _ = await live.takes(Transcript(id: UUID(), text: "abre", isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                        providerID: "teste"), soundPlaying: false, saidTo: nil)
+        await MainActor.run {
+            live.live.enqueue([LiveSpeechRequest(kind: .finalTurn(Transcript(id: UUID(), text: Self.second, isFinal: true, locale: "pt-BR",
+                                                                             startedAt: now, updatedAt: now, providerID: "teste")),
+                                                 detail: Self.second, clause: .other)])
+        }
+        await overlay.waitUntilShown()
+        #expect(await session.state == .idle)
+        await assembly.interrupt()
+        await overlay.letShowGo()
+        await live.live.queueTask?.value
+        #expect(await requests.asked.isEmpty)
+        await assembly.stop()
+    }
+
+    /// The first one asks, the second waited since before it, and the third is said over the question.
+    @Test("a request said over a question goes behind the one that waits already, and the answer is still for the question", arguments: [("confirmar", 1), ("não", 0)])
+    func theOrderOverAQuestion(answer: String, opened: Int) async {
+        let bench = await busy(with: Self.asking, [Self.second])
+        await bench.requests.letGo(Self.asking)
+        await bench.overlay.waitUntilAsking()
+        bench.microphone.say(Self.third)
+        await bench.inLine(2)
+        #expect(await bench.session.hasPendingConfirmation)
+        bench.microphone.say(answer)
+        #expect(await bench.ends(with: Self.third) == [Self.asking, Self.second, Self.third])
+        #expect(await bench.requests.asked == [Self.asking, Self.second, Self.third], "the answer is no request")
+        #expect(await bench.steps.opened == opened)
+        await bench.end()
+    }
+
+    @Test func withNobodyWaitingItTakesThePlaceOfTheQuestion() async {
+        let bench = await busy(with: Self.asking, [])
+        await bench.requests.letGo(Self.asking)
+        await bench.overlay.waitUntilAsking()
+        bench.microphone.say(Self.third)
+        #expect(await bench.ends(with: Self.third) == [Self.asking, Self.third])
+        #expect(await bench.steps.opened == 0)
+        await bench.end()
+    }
+
+    @Test func openingTheMicrophoneAgainKeepsWhatWaits() async {
+        let bench = await busy([Self.second])
+        await bench.live.opened(runsEarly: true, held: false)
+        await bench.requests.letGo(Self.first)
+        #expect(await bench.ends(with: Self.second) == [Self.first, Self.second])
+        await bench.end()
+    }
+
+    /// Closed by the person, nothing more is wanted. Closed because nobody spoke, what was asked still is.
+    @Test(arguments: [false, true])
+    func theBarCloses(byItself: Bool) async {
+        let bench = await busy([Self.second])
+        await bench.live.leave(byItself: byItself)
+        await bench.requests.letGo(Self.first)
+        #expect(await bench.ends(with: byItself ? Self.second : Self.first) == (byItself ? [Self.first, Self.second] : [Self.first]))
+        await bench.end()
+    }
+
+    /// "Para de seguir a Ana Luz" stops only that follow request; what waited behind it still runs.
+    @Test func unfollowingLeavesWhatFollows() async {
+        let bench = await busy(with: Self.first, ["Segue a Ana Luz.", Self.last])
+        await bench.requests.hold("Segue a Ana Luz.")
+        await bench.requests.letGo(Self.first)
+        await bench.requests.waitUntilAsked(count: 2)
+        bench.microphone.say("Para de seguir a Ana Luz.")
+        #expect(await bench.ends(with: Self.last) == [Self.first, Self.last])
+        #expect(await bench.requests.asked == [Self.first, "Segue a Ana Luz.", Self.last])
+        await bench.end()
+    }
+}
