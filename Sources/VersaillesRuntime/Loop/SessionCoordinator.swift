@@ -743,12 +743,14 @@ public actor SessionCoordinator {
     private var turnOpenedWhileSpeaking: AppRef?
     /// The local steps this turn did.
     private var turnLocalSteps: [Action] = []
+    /// The single program this turn's completed steps acted in, whether local or planned.
+    private var turnProgram = TurnProgram()
     /// Successful actions of this request, including those before the planner. Waits only spend the step budget.
     private var turnActionsDone = 0
 
     /// What a turn did, for the session that goes on with it (`Transcript.continuesLastAction`): on the Mac each call has its own.
     public struct TurnDone: Sendable {
-        fileprivate var steps: [Action], baseline: UUID?, opening: Opening?
+        fileprivate var steps: [Action], baseline: UUID?, opening: Opening?, program: TurnProgram
         fileprivate var asked: [ItemAct?]
         fileprivate var goBack: @Sendable () async -> Bool
         fileprivate var ways: WaysBack
@@ -770,7 +772,7 @@ public actor SessionCoordinator {
         }
     }
     public var lastTurnDid: TurnDone {
-        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, asked: turnAsked, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
+        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, program: turnProgram, asked: turnAsked, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
             let isBack = await ways.takeBack(with: dependencies)
             diagnostics?("taken back at a pause=\(isBack)")
             return isBack
@@ -789,7 +791,7 @@ public actor SessionCoordinator {
         return ways
     }
     /// The next request is the rest of the sentence whose beginning `turn` did.
-    public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline, openingBefore) = (turn.steps, turn.baseline, turn.opening) }
+    public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline, openingBefore, turnProgram) = (turn.steps, turn.baseline, turn.opening, turn.program) }
 
     /// An application that a request brought, and what was there before it.
     fileprivate struct Opening {
@@ -3462,6 +3464,7 @@ public actor SessionCoordinator {
             turnJournalBaseline = await dependencies.journal.entries().last?.id
             turnStepsDoneWhileSpeaking = []
             turnLocalSteps = []
+            turnProgram = TurnProgram()
             turnWaysBack = WaysBack(turn: transcript.id, recent: dependencies.recentRequest.moment)
             turnAsked = []
             turnWasOnMoney = false
@@ -3518,6 +3521,8 @@ public actor SessionCoordinator {
             readRequest(as: transcript, generation: generation)
             preparedRoute = nil
             await dependencies.router.cancelSpeculation()
+        } else if !isUnaddressed, !transcript.continuesLastAction {
+            dependencies.recentRequest.note(program: nil, at: timeSource.now())
         }
 
         let isANewRequest = createdItemApplication == nil && turnConversation == nil && whichOne == nil && !transcript.continuesLastAction && !isUnaddressed
@@ -3981,7 +3986,7 @@ public actor SessionCoordinator {
         turnSawItStarted = false
         turnAwaitsItsBar = false
         turnSkip = nil
-        if pausesPlayer { dependencies.recentRequest.pause.spend() }
+        if pausesPlayer { dependencies.recentRequest.pause.invalidateAttempt() }
         noteWhatIsAsked(continuedQuestion == nil && !pausesPlayer ? transcript : nil)
         turnEarlier = whatCameBefore(transcript)
         turnTexts = turnEarlier.compactMap(\.text)
@@ -4372,6 +4377,13 @@ public actor SessionCoordinator {
         routingContext.pictureCheck = pictureCheck(for: pictured)
         if PlayerControls.playsOrPauses(transcript) {
             routingContext.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
+            if routingContext.audioPlaying == true {
+                if await dependencies.players?.openPlayer() == .playing {
+                    routingContext.otherAppMayPlay = true
+                } else if let open = await openPrograms() {
+                    routingContext.otherAppMayPlay = open.contains { $0 != observation.snapshot.app.pid }
+                }
+            }
         }
         if FastPathEngine().saysResumeAlone(transcript) {
             routingContext.openPlayer = await openPlayer()
@@ -6720,13 +6732,40 @@ public actor SessionCoordinator {
                             shouldReplan = true
                             return .goesOn
                         }
-                        if step.origin == .planner, !keptStepIDs.contains(step.id), RepeatedStepGuard.refuses(
-                            step.action, scene: scene(of: step.action, on: currentObservation),
-                            focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
-                            request: transcript.text
-                        ) || ends.repeats(step.action, scene: scene(of: step.action, on: currentObservation),
-                                          element: Self.elementReferences(in: step.action).first,
-                                          focusTakesText: focusTakesText, after: worked, round: iteration) {
+                        let currentScene = step.origin == .planner ? scene(of: step.action, on: currentObservation) : StepScene()
+                        let guardRefusal: RepeatedStepGuard.Refusal?
+                        let repeatsEnd: Bool
+                        if step.origin == .planner, !keptStepIDs.contains(step.id) {
+                            let snapshot = currentObservation?.snapshot
+                            var cachedTarget: ScreenElement??
+                            func guardTarget() -> ScreenElement? {
+                                if let cachedTarget { return cachedTarget }
+                                let found: ScreenElement? = switch step.action {
+                                case let .typeText(_, .element(id)?): snapshot?.elements.first { $0.id == id }
+                                case .typeText: implicitFocusedElement(for: step.action, observation: currentObservation)
+                                default: nil
+                                }
+                                cachedTarget = found
+                                return found
+                            }
+                            guardRefusal = RepeatedStepGuard.refusal(
+                                step.action, scene: currentScene,
+                                focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
+                                request: transcript.text,
+                                fieldValue: guardTarget()?.value,
+                                fieldShowsError: RepeatedStepGuard.screenShowsError(snapshot),
+                                isSearchOrAddressBar: RepeatedStepGuard.isSearchOrAddressBar(
+                                    target: guardTarget(), in: snapshot, on: system)
+                            )
+                            repeatsEnd = guardRefusal == nil && ends.repeats(
+                                step.action, scene: currentScene,
+                                element: Self.elementReferences(in: step.action).first,
+                                focusTakesText: focusTakesText, after: worked, round: iteration)
+                        } else {
+                            guardRefusal = nil
+                            repeatsEnd = false
+                        }
+                        if guardRefusal != nil || repeatsEnd {
                             // Never run and never in the journal: the history already has the step, as done.
                             let verb = LoopDiagnostics.verb(of: step.action)
                             if repeatRefused {
@@ -6737,9 +6776,10 @@ public actor SessionCoordinator {
                                 return .goesOn
                             }
                             repeatRefused = true
-                            diagnose("step refused action=\(verb) reason=repeated; one new round")
+                            let differentValue = guardRefusal == .differentValue
+                            diagnose("step refused action=\(verb) reason=\(differentValue ? "differentValue" : "repeated"); one new round")
                             pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
-                                pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text)
+                                pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text, differentValue: differentValue)
                             )
                             shouldReplan = true
                             return .goesOn
@@ -8129,6 +8169,15 @@ public actor SessionCoordinator {
         if let refusal = await ensureOpenedApplicationInFront(before: step, generation: generation) {
             return refusal
         }
+        if let expected = step.expectedApplication,
+           !Self.sameApplication(currentObservation?.metadata?.focusedApp ?? currentObservation?.snapshot.app, expected) {
+            let reason = "\(expected.name) left the front before closing"
+            let outcome: ActionOutcome = .failed(reason: reason)
+            await dependencies.journal.record(step: step, outcome: outcome, duration: .zero, effectApplied: false)
+            await dependencies.eventBus.publish(.stepFinished(step, outcome))
+            diagnose("step refused action=\(LoopDiagnostics.verb(of: step.action)) origin=fastPath reason=expectedAppLeftFront")
+            return .failure(reason: reason, userMessage: SpokenMessages.openedApplicationNotInFront(expected.name), refused: true)
+        }
 
         // 1. Validate action and @eN references against the current snapshot.
         do {
@@ -8317,6 +8366,14 @@ public actor SessionCoordinator {
             return .failure(reason: ExistingTextProtection.lossReason, userMessage: SpokenMessages.newTextLeftSomeOut(), refused: true)
         }
 
+        // 1b'''. A short numeric value in a one-line non-search, non-code/phone field replaces the existing one.
+        if !step.replacesFieldText, step.textPlacement == nil, case let .typeText(text, _) = step.action,
+           let field = resolvedElement,
+           ActionExecutor.replacesShortNumericValue(text: text, in: field),
+           !ActionExecutor.requestAsksToAppend(currentRequestText, value: text, to: field.value) {
+            step.replacesFieldText = true
+        }
+
         // 1b''. The Return after a field of a bar is for that field, and none of the model's takes the place of what is selected in a text.
         if await returnFallsInTheText(step, focused: resolvedElement) {
             guard activeTurnGeneration == generation else { return .stopTurnInterrupted }
@@ -8417,7 +8474,8 @@ public actor SessionCoordinator {
                 .map { ListItemName.named($0, in: currentObservation?.snapshot) },
             screenTextInPrompt: screenTextInPrompt,
             pointHits: pointHits,
-            dragStart: endpointHits.first??.id
+            dragStart: endpointHits.first??.id,
+            dragDestination: DragByReference.destination(approved: approvedDropTarget, named: dragged[1], in: currentObservation?.snapshot)
         )
         let isAnItem = step.rationale == ItemDeletion.rationale
         if isAnItem, let turnChosenName, gateContext.again?.selectedItems == nil {
@@ -8845,13 +8903,13 @@ public actor SessionCoordinator {
         var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
             await dependencies.executor.executeLastStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
-                approvedApplication: gateContext.focusedApp, openURLWith: urlApplication(for: step),
+                approvedApplication: step.expectedApplication ?? gateContext.focusedApp, openURLWith: urlApplication(for: step),
                 scrollPoint: scroll?.point
             )
         } else {
             await dependencies.executor.executeStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
-                approvedApplication: gateContext.focusedApp, openURLWith: urlApplication(for: step),
+                approvedApplication: step.expectedApplication ?? gateContext.focusedApp, openURLWith: urlApplication(for: step),
                 scrollPoint: scroll?.point
             )
         }
@@ -8890,6 +8948,16 @@ public actor SessionCoordinator {
         if case .wait = step.action {} else {
             lastStepOpened = executionResult.openedApplication
             if executionResult.outcome == .success, activeTurnGeneration == generation { turnActionsDone += 1 }
+            if activeTurnGeneration == generation, executionResult.outcome == .success || executionResult.effectApplied {
+                turnProgram.record(
+                    step.action,
+                    resultApp: executionResult.openedApplication,
+                    front: gateContext.focusedApp ?? observationBefore?.metadata?.focusedApp ?? observationBefore?.snapshot.app,
+                    element: resolvedElement,
+                    system: system,
+                    closesTab: step.rationale == TabCommands.closeRationale || TurnProgram.isTabCloseRequest(currentRequestText)
+                )
+            }
         }
         executedSteps += 1
         noteTurnLocalProgress(step: step, result: executionResult, frontApplication: gateContext.focusedApp)
@@ -9191,7 +9259,13 @@ public actor SessionCoordinator {
         case .some: false
         case nil: request.map { PlaybackRequest.asks($0.text, opened: []) } ?? false
         }
-        if turnIsMedia, request.map(FastPathEngine().saysResumeAlone) != true { dependencies.recentRequest.pause.spend() }
+        if turnIsMedia, request.map(FastPathEngine().saysResumeAlone) != true {
+            if turnIntent == .media(.pause) {
+                dependencies.recentRequest.pause.invalidateAttempt()
+            } else {
+                dependencies.recentRequest.pause.spend()
+            }
+        }
         turnFollowUpLine = decision.flatMap { FollowUpRequest.line(of: $0, saying: request?.text ?? "") }
     }
 
@@ -9850,7 +9924,8 @@ public actor SessionCoordinator {
         resolvedElement: ScreenElement?,
         screenTextInPrompt: Bool,
         pointHits: [ObservedHit] = [],
-        dragStart: ElementID? = nil
+        dragStart: ElementID? = nil,
+        dragDestination: ScreenElement? = nil
     ) async -> StepGateContext {
         let observation = currentObservation
         let snapshot = observation?.snapshot
@@ -9932,12 +10007,16 @@ public actor SessionCoordinator {
         context.frontApplicationWasCopiedFromByThisRequest = turnCopiedIn.map { Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0) } ?? false
         if case .press = step.action, let front = (metadata?.focusedApp ?? snapshot?.app)?.bundleID, let applicationResolver,
            let name = ConfirmationCategoryPolicy.nameToClose(in: currentRequestText) {
-            context.frontApplicationWasNamedToClose = name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
+            let appWords: Set<String> = ["app", "aplicativo", "programa", "application", "program"]
+            context.frontApplicationWasNamedToClose =
+                name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
+                : appWords.contains(name) ? !KnownApplications.isFileManager(front)
                 : CommandGrammar(appResolver: applicationResolver, system: system).applicationSaidToClose(name)?.bundleID
                     .caseInsensitiveCompare(front) == .orderedSame
         }
         if case .drag = step.action {
             context.dragStartElementID = dragStart
+            context.dragDestination = dragDestination
             context.screens = await dependencies.executor.pointerSurroundings().screens
         }
         context.linkAddress = enrichment?.linkAddress
@@ -10850,6 +10929,7 @@ public actor SessionCoordinator {
         guard system == .mac, let front, let keys = WindowRequest.placement(of: front, transcript.text, applications: applicationResolver, on: system) else { return }
         turnActionsDone += 1
         turnLocalSteps.append(.press(keys))
+        turnProgram.recordPlacement(in: front)
         turnWaysBack.leavesAWindowPlaced = true
     }
 
@@ -11760,22 +11840,12 @@ public actor SessionCoordinator {
             opened: opening.map { .init(app: $0.app, launchedSince: $0.launchedSince, frontBefore: $0.frontBefore) }, at: timeSource.now())
     }
 
-    /// What "fecha ele" may be of, said next: the one program this request opened, or whose window it placed, when that is all it did.
+    /// What "fecha ele" may be of, said next: the one program every completed step of this turn happened in,
+    /// when nothing inside it was opened or created.
     private func keepProgram(generation: UInt64) {
         guard activeTurnGeneration == generation else { return }
-        var opened = 0
-        // A step of the model counts as done and is none of the local ones: after it, "ele" may be of what it did.
-        let isOnlyThat = !turnLocalSteps.isEmpty && turnActionsDone <= turnLocalSteps.count
-            && turnLocalSteps.allSatisfy { action in
-                switch action {
-                case .openApplication: opened += 1; return true
-                case let .press(keys): return WindowPlace(keys) != nil
-                default: return false
-                }
-            }
-        // A window placed is the one that was in front when the request began: the screen after the key may not be read yet.
-        let app = opened == 0 ? turnFrontBefore : turnOpenedApplication
-        dependencies.recentRequest.note(program: isOnlyThat && opened < 2 ? app : nil, at: timeSource.now())
+        let program = turnCreatedItemApplication == nil && turnItem == nil && turnRequestedNewItem == nil ? turnProgram.single : nil
+        dependencies.recentRequest.note(program: program, at: timeSource.now())
     }
 
     /// "Agora fecha ele", with the program of the request before still in front and nothing open over it: "fecha o <programa>", which is read, and

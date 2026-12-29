@@ -2,29 +2,37 @@ name: Recover an unclaimed runner
 on:
   workflow_run:
     workflows: [CI Mac, CI Linux, CI Linux imports]
-    types: [requested]
+    types: [requested, completed]
 
-# This runs from main. Never check out a pull request with the token that can rerun jobs.
+# Runs from main without checking out code. Only read annotations to identify an unassigned hosted Mac.
 permissions:
   actions: write
+  checks: read
 
 jobs:
   recover:
     if: >-
-      github.event.workflow_run.run_attempt == 1 &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.event == 'pull_request' ||
-       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) &&
+      ((github.event.action == 'requested' && github.event.workflow_run.run_attempt == 1) ||
+       (github.event.action == 'completed' && github.event.workflow_run.name == 'CI Mac' &&
+        github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt < 5))
+    concurrency:
+      group: recover-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      ACTION: ${{ github.event.action }}
       WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       EVENT: ${{ github.event.workflow_run.event }}
     steps:
-      - name: Rerun only an unclaimed job on GitHub
+      - name: Retry only work that never got a machine
         shell: bash
         run: |
           api="repos/$GITHUB_REPOSITORY/actions"
@@ -57,30 +65,76 @@ jobs:
             done
             echo "$last"
           }
-          # A runner assignment or even one step is enough to make the result final.
+          # A runner assignment or even one step rules out retrying the entire matrix.
           job() {
-            gh api "$run/attempts/1/jobs" | jq -er '
-              if .total_count == 0 then "waiting"
-              elif .total_count != 1 then "stop"
-              else .jobs[0] |
-                if (.runner_id // 0) != 0 or (.runner_name // "") != "" or (.steps | length) > 0 then "stop"
-                elif (.labels | any(. == "offstage-macos-gui" or startswith("instabox-"))) then
-                  if .status == "completed" then .conclusion
-                  elif .status != "queued" then "stop"
-                  else (.created_at | fromdateiso8601) as $created |
-                    if now < $created + 600 then "waiting"
-                    elif (.labels | index("offstage-macos-gui")) and now < $created + 2400
-                      then "mac:" + (($created + 2400) | tostring)
-                    else "expired" end
-                  end
-                else "stop" end
-              end'
+            local state
+            state=$(gh api "$run/attempts/$ATTEMPT/jobs?per_page=100" | jq -er '
+              def started: (.runner_id // 0) != 0 or (.runner_name // "") != "" or (.steps | length) > 0 or .status == "in_progress";
+              def mac: (.labels // []) | index("offstage-macos-gui") != null;
+              def external: mac or ((.labels // []) | any(startswith("instabox-")));
+              def refused: .status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out");
+              if .total_count != (.jobs | length) then "incomplete"
+              elif .total_count == 0 then "waiting"
+              elif all(.jobs[]; started) then "stop"
+              elif any(.jobs[]; started) then "partial"
+              elif .total_count == 1 and .jobs[0].conclusion == "cancelled" and
+                   (.jobs[0].labels | index("xcode-27")) then "hosted:" + (.jobs[0].id | tostring)
+              elif any(.jobs[]; external | not) then "stop"
+              elif all(.jobs[]; refused) then "refused"
+              elif all(.jobs[]; refused or .conclusion == "cancelled") then "cancelled"
+              elif any(.jobs[]; .status != "queued" and (refused | not)) then "stop"
+              elif any(.jobs[]; refused) then "expired"
+              else (.jobs | map(.created_at | fromdateiso8601) | min) as $created |
+                if now < $created + 600 then "waiting"
+                elif any(.jobs[]; mac) and now < $created + 2400 then "mac:" + (($created + 2400) | tostring)
+                else "expired" end
+              end') || return 1
+            case "$state" in
+              partial) echo "::warning::Part of run $RUN started. Leaving the matrix alone." >&2 ;;
+              incomplete) echo "::warning::Cannot verify every job in run $RUN. Leaving it alone." >&2 ;;
+            esac
+            echo "$state"
           }
+          # Check for a newer push, a manual rerun or a lost response before every write.
+          rerun() {
+            local expected=$1 delay newest current
+            for delay in 0 5 10; do
+              if (( delay )); then sleep "$delay"; fi
+              newest=$(latest) || continue
+              [[ $newest =~ ^[0-9]+:[0-9]+$ ]] || continue
+              [[ $newest == "$RUN:$((ATTEMPT + 1))" ]] && return 0
+              [[ $newest == "$RUN:$ATTEMPT" ]] || exit 0
+              current=$(job) || continue
+              [[ $current == "$expected" ]] || exit 0
+              if timeout 15s gh api -X POST "$run/rerun"; then return 0; fi
+            done
+            [[ $(latest) == "$RUN:$((ATTEMPT + 1))" ]] && return 0
+            echo "::error::Could not restart run $RUN after three tries. Check attempt $ATTEMPT and rerun it manually if still unclaimed."
+            exit 1
+          }
+          # Only the completion event owns a hosted cancellation. A manual cancellation has no such annotation.
+          if [[ $ACTION == completed ]]; then
+            state=$(job)
+            [[ $state == hosted:* && $ATTEMPT -lt 5 ]] || exit 0
+            messages=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/${state#hosted:}/annotations" --jq '.[].message')
+            [[ $messages == *"not acquired by Runner of type hosted"* ]] || exit 0
+            rerun "$state"
+            # GitHub does not send another requested event on rerun. Watch the third attempt ourselves.
+            [[ $ATTEMPT == 2 ]] || exit 0
+            ATTEMPT=3
+            for i in {1..20}; do
+              newest=$(latest) || newest=''
+              if [[ $newest == "$RUN:3" ]]; then break; fi
+              if [[ $newest =~ ^[0-9]+:[0-9]+$ && $newest != "$RUN:2" ]]; then exit 0; fi
+              sleep 3
+            done
+            [[ $newest == "$RUN:3" ]] || { echo "::error::Cannot confirm attempt 3 of run $RUN."; exit 1; }
+          fi
           while true; do
             status=$(job)
             case "$status" in
               waiting) sleep 30 ;;
-              failure|timed_out) break ;;
+              refused) break ;;
               mac:*|expired)
                 if [[ $status == mac:* ]]; then
                   deadline=${status#mac:}
@@ -94,18 +148,28 @@ jobs:
                   delay=$((next - $(date +%s)))
                   if (( delay > 0 )); then sleep "$delay"; continue; fi
                 fi
-                [[ $(latest) == "$RUN:1" ]] || exit 0
+                newest=$(latest)
+                [[ $newest == "$RUN:$ATTEMPT" ]] || exit 0
                 current=$(job)
                 [[ $current == "$status" || $current == expired ]] || exit 0
+                if (( SECONDS > 2520 )); then
+                  echo "::error::Too little time left to cancel and retry run $RUN safely."
+                  exit 1
+                fi
                 gh api -X POST "$run/cancel"
                 status=cancelled
                 break ;;
               *) exit 0 ;;
             esac
           done
-          while [[ $(gh api "$run" --jq .status) != completed ]]; do sleep 3; done
-          # A runner could have arrived while the cancellation was in flight.
-          [[ $(job) == "$status" ]] || exit 0
-          # A newer push or a manual rerun takes precedence. Reuse the same check and commit.
-          [[ $(latest) == "$RUN:1" ]] || exit 0
-          gh api -X POST "$run/rerun"
+          # Leave enough time for the retry even if cancellation or the API stalls.
+          until=$((SECONDS + 72))
+          while (( SECONDS < until )); do
+            if [[ $(timeout 10s gh api "$run" --jq .status) == completed ]]; then
+              rerun "$status"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Run $RUN did not finish cancelling. Check attempt $ATTEMPT before retrying."
+          exit 1
