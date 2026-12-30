@@ -177,6 +177,16 @@ struct VoicePageState {
     var micTestGeneration: UInt64 = 0
 }
 
+enum RussianVoice {
+    static let key = "Versailles.sileroVoice"
+    static let choices = [("baya", "Бая"), ("kseniya", "Ксения"), ("xenia", "Ксения · второй голос"),
+                          ("aidar", "Айдар"), ("eugene", "Евгений")]
+    static func selected(in defaults: UserDefaults) -> String {
+        let stored = defaults.string(forKey: key)
+        return choices.first(where: { $0.0 == stored })?.0 ?? "baya"
+    }
+}
+
 /// If the replies are only written, never spoken. The Mac's name and the Mac's beginning.
 enum SilentReplies {
     static let key = "Versailles.silent"
@@ -208,10 +218,19 @@ extension WindowsSettings {
         let on = value == "1"
         switch id {
         case "basalt.voice":
-            guard ConfiguredProvider.basaltSession, Self.basaltStyles.contains(value) else { return .quiet }
-            defaults.set(value, forKey: "Versailles.basaltVoice")
+            guard ConfiguredProvider.basaltSession, RussianVoice.choices.contains(where: { $0.0 == value }) else { return .quiet }
+            defaults.set(value, forKey: RussianVoice.key)
             defaults.synchronize()
             _ = outside.sessionPartsChanged()
+        case "basalt.preview":
+            let env = ProcessInfo.processInfo.environment
+            guard ConfiguredProvider.basaltSession, let port = UInt16(env["VERSAILLES_VOICE_PORT"] ?? ""),
+                  let token = env["VERSAILLES_VOICE_TOKEN"],
+                  let url = URL(string: "http://127.0.0.1:\(port)/preview") else { return .quiet }
+            let body = try? JSONEncoder().encode(["voice": RussianVoice.selected(in: defaults)])
+            _ = try? await transport.send(HTTPRequest(url: url, method: "POST",
+                headers: ["Authorization": "Bearer " + token, "Content-Type": "application/json"], body: body, timeout: .seconds(8)))
+            return .quiet
         case "speech.enabled": await changeSpeech(on: on)
         case "speech.model": await changeSpeech(model: value)
         case "tts.enabled": await changeSpeechReply(on: on)
@@ -561,30 +580,25 @@ extension WindowsSettings {
     }
 
     /// In the order of the Mac. What only this one has is at the end.
-    private static let basaltStyles = ["M1","M2","M3","M4","M5","F1","F2","F3","F4","F5"]
-
     private var russianVoicePage: [SettingsLine] {
+        let loaded = TinyRussianASR.shared != nil
         var rows: [SettingsLine] = [
             .page(.voice, title: "Голос"),
             .group("Распознавание русской речи"),
-            .note("Скажите «Джарвис, открой блокнот». Для паузы скажите «Джарвис, пауза» или нажмите F8. Для продолжения нажмите F8 или щёлкните по панели."),
-            .note("Запись обрабатывается на ноутбуке. Для быстрых команд рекомендуем Parakeet v3. После смены модели выключите и включите микрофон на панели.")
-        ]
-        rows += modelLines(hearing.phase, damaged: hearing.damaged)
-        rows += [
-            .row("Держать модель в памяти", "Ускоряет первую команду после перерыва."),
-            .toggle("voice.alwaysReady", VoiceModelResidency.keepVoiceModelLoaded(in: defaults), side: .left),
-            .group("Голосовые ответы на русском"),
-            .row("Голос Supertonic 3", "Синтез речи работает локально."),
-            .list("basalt.voice", value: defaults.string(forKey: "Versailles.basaltVoice") ?? "M2", width: 180,
-                  Self.basaltStyles.map { .init(value: $0, title: ($0.hasPrefix("M") ? "Мужской " : "Женский ") + String($0.suffix(1))) }),
+            .row("TinyASR · русский язык", "Речь обрабатывается на ноутбуке. Модель остаётся в памяти."),
+            .status(loaded ? .ok : .bad, loaded ? "Готово к работе" : "Не удалось загрузить TinyASR"),
+            .note("Скажите «Джарвис, открой блокнот». Для паузы скажите «Джарвис, пауза» или нажмите F8. Чтобы продолжить, нажмите F8 или щёлкните по панели."),
+            .group("Голосовые ответы"),
+            .row("Русский голос · Silero 5.5", "Синтез речи работает на ноутбуке."),
+            .list("basalt.voice", value: RussianVoice.selected(in: defaults), width: 260,
+                  RussianVoice.choices.map { .init(value: $0.0, title: $0.1) }),
+            .button("basalt.preview", "Прослушать пример"),
             .row("Отвечать только текстом", "Отключает озвучивание ответов."),
             .toggle("replies.silent", SilentReplies.isOn(in: defaults), side: .left),
             .group("Микрофон")
         ]
-        rows += noiseLines + personalWordsLines + microphoneTestLines
-        rows += [.row("Модели распознавания", "Parakeet v3 — NVIDIA и sherpa-onnx. Fluid Speech Pro — FluidVoice."),
-                 .button("voice.credit", "CC BY 4.0", .link)]
+        rows += noiseLines + microphoneTestLines
+        rows += [.note("Распознавание речи — TinyASR, определение речи — Silero VAD. Озвучка — Silero TTS.")]
         return rows
     }
 

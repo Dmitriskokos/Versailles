@@ -313,6 +313,10 @@ extension WindowsSessionAssembly {
     /// `waiting` is the same with nobody outside this computer, for what the person did not ask to be heard.
     private func localSpeechToText(reserve: (any SpeechToTextProvider)?) -> (request: any SpeechToTextProvider, waiting: any OnDeviceSpeechRecognizing)? {
         let onlyHere = stateLock.withLock { test.hearsOnThisComputer }
+        if let tiny = TinyRussianASR.shared {
+            let local = WindowsParakeetProvider(inference: tiny, reserve: nil)
+            return (local, local.onlyHere)
+        }
         guard let model = voiceModels.inUse, let engine = localEngine() else { return nil }
         let first = WindowsParakeetProvider(inference: engine, reserve: onlyHere ? nil : reserve), installed = voiceModels.models.filter(voiceModels.isInstalled)
         func pair(_ first: any SpeechToTextProvider) -> any SpeechToTextProvider {
@@ -326,7 +330,10 @@ extension WindowsSessionAssembly {
 
     /// Local-only recognizer for wake listening, "pare" and open conversation (V22b): never sends audio to the internet.
     func onDeviceSpeechToText(forWake: Bool = false) -> (any OnDeviceSpeechRecognizing)? {
-        localEngine().map {
+        if let tiny = TinyRussianASR.shared {
+            return WindowsOnDeviceParakeetProvider(inference: tiny, livePartials: !forWake)
+        }
+        return localEngine().map {
             forWake ? WindowsWakeRecognizer.onDeviceProvider(inference: $0) : WindowsOnDeviceParakeetProvider(inference: $0)
         }
     }
@@ -793,8 +800,8 @@ extension WindowsSessionAssembly {
               let token = ProcessInfo.processInfo.environment["VERSAILLES_VOICE_TOKEN"], !token.isEmpty,
               let root = URL(string: "http://127.0.0.1:\(port)") else { return nil }
         return OpenAISpeechTextToSpeechProvider(
-            id: ProviderID(rawValue: "local-ru"), displayName: "Supertonic 3",
-            configuration: .init(baseURL: root, apiKey: Secret(token), ttsModel: "supertonic-3",
-                                 defaultVoice: UserDefaults.standard.string(forKey: "Versailles.basaltVoice") ?? "M2", ttsSampleRate: 44100), transport: transport)
+            id: ProviderID(rawValue: "local-ru"), displayName: "Silero 5.5",
+            configuration: .init(baseURL: root, apiKey: Secret(token), ttsModel: "silero-5.5-ru",
+                                 defaultVoice: RussianVoice.selected(in: .standard), ttsSampleRate: 24000), transport: transport)
     }
 }

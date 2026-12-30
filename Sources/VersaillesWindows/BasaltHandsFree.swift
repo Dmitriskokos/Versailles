@@ -51,7 +51,7 @@ struct BasaltUtterance {
     // Give the existing offline grammar its canonical Windows names for short launch requests only.
     private static let names = [
         "блокнот": "Notepad", "блок нот": "Notepad", "калькулятор": "Calculator",
-        "проводник": "File Explorer", "проводнику": "File Explorer", "пейнт": "Paint", "paint": "Paint",
+        "проводник": "File Explorer", "проводнику": "File Explorer", "проводни": "File Explorer", "пейнт": "Paint", "paint": "Paint",
         "хром": "Google Chrome", "гугл хром": "Google Chrome", "google chrome": "Google Chrome",
         "телеграм": "Telegram", "телеграмм": "Telegram", "telegram": "Telegram",
         "дискорд": "Discord", "диспетчер задач": "Task Manager", "стим": "Steam",
@@ -151,15 +151,8 @@ public actor BasaltHandsFree {
     }
 
     private func listen(_ ticket: Int) async {
-        guard let model = assembly.voiceModels.inUse,
-              let engine = assembly.localEngine(for: model, second: false) else {
-            basalt_panel_status(7)
-            return
-        }
-        await engine.prepareForListening()
-        let loaded = await engine.waitUntilLoaded()
+        guard let engine = TinyRussianASR.shared else { basalt_panel_status(7); return }
         guard ticket == generation else { return }
-        guard loaded else { basalt_panel_status(7); return }
         var segment = BasaltUtterance()
         while ticket == generation && !Task.isCancelled {
             let input = WindowsAudioInput(piece: .milliseconds(40))
@@ -238,18 +231,15 @@ public actor BasaltHandsFree {
 
     /// Only a synthetic test fixture supplied by the launcher. Never opens the microphone.
     public static func check(_ data: Data) async -> Int32 {
-        let models = WindowsVoiceModels()
-        guard let model = models.inUse, let folder = models.folder(of: model) else { return 41 }
-        let engine = WindowsParakeet(folder: folder, verify: {
-            WindowsVoiceModels.hasValidFiles(of: model, in: folder, trusting: true)
-        })
+        guard let engine = TinyRussianASR.shared else { return 41 }
         let audio = data.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { Float($0) / 32768 } }
         var vad = BasaltUtterance()
         let samples = audio + [Float](repeating: 0, count: 16000)
+        let start = ContinuousClock.now
         for i in stride(from: 0, to: samples.count - 639, by: 640) {
             if let clip = vad.feed(Array(samples[i..<(i+640)])) {
                 guard let result = try? await engine.transcribe(BasaltUtterance.padded(clip)) else { return 42 }
-                guard let request = BasaltUtterance.command(result.text) else { return 43 }
+                guard let request = vad.accept(result.text, at: start.advanced(by: .milliseconds(i / 16))) else { continue }
                 return BasaltUtterance.routed(request) == "open Calculator" ? 0 : 44
             }
         }
