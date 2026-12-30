@@ -96,6 +96,18 @@ def main():
             picture.write_bytes(base64.b64decode(test_image().split(",")[1]))
             env["VERSAILLES_TEST_IMAGE"] = str(picture)
             args.append("--check-basalt")
+            import numpy as np
+            pcm = np.frombuffer(synthesize("Джарвис, открой калькулятор."), dtype="<i2")
+            audio = np.interp(np.arange(0, len(pcm), 44100 / 16000), np.arange(len(pcm)), pcm)
+            fixture = Path(folder) / "synthetic.pcm"
+            fixture.write_bytes(audio.astype("<i2").tobytes())
+            test_env = dict(env, VERSAILLES_CHECK_PCM=str(fixture))
+            status = subprocess.call(args, env=test_env, cwd=ROOT / "app", timeout=45)
+            print("Russian voice command:", status)
+            if status:
+                return status
+        else:
+            args.append("--hands-free")
         return subprocess.call(args, env=env, cwd=ROOT / "app")
 
 
