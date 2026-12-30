@@ -26,13 +26,13 @@ def main():
     voice.ROOT = Path(os.environ["LOCALAPPDATA"]) / "VersaillesBasalt"
     voice.prepare()
     if voice.tts is None:
-        raise RuntimeError("Проверьте установку Supertonic 3")
-    root = Path(tempfile.gettempdir()) / "VersaillesFixtureBench"
+        raise RuntimeError("Проверьте установку Silero 5.5")
+    root = Path(tempfile.gettempdir()) / "VersaillesSileroBench"
     root.mkdir(exist_ok=True)
     for i, phrase in enumerate(COMMANDS):
-        style = ("M" if i % 2 == 0 else "F") + str(i // 2 + 1)
+        style = voice.VOICES[i % len(voice.VOICES)]
         pcm = np.frombuffer(voice.synthesize(phrase, style), dtype="<i2")
-        audio = np.interp(np.arange(0, len(pcm), 44100 / 16000), np.arange(len(pcm)), pcm)
+        audio = np.interp(np.arange(0, len(pcm), voice.RATE / 16000), np.arange(len(pcm)), pcm)
         (root / f"hold{i}.pcm").write_bytes(audio.astype("<i2").tobytes())
 
 

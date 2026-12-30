@@ -4,41 +4,56 @@
 
 1. Включите Vision в Basalt Studio и запустите API для одной модели Qwen4.
 2. На вкладке «Текст» добавьте «Совместимый с OpenAI» с адресом `http://127.0.0.1:8080/v1`, моделью `basalt` и текущим ключом из Monitor. При смене ключа обновите его здесь же.
-3. Откройте «Голос», выберите Parakeet v3 и включите «Держать модель в памяти». Для озвучки отключите «Отвечать только текстом». Доступны пять мужских и пять женских голосов Supertonic 3. Режим простых команд отключает и Qwen4.
+3. В разделе «Голос» убедитесь, что TinyASR готова. Отключите «Отвечать только текстом». Выберите голос Silero 5.5 и нажмите «Прослушать пример». По умолчанию используется Бая. Также доступны два голоса Ксении, Айдар и Евгений. Режим простых команд отключает и Qwen4.
 4. После первичной настройки запустите помощника через versailles_voice.py. При каждом ручном запуске включается фоновое прослушивание (--hands-free). Перед первой командой дождитесь надписи «Джарвис · слушаю». Скажите одной фразой «Джарвис, открой калькулятор». Помощник определяет конец фразы по тишине, во время обработки новые команды пропускает. Запись звука на диск для этого режима не нужна.
 5. Щёлкните по тексту панели, нажмите F8, если клавиша указана на панели, или скажите «Джарвис, пауза». Дождитесь надписи «Пауза». Для возобновления нажмите F8 либо щёлкните по панели. Точка слева служит для перемещения. При блокировке компьютера прослушивание ставится на паузу. Голос не проверяется на принадлежность владельцу, поэтому при разговоре с другими людьми или воспроизведении видео лучше ставить на паузу.
 
 ## Сборка
 
-Нужны Windows x64, Visual Studio Build Tools 2022 с C++, Windows SDK и Swift 6.4.4. Из корня репозитория выполните в PowerShell
+Нужны Windows x64, Visual Studio Build Tools 2022 с C++, Windows SDK, Swift 6.4.4, Rust для Windows MSVC и Python 3.12. Из корня репозитория выполните в PowerShell
 
 ```powershell
 .\scripts\build-windows.cmd build --build-system native -c debug --product VersaillesWinApp -j 12 -Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup
 .\scripts\build-windows.cmd test --build-system native --filter BasaltDecisionProviderTests
 ```
 
-Для отдельного запуска создайте папку с такой структурой
+Разместите сборку в `%LOCALAPPDATA%\VersaillesBasalt`. Все относительные пути ниже указаны от этой папки. Веса и исполняемые файлы в репозиторий не входят.
 
-- `app/VersaillesBasalt.exe` — копия `.build/x86_64-unknown-windows-msvc/debug/VersaillesWinApp.exe`. Рядом разместите DLL из Swift Runtimes/usr/bin, AppIcon.ico, LICENSE, NOTICE и Resources/NameSound/versailles.f16.
-- `voice/` — изолированное окружение Python 3.12 с пакетом supertonic==1.3.1. Это дополнительный компонент для озвучки, Swift-пакет от него не зависит.
-- `model/` — каталоги onnx и voice_styles, config.json и LICENSE из [Supertonic 3](https://huggingface.co/Supertone/supertonic-3/tree/3cadd1ee6394adea1bd021217a0e650ede09a323). Веса не входят в репозиторий.
-- Скопируйте сюда же tools/versailles_voice.py и tools/basalt_probe.py.
+- Скопируйте `.build/x86_64-unknown-windows-msvc/debug/VersaillesWinApp.exe` в `app-ru/VersaillesBasalt.exe`. Рядом разместите DLL из Swift Runtimes/usr/bin, AppIcon.ico, LICENSE, NOTICE и файл versailles.f16 из Resources/NameSound.
+- Скопируйте `tools/versailles_voice.py` и `tools/basalt_probe.py` в корень папки сборки.
 
-Проверка без управления экраном — `voice\Scripts\python.exe versailles_voice.py --check`. Команда передаёт локальной модели вымышленную русскую фразу и тестовый прямоугольник, проверяет ответ и получение звука. Нулевой код означает успех.
+### Распознавание
 
-Запуск без терминала — `voice\Scripts\pythonw.exe versailles_voice.py`. Служба синтеза слушает случайный порт на 127.0.0.1 и завершается вместе с приложением.
+Возьмите исходники [TinyASR с ABI 10](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84). В Cargo.toml в секции [lib] укажите `crate-type = ["rlib", "cdylib"]`. В папке исходников TinyASR выполните `cargo build --offline --features c-api --lib --release`. Скопируйте `target/release/tinyasr.dll` и лицензию TinyASR (под именем TinyASR-LICENSE) в app-ru. Распакуйте туда же `models/en-ru-uk.tzf.gz` и `models/silero_vad.onnx.gz`. Программа ожидает файлы en-ru-uk.tzf и silero_vad.onnx без сжатия. Для фонового режима нужны все три файла модели и библиотеки.
+
+### Озвучка
+
+Проверьте условия использования [Silero TTS](https://github.com/snakers4/silero-models). Сохраните [русскую модель 5.5](https://models.silero.ai/models/tts/ru/v5_5_ru.pt) в `speech-models/v5_5_ru.pt`. Перед загрузкой скрипт сверяет SHA-256 с зафиксированным значением. Выполните в папке сборки
+
+```powershell
+py -3.12 -m venv speech-ru
+.\speech-ru\Scripts\python.exe -m pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+.\speech-ru\Scripts\python.exe -m pip install numpy num2words==0.5.14
+.\speech-ru\Scripts\python.exe versailles_voice.py --check-voice
+.\speech-ru\Scripts\python.exe versailles_voice.py --check
+```
+
+Первая проверка синтезирует звук и распознаёт искусственную команду без обращения к Qwen. Вторая дополнительно проверяет Basalt на тестовом изображении и тексте. Команды на рабочем столе не выполняются. Код возврата 0 означает успех. При ошибке 401 скопируйте текущий ключ из Basalt Studio → Monitor и сохраните его в «Модели → Текст → Basalt Qwen4 → Настроить». Если Basalt создаёт новый ключ при каждом запуске, этот шаг придётся повторять.
+
+Запуск без терминала — `speech-ru\Scripts\pythonw.exe versailles_voice.py`. Служба озвучки работает на случайном порту 127.0.0.1 до выхода из приложения. Синтез выполняется на процессоре, частота звука 24 кГц.
 
 ## Проверка распознавания
 
-Установите Parakeet v3 в приложении. При размещении сборки в `%LOCALAPPDATA%\VersaillesBasalt` выполните из корня репозитория
+После установки из корня репозитория выполните
 
 ```powershell
-& "$env:LOCALAPPDATA\VersaillesBasalt\voice\Scripts\python.exe" -B tools\voice_fixtures.py
-$env:VERSAILLES_FIXTURES="$env:TEMP\VersaillesFixtureBench"
+$env:VERSAILLES_TINY_FOLDER="$env:LOCALAPPDATA\VersaillesBasalt\app-ru"
+$env:VERSAILLES_FIXTURES="$env:TEMP\VersaillesSileroBench"
+& "$env:LOCALAPPDATA\VersaillesBasalt\speech-ru\Scripts\python.exe" -B tools\voice_fixtures.py
 .\scripts\build-windows.cmd test --build-system native --filter BasaltHandsFreeTests
 ```
 
-Проверка использует десять искусственных фраз. Для каждой фразы она сверяет выбранное действие с ожидаемым без выполнения на компьютере. Время распознавания измеряется после выделения фразы. При повторном синтезе результат может меняться. Для сборки приложения после тестов повторите команду сборки с параметром `/SUBSYSTEM:WINDOWS`.
+Проверка сверяет действия на десяти синтетических фразах без выполнения на компьютере. Время распознавания измеряется после выделения фразы и не включает ожидание тишины (около 320 мс), ответ Qwen и озвучку. Для сборки приложения после тестов повторите команду с параметром `/SUBSYSTEM:WINDOWS`.
 
 ## Ограничения
 

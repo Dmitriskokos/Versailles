@@ -19,27 +19,95 @@ PROMPTS = ("Готово.", "Открыл.", "Слушаю.", "Слышу вас
 prompts = {}
 
 
+VOICES = ("baya", "kseniya", "xenia", "aidar", "eugene")
+DEFAULT = "baya"
+RATE = 24000
+PREVIEW = "Слышу вас. Открыть календарь на завтра?"
+MODEL_SHA256 = "50081637b602126ee06cb3bc8a744d25651d2da149ee8864b9a379bfdd934437"
+tts = None
+
+
 def prepare():
-    global tts, style
+    global tts
     try:
-        from supertonic import TTS
-        tts = TTS(model_dir=ROOT / "model", auto_download=False, intra_op_num_threads=6)
-        style = tts.get_voice_style("M2")
-        if tts.sample_rate != 44100:
-            raise ValueError("sample rate")
+        import hashlib
+        import torch
+        path = ROOT / "speech-models" / "v5_5_ru.pt"
+        with path.open("rb") as model:
+            if hashlib.file_digest(model, "sha256").hexdigest() != MODEL_SHA256:
+                raise ValueError("Проверьте файл Silero")
+            model.seek(0)
+            torch.set_num_threads(5)
+            tts = torch.package.PackageImporter(model).load_pickle("tts_models", "model")
         for phrase in PROMPTS:
-            prompts[("M2", phrase)] = synthesize(phrase)
+            prompts[(DEFAULT, phrase)] = synthesize(phrase)
     except Exception:
         tts = None
+        if "--check" in sys.argv or "--check-voice" in sys.argv:
+            raise
     finally:
         ready.set()
 
 
-def synthesize(text, voice="M2"):
+def spoken(text, voice):
+    import re
+    from num2words import num2words
+
+    def units(n, forms):
+        index = 2 if 11 <= n % 100 <= 14 else 0 if n % 10 == 1 else 1 if 2 <= n % 10 <= 4 else 2
+        return forms[index]
+
+    def time_words(match):
+        h, m = map(int, match.groups())
+        hour = num2words(h, lang="ru") + " " + units(h, ("час", "часа", "часов"))
+        if not m:
+            return hour + " ровно"
+        minutes = num2words(m, lang="ru", gender="f")
+        return hour + " " + minutes + " " + units(m, ("минута", "минуты", "минут"))
+
+    text = re.sub(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)", time_words, text)
+    text = re.sub(r"(?<!\d)(\d{1,6})\s*%", lambda m: m[1] + " " + units(
+        int(m[1]), ("процент", "процента", "процентов")), text)
+    text = re.sub(r"\d+", lambda m: num2words(int(m[0]), lang="ru") if len(m[0]) <= 12
+                  else " ".join(num2words(int(x), lang="ru") for x in m[0]), text)
+    for name, sound in (("ChatGPT", "чат джи пи ти"), ("Basalt", "Базальт"), ("Qwen", "Квен"),
+                        ("Windows", "Виндоус"), ("Chrome", "Хром"), ("Telegram", "Телеграм"),
+                        ("YouTube", "Ютуб"), ("GitHub", "Гитхаб"), ("Wi-Fi", "вай фай")):
+        text = re.sub(r"\b" + re.escape(name) + r"\b", sound, text, flags=re.I)
+    text = text.replace("**", "").replace("§", "параграф ").replace(" — ", ", ").replace("…", ".")
+    if voice in ("baya", "kseniya", "xenia"):
+        text = re.sub(r"^(Я )?(Открыл|открыл|Нашёл|нашёл|Сделал|сделал|Понял|понял|Готов|готов)\b",
+                      lambda m: (m[1] or "") + m[2].replace("шёл", "шл") + "а", text)
+    return text.strip()
+
+
+def synthesize(text, voice=DEFAULT):
     import numpy as np
-    selected = style if voice == "M2" else tts.get_voice_style(voice)
-    samples, _ = tts.synthesize(text, selected, total_steps=5, speed=1.08, lang="ru")
-    return (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
+    import re
+    import textwrap
+    import torch
+    words = spoken(text, voice)
+    if not re.search(r"[А-Яа-яЁёA-Za-z]", words):
+        raise ValueError("Нет текста для озвучивания")
+    parts = []
+    for block in re.split(r"\n+", words):
+        for piece in textwrap.wrap(block, width=420):
+            with torch.inference_mode():
+                x = tts.apply_tts(text=piece, speaker=voice, sample_rate=RATE,
+                                  put_accent=True, put_yo=True, put_stress_homo=True)
+            parts.append((np.clip(x.numpy(), -1, 1) * 32767).astype("<i2").tobytes())
+    return bytes(RATE // 5).join(parts)
+
+
+def play_preview(pcm):
+    import io
+    import wave
+    import winsound
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as output:
+        output.setparams((1, 2, RATE, 0, "NONE", "NONE"))
+        output.writeframes(pcm)
+    winsound.PlaySound(buffer.getvalue(), winsound.SND_MEMORY | winsound.SND_NODEFAULT)
 
 
 class Voice(BaseHTTPRequestHandler):
@@ -49,7 +117,7 @@ class Voice(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        if self.path != "/v1/audio/speech" or not secrets.compare_digest(
+        if self.path not in ("/v1/audio/speech", "/preview") or not secrets.compare_digest(
             self.headers.get("Authorization", "").encode(), ("Bearer " + TOKEN).encode()
         ):
             return self.send_error(403)
@@ -58,9 +126,9 @@ class Voice(BaseHTTPRequestHandler):
             if not 0 < length <= 65536:
                 return self.send_error(413)
             body = json.loads(self.rfile.read(length))
-            text = body["input"]
-            voice = body.get("voice", "M2")
-            if voice not in {f"{s}{n}" for s in "MF" for n in range(1, 6)}:
+            text = PREVIEW if self.path == "/preview" else body["input"]
+            voice = body.get("voice", DEFAULT)
+            if voice not in VOICES:
                 return self.send_error(400)
             if not isinstance(text, str) or not 0 < len(text) <= 4000:
                 return self.send_error(400)
@@ -73,6 +141,9 @@ class Voice(BaseHTTPRequestHandler):
                     prompts[(voice, text)] = pcm
         except Exception:
             return self.send_error(500)
+        if self.path == "/preview":
+            threading.Thread(target=play_preview, args=(pcm,), daemon=True).start()
+            pcm = b""
         self.send_response(200)
         self.send_header("Content-Type", "audio/pcm")
         self.send_header("Content-Length", str(len(pcm)))
@@ -93,7 +164,7 @@ def main():
         env = dict(os.environ, VERSAILLES_VOICE_TOKEN=TOKEN, VERSAILLES_VOICE_PORT=str(port))
         app = ROOT / ("app-ru" if (ROOT / "app-ru" / "VersaillesBasalt.exe").is_file() else "app")
         args = [str(app / "VersaillesBasalt.exe"), "--basalt-local"]
-        if "--check" in sys.argv:
+        if "--check" in sys.argv or "--check-voice" in sys.argv:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
             conn.request("POST", "/v1/audio/speech", json.dumps({"input": "Открываю калькулятор."}),
                          {"Authorization": "Bearer " + TOKEN})
@@ -112,13 +183,13 @@ def main():
             args.append("--check-basalt")
             import numpy as np
             pcm = np.frombuffer(synthesize("Джарвис, открой калькулятор."), dtype="<i2")
-            audio = np.interp(np.arange(0, len(pcm), 44100 / 16000), np.arange(len(pcm)), pcm)
+            audio = np.interp(np.arange(0, len(pcm), RATE / 16000), np.arange(len(pcm)), pcm)
             fixture = Path(folder) / "synthetic.pcm"
             fixture.write_bytes(audio.astype("<i2").tobytes())
             test_env = dict(env, VERSAILLES_CHECK_PCM=str(fixture))
             status = subprocess.call(args, env=test_env, cwd=app, timeout=45)
             print("Russian voice command:", status)
-            if status:
+            if status or "--check-voice" in sys.argv:
                 return status
         else:
             args.append("--hands-free")
@@ -129,6 +200,6 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception:
-        if "--check" in sys.argv:
+        if "--check" in sys.argv or "--check-voice" in sys.argv:
             raise
         ctypes.windll.user32.MessageBoxW(None, "Проверьте папку сборки и голосовую модель.", "Versailles Basalt", 16)
