@@ -17,6 +17,10 @@ import VersaillesWindows
 if ConfiguredProvider.basaltSession && CommandLine.arguments.contains("--check-basalt") {
     Task {
         do {
+            if let fixture = ProcessInfo.processInfo.environment["VERSAILLES_CHECK_PCM"] {
+                let data = try Data(contentsOf: URL(fileURLWithPath: fixture))
+                exit(await BasaltHandsFree.check(data))
+            }
             let config = try ConfigurationStore().load()
             let factory = ProviderFactory(secretStore: WindowsCredentialStore(), transport: URLSessionTransport(),
                                           platformFactories: .decisions)
@@ -264,6 +268,16 @@ Task {
     // Before the session, which takes longer when there is a voice to load: a request made meanwhile waits for it.
     await launch.show(host, settings, assembly)
     await assembly.start()
+    #if DEBUG
+    if ConfiguredProvider.basaltSession && CommandLine.arguments.contains("--check-open-calculator") {
+        await BasaltHandsFree.checkCalculator(assembly)
+        await shutdown()
+        return
+    }
+    #endif
+    if ConfiguredProvider.basaltSession && CommandLine.arguments.contains("--hands-free") {
+        Task { await BasaltHandsFree(assembly).run() }
+    }
     await MainActor.run {
         guard !ConfiguredProvider.basaltSession else { return }
         updates.start()
