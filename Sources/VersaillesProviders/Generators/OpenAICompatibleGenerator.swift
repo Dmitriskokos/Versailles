@@ -271,7 +271,7 @@ public struct OpenAICompatibleGenerator: GeneratorProvider, Sendable {
 
         var encodedMessages = base.messages.map(encodeMessage)
         if CommandLine.arguments.contains("--basalt-local"), configuration.baseURL.absoluteString == BasaltDecisionProvider.base {
-            let rule = "Use Russian for user-facing replies unless requested otherwise. Preserve all structured schemas, tool names, and keys."
+            let rule = "Ты — Джарвис. Отвечай пользователю по-русски, кратко, от мужского лица, даже если интерфейс или вопрос на английском. Исключение — явная просьба о другом языке. Сохраняй имена приложений, цитаты, код и текст для ввода. Preserve all structured schemas, tool names and keys. Use Russian for user-facing values."
             if encodedMessages.first?["role"] as? String == "system", let original = encodedMessages.first?["content"] as? String {
                 encodedMessages[0]["content"] = original + "\n" + rule
             } else {
