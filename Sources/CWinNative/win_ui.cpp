@@ -272,7 +272,40 @@ void fireAction(UiEngine* engine, int actionId, const char* payload) {
 }
 
 // The words this file writes by itself, in the language of the person.
-const wchar_t* say(const wchar_t* portuguese, const wchar_t* english) { return !g_engine || g_engine->portuguese ? portuguese : english; }
+const wchar_t* say(const wchar_t* portuguese, const wchar_t* english) {
+    static const bool russian = wcsstr(GetCommandLineW(), L"--basalt-local") != nullptr;
+    if (russian) {
+        static const struct { const wchar_t* source; const wchar_t* translated; } words[] = {
+            {L"Listening", L"Слушаю"},
+            {L"Thinking", L"Думаю"},
+            {L"Working", L"Выполняю"},
+            {L"Confirmation", L"Подтверждение"},
+            {L"Speaking", L"Говорю"},
+            {L"Interrupted", L"Остановлено"},
+            {L"Error", L"Ошибка"},
+            {L"Ready", L"Готов"},
+            {L"Cancel", L"Отмена"},
+            {L"Confirm", L"Подтвердить"},
+            {L"Try Again", L"Повторить"},
+            {L"Go ahead", L"Говорите"},
+            {L"Microphone open · ", L"Микрофон включён · "},
+            {L"Applications", L"Приложения"},
+            {L"Suggested applications", L"Предложенные приложения"},
+            {L"No apps found", L"Приложения не найдены"},
+            {L"Type here…", L"Введите команду…"},
+            {L"Stop", L"Стоп"},
+            {L"Start Listening", L"Начать разговор"},
+            {L"Listening. Speak or type.", L"Слушаю. Говорите или пишите."},
+            {L"Ready. Speak or type.", L"Готов. Говорите или пишите."},
+            {L"Send", L"Отправить"},
+            {L"Close", L"Закрыть"},
+            {L"Still transcribing", L"Распознаю речь"},
+            {L"Esc cancels", L"Esc — отмена"},
+        };
+        for (const auto& item : words) if (wcscmp(item.source, english) == 0) return item.translated;
+    }
+    return !g_engine || g_engine->portuguese ? portuguese : english;
+}
 
 void postCommand(UiEngine* engine, std::function<void()> command) {
     if (!engine) return;
