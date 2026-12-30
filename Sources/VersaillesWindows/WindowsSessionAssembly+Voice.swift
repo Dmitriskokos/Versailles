@@ -800,8 +800,8 @@ extension WindowsSessionAssembly {
               let token = ProcessInfo.processInfo.environment["VERSAILLES_VOICE_TOKEN"], !token.isEmpty,
               let root = URL(string: "http://127.0.0.1:\(port)") else { return nil }
         return OpenAISpeechTextToSpeechProvider(
-            id: ProviderID(rawValue: "local-ru"), displayName: "Silero 5.5",
-            configuration: .init(baseURL: root, apiKey: Secret(token), ttsModel: "silero-5.5-ru",
-                                 defaultVoice: RussianVoice.selected(in: .standard), ttsSampleRate: 24000), transport: transport)
+            id: ProviderID(rawValue: "local-ru"), displayName: RussianVoice.model(in: .standard).title,
+            configuration: .init(baseURL: root, apiKey: Secret(token), ttsModel: RussianVoice.model(in: .standard).id,
+                                 defaultVoice: RussianVoice.selected(in: .standard), ttsSampleRate: 24000, requestTimeout: .seconds(100)), transport: transport)
     }
 }

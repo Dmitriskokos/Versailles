@@ -165,6 +165,7 @@ struct VoicePageState {
     var words = WindowsPersonalWordsEditor()
     /// The last reason why the voice did not work that Settings opened at.
     var told: VoiceTrouble?
+    var previewFailed = false
     /// Local wake-phrase rows, including unsaved drafts while Settings is open.
     var wakePhrases: WindowsWakePhrasesEditor?
     /// The test of whether the app hears its name, as last read from the wake controller.
@@ -179,11 +180,40 @@ struct VoicePageState {
 
 enum RussianVoice {
     static let key = "Versailles.sileroVoice"
-    static let choices = [("baya", "Бая"), ("kseniya", "Ксения"), ("xenia", "Ксения · второй голос"),
-                          ("aidar", "Айдар"), ("eugene", "Евгений")]
+    struct Voice: Decodable, Sendable {
+        let id, title: String
+    }
+
+    struct Model: Decodable, Sendable {
+        let id, title, hint: String
+        let voices: [Voice]
+    }
+
+    static let silero = Model(id: "silero", title: "Silero 5.5", hint: "Быстрые ответы на ноутбуке.", voices: [
+        Voice(id: "baya", title: "Бая"), Voice(id: "kseniya", title: "Ксения"),
+        Voice(id: "xenia", title: "Ксения · второй голос"), Voice(id: "aidar", title: "Айдар"),
+        Voice(id: "eugene", title: "Евгений")
+    ])
+
+    static func catalog(_ json: String) -> [Model] {
+        let extra = (try? JSONDecoder().decode([Model].self, from: Data(json.utf8))) ?? []
+        var seen: Set<String> = [silero.id]
+        return [silero] + extra.filter { model in
+            !model.id.isEmpty && !model.voices.isEmpty &&
+                model.voices.allSatisfy { $0.id.hasPrefix(model.id + ":") } &&
+                Set(model.voices.map(\.id)).count == model.voices.count && seen.insert(model.id).inserted
+        }
+    }
+
+    static let models = catalog(ProcessInfo.processInfo.environment["VERSAILLES_VOICES"] ?? "")
+    static func model(in defaults: UserDefaults) -> Model {
+        let stored = defaults.string(forKey: key)
+        return models.first { $0.voices.contains { $0.id == stored } } ?? silero
+    }
+
     static func selected(in defaults: UserDefaults) -> String {
         let stored = defaults.string(forKey: key)
-        return choices.first(where: { $0.0 == stored })?.0 ?? "baya"
+        return model(in: defaults).voices.first(where: { $0.id == stored })?.id ?? "baya"
     }
 }
 
@@ -217,20 +247,35 @@ extension WindowsSettings {
     func takeVoice(_ id: String, _ value: String) async -> Taken {
         let on = value == "1"
         switch id {
-        case "basalt.voice":
-            guard ConfiguredProvider.basaltSession, RussianVoice.choices.contains(where: { $0.0 == value }) else { return .quiet }
-            defaults.set(value, forKey: RussianVoice.key)
-            defaults.synchronize()
-            _ = outside.sessionPartsChanged()
-        case "basalt.preview":
+        case "basalt.model", "basalt.voice", "basalt.preview":
+            guard ConfiguredProvider.basaltSession else { return .quiet }
+            let preview = id == "basalt.preview"
+            if !preview {
+                let voice: String
+                if id == "basalt.model" {
+                    guard let first = RussianVoice.models.first(where: { $0.id == value })?.voices.first else { return .quiet }
+                    voice = first.id
+                } else {
+                    guard RussianVoice.model(in: defaults).voices.contains(where: { $0.id == value }) else { return .quiet }
+                    voice = value
+                }
+                defaults.set(voice, forKey: RussianVoice.key)
+                defaults.synchronize()
+                _ = outside.sessionPartsChanged()
+            }
+            let route = preview ? "preview" : "prepare"
             let env = ProcessInfo.processInfo.environment
             guard ConfiguredProvider.basaltSession, let port = UInt16(env["VERSAILLES_VOICE_PORT"] ?? ""),
                   let token = env["VERSAILLES_VOICE_TOKEN"],
-                  let url = URL(string: "http://127.0.0.1:\(port)/preview") else { return .quiet }
+                  let url = URL(string: "http://127.0.0.1:\(port)/\(route)") else {
+                hearing.previewFailed = true
+                return .shown
+            }
             let body = try? JSONEncoder().encode(["voice": RussianVoice.selected(in: defaults)])
-            _ = try? await transport.send(HTTPRequest(url: url, method: "POST",
-                headers: ["Authorization": "Bearer " + token, "Content-Type": "application/json"], body: body, timeout: .seconds(8)))
-            return .quiet
+            let response = try? await transport.send(HTTPRequest(url: url, method: "POST",
+                headers: ["Authorization": "Bearer " + token, "Content-Type": "application/json"], body: body, timeout: .seconds(12)))
+            hearing.previewFailed = response?.statusCode != 200
+            return .shown
         case "speech.enabled": await changeSpeech(on: on)
         case "speech.model": await changeSpeech(model: value)
         case "tts.enabled": await changeSpeechReply(on: on)
@@ -582,6 +627,7 @@ extension WindowsSettings {
     /// In the order of the Mac. What only this one has is at the end.
     private var russianVoicePage: [SettingsLine] {
         let loaded = TinyRussianASR.shared != nil
+        let model = RussianVoice.model(in: defaults)
         var rows: [SettingsLine] = [
             .page(.voice, title: "Голос"),
             .group("Распознавание русской речи"),
@@ -589,16 +635,24 @@ extension WindowsSettings {
             .status(loaded ? .ok : .bad, loaded ? "Готово к работе" : "Не удалось загрузить TinyASR"),
             .note("Скажите «Джарвис, открой блокнот». Для паузы скажите «Джарвис, пауза» или нажмите F8. Чтобы продолжить, нажмите F8 или щёлкните по панели."),
             .group("Голосовые ответы"),
-            .row("Русский голос · Silero 5.5", "Синтез речи работает на ноутбуке."),
-            .list("basalt.voice", value: RussianVoice.selected(in: defaults), width: 260,
-                  RussianVoice.choices.map { .init(value: $0.0, title: $0.1) }),
-            .button("basalt.preview", "Прослушать пример"),
+            .row("Модель озвучки", model.hint),
+            .list("basalt.model", value: model.id, width: 270,
+                  RussianVoice.models.map { .init(value: $0.id, title: $0.title) }),
+            .row("Голос и интонация", "Выбор сохраняется автоматически."),
+            .list("basalt.voice", value: RussianVoice.selected(in: defaults), width: 270,
+                  model.voices.map { .init(value: $0.id, title: $0.title) }),
+            .button("basalt.preview", "Прослушать пример")
+        ]
+        if hearing.previewFailed {
+            rows.append(.status(.bad, "Голос недоступен. Проверьте запуск службы озвучки или выберите Silero."))
+        }
+        rows += [
             .row("Отвечать только текстом", "Отключает озвучивание ответов."),
             .toggle("replies.silent", SilentReplies.isOn(in: defaults), side: .left),
             .group("Микрофон")
         ]
         rows += noiseLines + microphoneTestLines
-        rows += [.note("Распознавание речи — TinyASR, определение речи — Silero VAD. Озвучка — Silero TTS.")]
+        rows += [.note("Распознавание речи — TinyASR, определение речи — Silero VAD. Все голоса работают локально. При смене модели первый ответ может занять больше времени.")]
         return rows
     }
 

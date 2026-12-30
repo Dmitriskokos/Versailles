@@ -1163,7 +1163,7 @@ extension WindowsSettings {
             ] + localOnlyLines
         }
         if ConfiguredProvider.basaltSession && provider.tab == .voice {
-            return [.row("TinyASR и Silero 5.5", "Распознавание и озвучка работают на ноутбуке. Выберите голос в разделе «Голос».")]
+            return [.row("TinyASR и русские голоса", "Распознавание и озвучка работают на ноутбуке. Выберите голос в разделе «Голос».")]
         }
         if ConfiguredProvider.basaltSession && provider.tab == .text,
            let entry = provider.configuration.providers.first(where: { $0.isBasaltText }) {
