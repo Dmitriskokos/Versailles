@@ -11,6 +11,10 @@ import subprocess
 import sys
 import threading
 
+import voice_catalog as voices
+
+engine = voices.Engine()
+
 ROOT = Path(__file__).resolve().parent
 TOKEN = secrets.token_hex(32)
 ready = threading.Event()
@@ -22,7 +26,7 @@ prompts = {}
 VOICES = ("baya", "kseniya", "xenia", "aidar", "eugene")
 DEFAULT = "baya"
 RATE = 24000
-PREVIEW = "Слышу вас. Открыть календарь на завтра?"
+PREVIEW = voices.PREVIEW
 MODEL_SHA256 = "50081637b602126ee06cb3bc8a744d25651d2da149ee8864b9a379bfdd934437"
 tts = None
 
@@ -75,7 +79,9 @@ def spoken(text, voice):
                         ("YouTube", "Ютуб"), ("GitHub", "Гитхаб"), ("Wi-Fi", "вай фай")):
         text = re.sub(r"\b" + re.escape(name) + r"\b", sound, text, flags=re.I)
     text = text.replace("**", "").replace("§", "параграф ").replace(" — ", ", ").replace("…", ".")
-    if voice in ("baya", "kseniya", "xenia"):
+    if voice in ("baya", "kseniya", "xenia") or (
+        voice in voices.IDS and voice.split(":")[1] not in voices.MALE
+    ):
         text = re.sub(r"^(Я )?(Открыл|открыл|Нашёл|нашёл|Сделал|сделал|Понял|понял|Готов|готов)\b",
                       lambda m: (m[1] or "") + m[2].replace("шёл", "шл") + "а", text)
     return text.strip()
@@ -90,8 +96,13 @@ def synthesize(text, voice=DEFAULT):
     if not re.search(r"[А-Яа-яЁёA-Za-z]", words):
         raise ValueError("Нет текста для озвучивания")
     parts = []
+    external = voice in voices.IDS
+    width = 85 if voice.startswith("f5:") else 155 if external else 420
     for block in re.split(r"\n+", words):
-        for piece in textwrap.wrap(block, width=420):
+        for piece in textwrap.wrap(block, width=width):
+            if external:
+                parts.append(engine.generate(piece, voice))
+                continue
             with torch.inference_mode():
                 x = tts.apply_tts(text=piece, speaker=voice, sample_rate=RATE,
                                   put_accent=True, put_yo=True, put_stress_homo=True)
@@ -117,7 +128,7 @@ class Voice(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        if self.path not in ("/v1/audio/speech", "/preview") or not secrets.compare_digest(
+        if self.path not in ("/v1/audio/speech", "/preview", "/prepare") or not secrets.compare_digest(
             self.headers.get("Authorization", "").encode(), ("Bearer " + TOKEN).encode()
         ):
             return self.send_error(403)
@@ -126,19 +137,27 @@ class Voice(BaseHTTPRequestHandler):
             if not 0 < length <= 65536:
                 return self.send_error(413)
             body = json.loads(self.rfile.read(length))
-            text = PREVIEW if self.path == "/preview" else body["input"]
+            text = PREVIEW if self.path != "/v1/audio/speech" else body["input"]
             voice = body.get("voice", DEFAULT)
-            if voice not in VOICES:
+            if not isinstance(voice, str) or (voice not in VOICES and voice not in voices.IDS):
                 return self.send_error(400)
             if not isinstance(text, str) or not 0 < len(text) <= 4000:
                 return self.send_error(400)
-            if not ready.wait(20) or tts is None:
-                return self.send_error(503)
-            pcm = prompts.get((voice, text))
-            if pcm is None:
-                pcm = synthesize(text, voice)
-                if text in PROMPTS:
-                    prompts[(voice, text)] = pcm
+            if self.path == "/prepare":
+                engine.select(voice)
+                pcm = b""
+            elif self.path == "/preview" and voice in voices.IDS:
+                pcm = voices.preview_path(voice).read_bytes()
+                if not pcm or len(pcm) % 2:
+                    return self.send_error(503)
+            else:
+                if voice in VOICES and (not ready.wait(20) or tts is None):
+                    return self.send_error(503)
+                pcm = prompts.get((voice, text))
+                if pcm is None:
+                    pcm = synthesize(text, voice)
+                    if text in PROMPTS:
+                        prompts[(voice, text)] = pcm
         except Exception:
             return self.send_error(500)
         if self.path == "/preview":
@@ -156,12 +175,15 @@ def main():
         sys.stderr = sys.stdout = open(os.devnull, "w")
     with HTTPServer(("127.0.0.1", 0), Voice) as server, ExitStack() as cleanup:
         port = server.server_port
+        cleanup.callback(engine.close)
         loader = threading.Thread(target=prepare)
         loader.start()
         cleanup.callback(loader.join)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         cleanup.callback(server.shutdown)
         env = dict(os.environ, VERSAILLES_VOICE_TOKEN=TOKEN, VERSAILLES_VOICE_PORT=str(port))
+        if (ROOT / "voices7" / "Scripts" / "python.exe").is_file() and (ROOT / "voices-onnx" / "Scripts" / "python.exe").is_file():
+            env["VERSAILLES_VOICES"] = voices.catalog()
         app = ROOT / ("app-ru" if (ROOT / "app-ru" / "VersaillesBasalt.exe").is_file() else "app")
         args = [str(app / "VersaillesBasalt.exe"), "--basalt-local"]
         if "--check" in sys.argv or "--check-voice" in sys.argv:
@@ -193,7 +215,7 @@ def main():
                 return status
         else:
             args.append("--hands-free")
-        return subprocess.call(args, env=env, cwd=app)
+        return subprocess.call(args, env=env, cwd=app, timeout=150 if "--check" in sys.argv else None)
 
 
 if __name__ == "__main__":

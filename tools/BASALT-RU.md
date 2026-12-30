@@ -4,7 +4,7 @@
 
 1. Включите Vision в Basalt Studio и запустите API для одной модели Qwen4.
 2. На вкладке «Текст» добавьте «Совместимый с OpenAI» с адресом `http://127.0.0.1:8080/v1`, моделью `basalt` и текущим ключом из Monitor. При смене ключа обновите его здесь же.
-3. В разделе «Голос» убедитесь, что TinyASR готова. Отключите «Отвечать только текстом». Выберите голос Silero 5.5 и нажмите «Прослушать пример». По умолчанию используется Бая. Также доступны два голоса Ксении, Айдар и Евгений. Режим простых команд отключает и Qwen4.
+3. В разделе «Голос» убедитесь, что TinyASR готова. Отключите «Отвечать только текстом». Выберите модель озвучки, затем голос и нажмите «Прослушать пример». По умолчанию используется Бая. Также доступны два голоса Ксении, Айдар и Евгений. Режим простых команд отключает и Qwen4.
 4. После первичной настройки запустите помощника через versailles_voice.py. При каждом ручном запуске включается фоновое прослушивание (--hands-free). Перед первой командой дождитесь надписи «Джарвис · слушаю». Скажите одной фразой «Джарвис, открой калькулятор». Помощник определяет конец фразы по тишине, во время обработки новые команды пропускает. Запись звука на диск для этого режима не нужна.
 5. Щёлкните по тексту панели, нажмите F8, если клавиша указана на панели, или скажите «Джарвис, пауза». Дождитесь надписи «Пауза». Для возобновления нажмите F8 либо щёлкните по панели. Точка слева служит для перемещения. При блокировке компьютера прослушивание ставится на паузу. Голос не проверяется на принадлежность владельцу, поэтому при разговоре с другими людьми или воспроизведении видео лучше ставить на паузу.
 
@@ -20,7 +20,7 @@
 Разместите сборку в `%LOCALAPPDATA%\VersaillesBasalt`. Все относительные пути ниже указаны от этой папки. Веса и исполняемые файлы в репозиторий не входят.
 
 - Скопируйте `.build/x86_64-unknown-windows-msvc/debug/VersaillesWinApp.exe` в `app-ru/VersaillesBasalt.exe`. Рядом разместите DLL из Swift Runtimes/usr/bin, AppIcon.ico, LICENSE, NOTICE и файл versailles.f16 из Resources/NameSound.
-- Скопируйте `tools/versailles_voice.py` и `tools/basalt_probe.py` в корень папки сборки.
+- Скопируйте `tools/versailles_voice.py`, `tools/voice_catalog.py`, `tools/voice_worker.py` и `tools/basalt_probe.py` в корень папки сборки.
 
 ### Распознавание
 
@@ -41,6 +41,45 @@ py -3.12 -m venv speech-ru
 Первая проверка синтезирует звук и распознаёт искусственную команду без обращения к Qwen. Вторая дополнительно проверяет Basalt на тестовом изображении и тексте. Команды на рабочем столе не выполняются. Код возврата 0 означает успех. При ошибке 401 скопируйте текущий ключ из Basalt Studio → Monitor и сохраните его в «Модели → Текст → Basalt Qwen4 → Настроить». Если Basalt создаёт новый ключ при каждом запуске, этот шаг придётся повторять.
 
 Запуск без терминала — `speech-ru\Scripts\pythonw.exe versailles_voice.py`. Служба озвучки работает на случайном порту 127.0.0.1 до выхода из приложения. Синтез выполняется на процессоре, частота звука 24 кГц.
+
+### Дополнительные модели для Джарвиса
+
+Откройте «Настройки → Голос → Модель озвучки». Смена модели выбирает её первый вариант. В списке «Голос и интонация» можно изменить его. Выбор сохраняется автоматически. Кнопка «Прослушать пример» воспроизводит подготовленную фразу. При запуске голосового ответа синтезируется новый текст.
+
+| Модель | Варианты в этой сборке |
+| --- | --- |
+| [Blue TTS V3](https://huggingface.co/notmax123/BlueV3-onnx) | Майя, Ноа, Адам |
+| [Mat TTS V1](https://huggingface.co/matreek/mat-tts-v1) | Света, Маша, Дима, Руслан, вариант шёпотом |
+| [xVibePocketTTS](https://huggingface.co/genvoice/xVibePocketTTS) | Три готовых голоса |
+| [Kitten TTS 2 Mini](https://huggingface.co/KittenML/kitten-tts-2-mini) | Анастасия, Наташа, Дмитрий, Иван |
+| [Mat TTS V3](https://huggingface.co/matreek/mat-tts-v3) | Женский и мужской, вариант с радостной интонацией |
+| [Dialogs-RU](https://huggingface.co/frappuccino/dialogs-ru-vits2) | Маша, Света, Дима, варианты с эмоциями и шёпотом |
+| [F5 Russian Emotional](https://huggingface.co/Andreevai/f5-tts-russian-emotional) | Синтетический образец Баи из Silero и [Vocos](https://huggingface.co/charactr/vocos-mel-24khz) |
+
+Для F5 и Mat V3 на процессоре возможна заметная задержка. При переключении загружается только один дополнительный движок. Silero остаётся доступной. Модели работают с фиксированными вариантами голосов. Импорт записей и клонирование через интерфейс не предусмотрены.
+
+#### Установка дополнительных моделей из исходников
+
+После базовой установки нужны Git, uv, curl.exe и доступ к источникам моделей. Учитывайте лицензии каждой модели. Скрипт получает код и веса из закреплённых ревизий, сверяет контрольные суммы и сохраняет их в speech-models. Пакеты для двух семейств движков устанавливаются в отдельные окружения Python. Выполните из корня репозитория в PowerShell
+
+```powershell
+$d = "$env:LOCALAPPDATA\VersaillesBasalt"
+$p = "$d\speech-ru\Scripts\python.exe"
+$q = "$d\voices7\Scripts\python.exe"
+$l = "$d\voices-onnx\Scripts\python.exe"
+uv venv --python $p "$d\voices7"
+uv venv --python $p "$d\voices-onnx"
+uv pip install --python $l "git+https://github.com/maxmelichov/BlueTTS.git@ab6af96b47c594729ff289fb0021530bc0747591" kittenml==0.9.9 scipy
+uv pip install --python $q --index-url https://download.pytorch.org/whl/cpu torch==2.11.0+cpu torchaudio==2.11.0+cpu
+uv pip install --python $q "git+https://github.com/GenVoice/xVibePocketTTS.git@b3af79b3fa0dec69436b7cdccf6421172f4adec0" numpy==2.2.6 scipy soundfile safetensors librosa vocos==0.1.0 pymorphy3 torchdiffeq x-transformers==2.35.31 einops einx jieba pypinyin "setuptools<81" rjieba wandb accelerate ema-pytorch datasets==3.6.0
+uv pip install --python $q --no-deps f5-tts==1.2.1
+& $p -B -X utf8 tools\voice_models.py
+& $p -B -X utf8 tools\voice_catalog.py
+& $p -B -X utf8 tools\check_voices.py
+Copy-Item tools\voice_catalog.py,tools\voice_worker.py,tools\versailles_voice.py -Destination $d
+```
+
+Последняя проверка использует отдельную тестовую фразу. Каждая из семи моделей обрабатывает её через локальный HTTP-сервер. Примеры сохраняются в папке preview. Запускайте приложение через обновлённый скрипт озвучки. Для возврата к базовым голосам выберите Silero 5.5.
 
 ## Проверка распознавания
 
