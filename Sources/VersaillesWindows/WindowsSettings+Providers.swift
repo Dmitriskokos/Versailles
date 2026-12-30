@@ -1163,7 +1163,7 @@ extension WindowsSettings {
             ] + localOnlyLines
         }
         if ConfiguredProvider.basaltSession && provider.tab == .voice {
-            return [.row("Supertonic 3", "Мужской голос M2 · русский язык. Распознавание настраивается в разделе голоса.")]
+            return [.row("Supertonic 3", "Русская озвучка. Выберите голос и модель распознавания в разделе «Голос».")]
         }
         if ConfiguredProvider.basaltSession && provider.tab == .text,
            let entry = provider.configuration.providers.first(where: { $0.isBasaltText }) {

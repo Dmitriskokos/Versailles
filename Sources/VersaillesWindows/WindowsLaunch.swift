@@ -56,8 +56,13 @@ public struct WindowsLaunch: Sendable {
 
     /// The place, to be held until the process ends. Nil when another Versailles is open: it came forward instead.
     public func takePlace() -> HANDLE? {
-        takePlace(named: Self.place, isOpen: { Self.window.withCString(encodedAs: UTF16.self) { FindWindowW($0, nil) } != nil },
-                  comeForward: { versailles_win_ui_open_running() }, pause: { Sleep(100) })
+        let visible = { Self.window.withCString(encodedAs: UTF16.self) { FindWindowW($0, nil) } != nil }
+        let primary = takePlace(named: Self.place, isOpen: visible,
+                                comeForward: { versailles_win_ui_open_running() }, pause: { Sleep(100) })
+        // A terminated process can retain a device handle and its mutex after the UI has gone.
+        guard ConfiguredProvider.basaltSession, primary == nil, !visible() else { return primary }
+        return takePlace(named: Self.place + ".BasaltRecovery", isOpen: visible,
+                         comeForward: { versailles_win_ui_open_running() }, pause: { Sleep(100) })
     }
 
     /// One that is on its way out holds the place but has no window any more. It is waited for: opening the app right after

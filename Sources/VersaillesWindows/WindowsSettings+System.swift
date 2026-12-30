@@ -167,12 +167,12 @@ extension WindowsSettings {
         "Simple commands, like opening an app or scrolling the page, work. Requests that need a model don't. Transcription and voice are chosen separately.": "Этот режим отключает и локальную Qwen4. Распознавание и голос настраиваются отдельно.",
         "Open Calculator with Versailles. The test runs on this PC and needs no microphone or network.": "Проверьте запуск калькулятора. Для этой проверки не нужны микрофон и интернет.",
         "That was you asking.": "Голосовая команда распознана.",
-        "Calculator opened with your voice. Every request works like this: hold, speak and let go.": "Калькулятор открыт. Для следующей команды зажмите клавиши, говорите и отпустите."
+        "Calculator opened with your voice. Every request works like this: hold, speak and let go.": "Калькулятор открыт. Скажите «Джарвис» и сразу произнесите команду."
     ]
 
     func text(_ portuguese: String, _ english: String) -> String {
         if ConfiguredProvider.basaltSession, let value = Self.localLabels[english] { return value }
-        return appText(portuguese, english, preferredLanguages: languages)
+        return BasaltRussian.display(appText(portuguese, english, preferredLanguages: languages))
     }
 
     /// Windows shows only how loud its microphone hears.

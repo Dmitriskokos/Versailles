@@ -64,13 +64,13 @@ public final class WindowsTray: @unchecked Sendable {
 
     private func tell() {
         let (state, updateTitle, updatedTitle) = lock.withLock { (state, updateTitle, updatedTitle) }
-        host.setTray(look: WindowsOverlay.stateCode(for: state), tip: "Versailles · \(state.dobraTitle)",
+        host.setTray(look: WindowsOverlay.stateCode(for: state), tip: "Versailles · \(BasaltRussian.display(state.dobraTitle))",
                      menu: Self.encode(Self.menu(state, version: version, languages, update: updateTitle, updated: updatedTitle)))
     }
 
     static func menu(_ state: AgentState, version: String?, _ languages: [String],
                      update: String? = nil, updated: String? = nil) -> [Line] {
-        func say(_ portuguese: String, _ english: String) -> String { appText(portuguese, english, preferredLanguages: languages) }
+        func say(_ portuguese: String, _ english: String) -> String { BasaltRussian.display(appText(portuguese, english, preferredLanguages: languages)) }
         return [
             // One or the other: there is nothing to stop while it waits.
             state == .idle ? .choice(.listen, say("Ativar escuta", "Start Listening")) : .choice(.stop, say("Parar", "Stop")),
@@ -90,8 +90,8 @@ public final class WindowsTray: @unchecked Sendable {
     static func encode(_ menu: [Line]) -> String {
         menu.map { line in
             switch line {
-            case let .choice(choice, title): "\(choice.rawValue)\t\(choice == .type ? "main" : "")\t\(title)"
-            case let .text(title): "1\toff\t\(title)"
+            case let .choice(choice, title): "\(choice.rawValue)\t\(choice == .type ? "main" : "")\t\(BasaltRussian.display(title))"
+            case let .text(title): "1\toff\t\(BasaltRussian.display(title))"
             case .divider: ""
             }
         }.joined(separator: "\n")

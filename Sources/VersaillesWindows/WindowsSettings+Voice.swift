@@ -207,6 +207,11 @@ extension WindowsSettings {
     func takeVoice(_ id: String, _ value: String) async -> Taken {
         let on = value == "1"
         switch id {
+        case "basalt.voice":
+            guard ConfiguredProvider.basaltSession, Self.basaltStyles.contains(value) else { return .quiet }
+            defaults.set(value, forKey: "Versailles.basaltVoice")
+            defaults.synchronize()
+            _ = outside.sessionPartsChanged()
         case "speech.enabled": await changeSpeech(on: on)
         case "speech.model": await changeSpeech(model: value)
         case "tts.enabled": await changeSpeechReply(on: on)
@@ -556,7 +561,35 @@ extension WindowsSettings {
     }
 
     /// In the order of the Mac. What only this one has is at the end.
+    private static let basaltStyles = ["M1","M2","M3","M4","M5","F1","F2","F3","F4","F5"]
+
+    private var russianVoicePage: [SettingsLine] {
+        var rows: [SettingsLine] = [
+            .page(.voice, title: "Голос"),
+            .group("Распознавание русской речи"),
+            .note("Скажите «Джарвис, открой блокнот». Для паузы скажите «Джарвис, пауза» или нажмите F8. Для продолжения нажмите F8 или щёлкните по панели."),
+            .note("Запись обрабатывается на ноутбуке. Для быстрых команд рекомендуем Parakeet v3. После смены модели выключите и включите микрофон на панели.")
+        ]
+        rows += modelLines(hearing.phase, damaged: hearing.damaged)
+        rows += [
+            .row("Держать модель в памяти", "Ускоряет первую команду после перерыва."),
+            .toggle("voice.alwaysReady", VoiceModelResidency.keepVoiceModelLoaded(in: defaults), side: .left),
+            .group("Голосовые ответы на русском"),
+            .row("Голос Supertonic 3", "Синтез речи работает локально."),
+            .list("basalt.voice", value: defaults.string(forKey: "Versailles.basaltVoice") ?? "M2", width: 180,
+                  Self.basaltStyles.map { .init(value: $0, title: ($0.hasPrefix("M") ? "Мужской " : "Женский ") + String($0.suffix(1))) }),
+            .row("Отвечать только текстом", "Отключает озвучивание ответов."),
+            .toggle("replies.silent", SilentReplies.isOn(in: defaults), side: .left),
+            .group("Микрофон")
+        ]
+        rows += noiseLines + personalWordsLines + microphoneTestLines
+        rows += [.row("Модели распознавания", "Parakeet v3 — NVIDIA и sherpa-onnx. Fluid Speech Pro — FluidVoice."),
+                 .button("voice.credit", "CC BY 4.0", .link)]
+        return rows
+    }
+
     var voicePage: [SettingsLine] {
+        if ConfiguredProvider.basaltSession { return russianVoicePage }
         var lines = [SettingsLine.page(.voice, title: text("Voz", "Voice"))] + troubleLines
         if let computer = aboutComputer { lines.append(.row("", computer, on: .bare)) }
         lines += modelLines(hearing.phase, damaged: hearing.damaged)
@@ -603,6 +636,7 @@ extension WindowsSettings {
     }
 
     private var whyRecommended: String? {
+        if ConfiguredProvider.basaltSession { return "Рекомендуем Parakeet v3 для быстрой работы на русском языке." }
         guard let recommendation else { return nil }
         guard recommendation.recommended == .parakeetLocal else { return recommendation.reason }
         return text("\(recommendation.reason) Recomendamos a Parakeet v3: no teste, escreveu em 0,1–0,5 s (menos de meio segundo); a Fluid Speech Pro levou 1,8–3,9 s e demora mais.",
@@ -610,7 +644,7 @@ extension WindowsSettings {
     }
 
     private var recommended: SettingsLine {
-        .status(.accent, OnboardingStrings.recommendedBadge(locale: .system(preferredLanguages: languages)))
+        .status(.accent, ConfiguredProvider.basaltSession ? "Рекомендуем для вашего компьютера" : OnboardingStrings.recommendedBadge(locale: .system(preferredLanguages: languages)))
     }
 
     private var wakeLines: [SettingsLine] {
@@ -738,7 +772,7 @@ extension WindowsSettings {
     func modelLines(_ phase: WindowsVoiceModels.Phase, damaged: Set<String> = []) -> [SettingsLine] {
         voice.models.flatMap { model -> [SettingsLine] in
             let speed = model == .fluidPro ? text("Mais preciso, mais lento.", "More accurate, slower.") : text("Rápido.", "Fast.")
-            let size = "\(model.downloadBytes / 1_000_000) MB"
+            let size = "\(model.downloadBytes / 1_000_000) " + (ConfiguredProvider.basaltSession ? "МБ" : "MB")
             if case .downloading(model.id, let percent) = phase {
                 return [.row(model.name, "\(speed) \(text("Baixando \(percent)% de \(size).", "Downloading \(percent)% of \(size)."))", mark: .voice), .progress(percent),
                         .button("voice.cancel", text("Cancelar", "Cancel"))]

@@ -1,4 +1,5 @@
 import Foundation
+import VersaillesRuntime
 
 /// The sections of Settings, in the order of the bar at the top: the ones the Mac has.
 public enum SettingsSection: String, CaseIterable, Sendable {
@@ -106,46 +107,49 @@ enum SettingsLine: Equatable, Sendable {
     case footerStatus(Tone, String)
     case footerHint([String], String)
 
+    // Only localize presentation strings. Keep stored values, identifiers, typed text and codes intact.
+    private func ru(_ label: String) -> String { BasaltRussian.display(label) }
+
     private var lines: [[String]] {
         switch self {
-        case let .window(title, at): [["window", title, at]]
+        case let .window(title, at): [["window", ru(title), at]]
         case let .setup(step, of, label, storyWidth, title, body, detail):
-            [["setup", String(step), String(of), label, String(storyWidth), title, body, detail]]
-        case let .request(text): [["request", text]]
-        case let .page(section, title, detail): [["page", section.rawValue, title, detail]]
-        case let .group(title, detail, mark): [["group", title] + Self.ifAny(detail, mark.rawValue)]
-        case let .tabs(id, value, choices): [["tabs", id, value] + choices.flatMap { [$0.value, $0.title] }]
-        case let .row(title, detail, mark, surface): [["row", title, detail] + Self.ifAny(mark.rawValue, surface.rawValue)]
-        case let .handle(id, up, down): [["handle", id, up, down]]
+            [["setup", String(step), String(of), ru(label), String(storyWidth), ru(title), ru(body), ru(detail)]]
+        case let .request(text): [["request", ru(text)]]
+        case let .page(section, title, detail): [["page", section.rawValue, ru(title), ru(detail)]]
+        case let .group(title, detail, mark): [["group", ru(title)] + Self.ifAny(ru(detail), mark.rawValue)]
+        case let .tabs(id, value, choices): [["tabs", id, value] + choices.flatMap { [$0.value, ru($0.title)] }]
+        case let .row(title, detail, mark, surface): [["row", ru(title), ru(detail)] + Self.ifAny(mark.rawValue, surface.rawValue)]
+        case let .handle(id, up, down): [["handle", id, ru(up), ru(down)]]
         case let .toggle(id, on, enabled, word, side):
-            [["switch", id, on ? "1" : "0", enabled ? "" : "off", word] + Self.ifAny(side?.rawValue ?? "")]
+            [["switch", id, on ? "1" : "0", enabled ? "" : "off", ru(word)] + Self.ifAny(side?.rawValue ?? "")]
         case let .option(id, value, on, title, detail, badge, sample, word):
-            [["option", id, value, on ? "1" : "0", title, detail, badge, sample.rawValue, word]]
-        case let .list(id, value, width, choices): [["list", id, value, String(width)]] + choices.map { ["item", $0.value, $0.title] }
-        case let .text(id, value, width, hint, name, enabled): [["text", id, value, String(width), hint] + Self.ifAny(name, enabled ? "" : "off")]
-        case let .secret(id, typed, hint): [["secret", id, typed ? "1" : "0", hint]]
-        case let .button(id, title, look, enabled): [["button", id, title, look.rawValue, enabled ? "" : "off"]]
-        case let .adder(id, title): [["button", id, title, Look.plain.rawValue, "typed"]]
-        case let .chip(id, word, name, lit): [["button", id, name, "chip", "", word, lit ? "1" : ""]]
-        case let .icon(id, title, icon, enabled): [["button", id, title, "icon", enabled ? "" : "off", icon.rawValue]]
-        case let .recorder(id, title, recording, wide, hint): [["recorder", id, title, recording] + Self.ifAny(wide ? "wide" : "", hint)]
-        case let .status(tone, text): [["status", tone.rawValue, text]]
+            [["option", id, value, on ? "1" : "0", ru(title), ru(detail), ru(badge), sample.rawValue, ru(word)]]
+        case let .list(id, value, width, choices): [["list", id, value, String(width)]] + choices.map { ["item", $0.value, ru($0.title)] }
+        case let .text(id, value, width, hint, name, enabled): [["text", id, value, String(width), ru(hint)] + Self.ifAny(ru(name), enabled ? "" : "off")]
+        case let .secret(id, typed, hint): [["secret", id, typed ? "1" : "0", ru(hint)]]
+        case let .button(id, title, look, enabled): [["button", id, ru(title), look.rawValue, enabled ? "" : "off"]]
+        case let .adder(id, title): [["button", id, ru(title), Look.plain.rawValue, "typed"]]
+        case let .chip(id, word, name, lit): [["button", id, ru(name), "chip", "", word, lit ? "1" : ""]]
+        case let .icon(id, title, icon, enabled): [["button", id, ru(title), "icon", enabled ? "" : "off", icon.rawValue]]
+        case let .recorder(id, title, recording, wide, hint): [["recorder", id, ru(title), ru(recording)] + Self.ifAny(wide ? "wide" : "", ru(hint))]
+        case let .status(tone, text): [["status", tone.rawValue, ru(text)]]
         case let .code(code, spoken): [["status", "code", code, spoken]]
         case let .progress(percent): [["progress", String(percent)]]
         case .level: [["level"]]
-        case let .paragraph(id, value, lines, hint): [["paragraph", id, Self.inOneLine(value), String(lines), hint]]
+        case let .paragraph(id, value, lines, hint): [["paragraph", id, Self.inOneLine(value), String(lines), ru(hint)]]
         case let .preview(text, lines): [["preview", Self.inOneLine(text), String(lines)]]
         case let .search(id, value, hint, of, none, rows, clear, choices):
-            [["search", id, value, hint, of, none, String(rows), clear]] + choices.map { ["item", $0.value, $0.title] }
+            [["search", id, value, ru(hint), ru(of), ru(none), String(rows), ru(clear)]] + choices.map { ["item", $0.value, ru($0.title)] }
         case let .keys(names): [["keys"] + names]
-        case let .note(text, explains): [["note", text] + (explains ? ["switch"] : [])]
+        case let .note(text, explains): [["note", ru(text)] + (explains ? ["switch"] : [])]
         case let .column(side): [["column", side.rawValue]]
-        case let .ring(done, of, label): [["ring", String(done), String(of), label]]
-        case let .scene(kind, label, extra): [["scene", kind.rawValue, label, Self.inOneLine(extra)]]
+        case let .ring(done, of, label): [["ring", String(done), String(of), ru(label)]]
+        case let .scene(kind, label, extra): [["scene", kind.rawValue, ru(label), Self.inOneLine(extra)]]
         case let .footerButton(id, title, look, side, enabled):
-            [["footer_button", id, title, look.rawValue, enabled ? "" : "off", side.rawValue]]
-        case let .footerStatus(tone, text): [["footer_status", tone.rawValue, text]]
-        case let .footerHint(keys, text): [["footer_hint", text] + keys]
+            [["footer_button", id, ru(title), look.rawValue, enabled ? "" : "off", side.rawValue]]
+        case let .footerStatus(tone, text): [["footer_status", tone.rawValue, ru(text)]]
+        case let .footerHint(keys, text): [["footer_hint", ru(text)] + keys]
         }
     }
 

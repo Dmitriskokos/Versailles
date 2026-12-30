@@ -358,6 +358,7 @@ public final class WindowsUIHost: @unchecked Sendable {
     /// `stateCode`: 0=idle, 1=listening, 2=thinking, 3=acting,
     /// 4=awaitingConfirmation, 5=speaking, 6=interrupted, 7=error.
     public func overlayShow(stateCode: Int, title: String? = nil, detail: String? = nil) {
+        let title = title.map(BasaltRussian.display), detail = detail.map(BasaltRussian.display)
         let state: AgentState? = stateCode == 6 ? .interrupted : stateCode == 7 ? .error : nil
         let hold = state.flatMap { PillReadingTime.hold(for: $0, detail: detail) }
         withHandle { versailles_win_ui_overlay_show($0, Int32(stateCode), title, detail, Self.milliseconds(hold ?? .zero)) }
@@ -380,6 +381,7 @@ public final class WindowsUIHost: @unchecked Sendable {
     /// Something short from the app itself, with nothing going on: read once, it leaves by itself. False when the place is
     /// taken.
     func overlayNotice(title: String, text: String) -> Bool {
+        let title = BasaltRussian.display(title), text = BasaltRussian.display(text)
         var shown = false
         withHandle { shown = versailles_win_ui_overlay_notice($0, title, text, Self.milliseconds(PillReadingTime.error)) != 0 }
         if shown { announce("\(title). \(text)", on: .pill) }
@@ -407,6 +409,7 @@ public final class WindowsUIHost: @unchecked Sendable {
     }
 
     public func overlayConfirm(requestID: String, summary: String, risk: String, timeoutSeconds: Int) {
+        let summary = BasaltRussian.display(summary)
         withHandle {
             versailles_win_ui_overlay_confirm($0, requestID, summary, risk, Int32(timeoutSeconds))
         }
@@ -414,6 +417,7 @@ public final class WindowsUIHost: @unchecked Sendable {
     }
 
     public func overlayConfirmHint(_ text: String) {
+        let text = BasaltRussian.display(text)
         withHandle { versailles_win_ui_overlay_confirm_hint($0, text) }
         announce(text, on: .pill)
     }
@@ -435,6 +439,7 @@ public final class WindowsUIHost: @unchecked Sendable {
     }
 
     public func overlayAnswer(_ text: String, isComplete: Bool) {
+        let text = isComplete ? BasaltRussian.display(text) : text
         withHandle { versailles_win_ui_overlay_answer($0, text, isComplete ? 1 : 0) }
         if isComplete { announce(text, on: .pill) }
     }
@@ -511,6 +516,7 @@ public final class WindowsUIHost: @unchecked Sendable {
     }
 
     public func invocationSetStatus(_ status: String) {
+        let status = BasaltRussian.display(status)
         withHandle { versailles_win_ui_invocation_set_status($0, status) }
         announce(status, on: .invocationBar)
     }

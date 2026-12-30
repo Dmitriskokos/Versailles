@@ -795,6 +795,6 @@ extension WindowsSessionAssembly {
         return OpenAISpeechTextToSpeechProvider(
             id: ProviderID(rawValue: "local-ru"), displayName: "Supertonic 3",
             configuration: .init(baseURL: root, apiKey: Secret(token), ttsModel: "supertonic-3",
-                                 defaultVoice: "M2", ttsSampleRate: 44100), transport: transport)
+                                 defaultVoice: UserDefaults.standard.string(forKey: "Versailles.basaltVoice") ?? "M2", ttsSampleRate: 44100), transport: transport)
     }
 }
