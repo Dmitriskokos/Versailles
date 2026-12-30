@@ -105,15 +105,23 @@ struct BasaltHandsFreeTests {
 
 // Optional integration check. The PCM fixtures contain synthetic speech only.
 extension BasaltHandsFreeTests {
+    @Test func localVoiceSelection() throws {
+        let bench = try Bench(languages: ["ru"])
+        defer { bench.end() }
+        let prefs = bench.defaults
+        #expect(RussianVoice.selected(in: prefs) == "baya")
+        prefs.set("aidar", forKey: RussianVoice.key)
+        #expect(RussianVoice.selected(in: prefs) == "aidar")
+        prefs.set("unknown", forKey: RussianVoice.key)
+        #expect(RussianVoice.selected(in: prefs) == "baya")
+    }
+
     @Test func syntheticRussianVoices() async throws {
         guard let path = ProcessInfo.processInfo.environment["VERSAILLES_FIXTURES"] else { return }
-        let models = WindowsVoiceModels()
-        let model = WindowsVoiceModel.parakeet
-        let folder = try #require(models.folder(of: model))
-        let engine = WindowsParakeet(folder: folder, verify: {
-            WindowsVoiceModels.hasValidFiles(of: model, in: folder, trusting: true)
-        })
-        await engine.prepareForListening()
+        let folder = try #require(ProcessInfo.processInfo.environment["VERSAILLES_TINY_FOLDER"])
+        let engine = try #require(TinyRussianASR(folder: URL(fileURLWithPath: folder)))
+        let empty = try await engine.transcribe([Float](repeating: 0, count: 16_000))
+        #expect(empty.text.isEmpty)
         let targets = ["open Notepad", "unmute", "scroll down", "open Calculator", "volume down",
                        "open File Explorer", "new tab", "volume up", "open Notepad", "open Telegram"]
         var hits = 0
