@@ -105,6 +105,15 @@ struct BasaltHandsFreeTests {
 
 // Optional integration check. The PCM fixtures contain synthetic speech only.
 extension BasaltHandsFreeTests {
+    @Test func voiceModelCatalog() {
+        let model = #"{"id":"blue","title":"Blue TTS V3","hint":"","voices":[{"id":"blue:maya","title":"Майя"}]}"#
+        let catalog = RussianVoice.catalog("[\(model),\(model)]")
+        #expect(catalog.map(\.id) == ["silero", "blue"])
+        #expect(catalog.last?.voices.first?.id == "blue:maya")
+        #expect(RussianVoice.catalog("bad").map(\.id) == ["silero"])
+        #expect(RussianVoice.catalog("[\(model.replacingOccurrences(of: "blue:maya", with: "baya"))]").count == 1)
+    }
+
     @Test func localVoiceSelection() throws {
         let bench = try Bench(languages: ["ru"])
         defer { bench.end() }
