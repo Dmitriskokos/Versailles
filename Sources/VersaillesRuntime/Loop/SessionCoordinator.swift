@@ -4393,6 +4393,18 @@ public actor SessionCoordinator {
 
     /// "Valeu", "quem é você?": a few words back, with no screen and no model. False: the request is decided as any other.
     private func answerSmallTalk(_ transcript: Transcript, turnID: UUID, generation: UInt64) async -> Bool {
+        if ConfiguredProvider.basaltSession, let reply = BasaltRussian.conversation(transcript.text) {
+            await dependencies.router.cancelSpeculation()
+            turnIsSmallTalk = true
+            await drawing?.value
+            guard canContinueGeneration(generation) else { return true }
+            await dependencies.overlay.showAnswer(reply, isComplete: true)
+            await speakReply(reply, generation: generation)
+            guard canContinueGeneration(generation) else { return true }
+            await emitTiming(stage: .turnFinished, turnID: turnID, detail: "answered")
+            await transition(to: .idle, detail: nil, expectedGeneration: generation)
+            return true
+        }
         guard let talk = SmallTalk.read(transcript.text) else { return false }
         await dependencies.router.cancelSpeculation()
         diagnose("small talk")
@@ -9617,7 +9629,15 @@ public actor SessionCoordinator {
         if case .wait = step.action {} else {
             lastStepWrittenField = executionResult.writtenField
             lastStepOpened = executionResult.openedApplication
-            if executionResult.outcome == .success, activeTurnGeneration == generation { turnActionsDone += 1 }
+            if executionResult.outcome == .success, activeTurnGeneration == generation {
+                turnActionsDone += 1
+                if ConfiguredProvider.basaltSession, step.origin == .fastPath, case .openApplication = step.action,
+                   let command = turnRequest?.transcript, command.providerID == "basalt-on-device",
+                   command.text.hasPrefix("open "), turnActionsDone == 1 {
+                    await speakReply("Открыл.", generation: generation)
+                    guard canContinueGeneration(generation) else { return .stopTurnInterrupted }
+                }
+            }
             if activeTurnGeneration == generation, executionResult.outcome == .success || executionResult.effectApplied {
                 turnProgram.record(
                     step.action,
@@ -13623,6 +13643,7 @@ public actor SessionCoordinator {
     }
 
     private func speakReply(_ text: String, generation: UInt64) async {
+        let text = BasaltRussian.display(text)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, activeTurnGeneration == generation else { return }
         workingGeneration = nil
@@ -13638,6 +13659,7 @@ public actor SessionCoordinator {
     /// Whatever is read aloud goes through here. Behind the lock no sentence begins, even before the notice of it arrives: anyone
     /// near would hear it, and its words may go to a service that reads them.
     private func say(_ text: String) async {
+        let text = BasaltRussian.display(text)
         if let confirm = dependencies.confirmPresent {
             guard await confirm() else { return diagnose("speech skipped: session is not present") }
             guard !Task.isCancelled else { return }
