@@ -14,6 +14,9 @@ import threading
 ROOT = Path(__file__).resolve().parent
 TOKEN = secrets.token_hex(32)
 ready = threading.Event()
+# Only these built-in prompts are cached. Never retain arbitrary replies or screen text.
+PROMPTS = ("Готово.", "Открыл.", "Слушаю.", "Слышу вас.", "Пожалуйста.", "Чем могу помочь?", "Здравствуйте.")
+prompts = {}
 
 
 def prepare():
@@ -24,16 +27,18 @@ def prepare():
         style = tts.get_voice_style("M2")
         if tts.sample_rate != 44100:
             raise ValueError("sample rate")
-        synthesize("Готов.")
+        for phrase in PROMPTS:
+            prompts[("M2", phrase)] = synthesize(phrase)
     except Exception:
         tts = None
     finally:
         ready.set()
 
 
-def synthesize(text):
+def synthesize(text, voice="M2"):
     import numpy as np
-    samples, _ = tts.synthesize(text, style, total_steps=5, speed=1.08, lang="ru")
+    selected = style if voice == "M2" else tts.get_voice_style(voice)
+    samples, _ = tts.synthesize(text, selected, total_steps=5, speed=1.08, lang="ru")
     return (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
 
 
@@ -52,12 +57,20 @@ class Voice(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
             if not 0 < length <= 65536:
                 return self.send_error(413)
-            text = json.loads(self.rfile.read(length))["input"]
+            body = json.loads(self.rfile.read(length))
+            text = body["input"]
+            voice = body.get("voice", "M2")
+            if voice not in {f"{s}{n}" for s in "MF" for n in range(1, 6)}:
+                return self.send_error(400)
             if not isinstance(text, str) or not 0 < len(text) <= 4000:
                 return self.send_error(400)
             if not ready.wait(20) or tts is None:
                 return self.send_error(503)
-            pcm = synthesize(text)
+            pcm = prompts.get((voice, text))
+            if pcm is None:
+                pcm = synthesize(text, voice)
+                if text in PROMPTS:
+                    prompts[(voice, text)] = pcm
         except Exception:
             return self.send_error(500)
         self.send_response(200)
@@ -78,7 +91,8 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         cleanup.callback(server.shutdown)
         env = dict(os.environ, VERSAILLES_VOICE_TOKEN=TOKEN, VERSAILLES_VOICE_PORT=str(port))
-        args = [str(ROOT / "app" / "VersaillesBasalt.exe"), "--basalt-local"]
+        app = ROOT / ("app-ru" if (ROOT / "app-ru" / "VersaillesBasalt.exe").is_file() else "app")
+        args = [str(app / "VersaillesBasalt.exe"), "--basalt-local"]
         if "--check" in sys.argv:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
             conn.request("POST", "/v1/audio/speech", json.dumps({"input": "Открываю калькулятор."}),
@@ -102,13 +116,13 @@ def main():
             fixture = Path(folder) / "synthetic.pcm"
             fixture.write_bytes(audio.astype("<i2").tobytes())
             test_env = dict(env, VERSAILLES_CHECK_PCM=str(fixture))
-            status = subprocess.call(args, env=test_env, cwd=ROOT / "app", timeout=45)
+            status = subprocess.call(args, env=test_env, cwd=app, timeout=45)
             print("Russian voice command:", status)
             if status:
                 return status
         else:
             args.append("--hands-free")
-        return subprocess.call(args, env=env, cwd=ROOT / "app")
+        return subprocess.call(args, env=env, cwd=app)
 
 
 if __name__ == "__main__":
